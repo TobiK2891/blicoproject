@@ -31,25 +31,60 @@ export interface ViewLake {
   cells: Int32Array;
 }
 
-export interface ViewHydrology {
+/** Water geometry — all the WORLD needs to build its three surfaces. */
+export interface WorldHydrology {
   rivers: ViewRiver[];
   lakes: ViewLake[];
-  moisture: Float32Array;
-  /** Upstream catchment in cells. */
-  acc: Int32Array;
   /** 1 where the cell is sea, lake or river channel. */
   isWater: Uint8Array;
   maxLandHeight: number;
 }
 
-export interface ViewAnalysis {
+/** Adds the two rasters only the analysis overlays read. */
+export interface ViewHydrology extends WorldHydrology {
+  moisture: Float32Array;
+  /** Upstream catchment in cells. */
+  acc: Int32Array;
+}
+
+/**
+ * What the WORLD renderer needs: terrain shape, biome colour, vegetation density
+ * and water surfaces. Nothing else.
+ *
+ * Split out of `ViewAnalysis` so a match does not have to fabricate editor data.
+ * The old single type demanded `nav`, `spawnContext` (four summed-area tables!),
+ * `spawns`, `spawnAnalysis`, `minHeight`, `maxHeight`, `moisture` and `acc` — and
+ * every one of those exists purely to drive one of the eight analysis overlays. A
+ * match renders no overlays and would have had to invent all eight.
+ */
+export interface WorldSource {
   field: Heightfield;
   biomeField: BiomeField;
-  nav: NavField;
+  hydrology: WorldHydrology;
+}
+
+/**
+ * The extras ONLY the analysis overlays read. Editor-only.
+ *
+ * Includes the WIDER hydrology, because `moisture` and `acc` exist for the moisture
+ * and flow-accumulation overlays and nothing else — a match computes them (hydrology
+ * is one pass) but never looks at them.
+ */
+export interface AnalysisExtras {
   hydrology: ViewHydrology;
+  nav: NavField;
   spawnContext: SpawnContext;
   spawns: Spawn[];
   spawnAnalysis: SpawnAnalysis;
   minHeight: number;
   maxHeight: number;
+}
+
+/**
+ * The editor's full payload. Unchanged in shape — because TypeScript is structural,
+ * a `ViewAnalysis` still satisfies `WorldSource`, so nothing in the editor moves.
+ */
+export interface ViewAnalysis extends WorldSource, AnalysisExtras {
+  /** Restated so the wider hydrology wins over `WorldSource`'s narrower one. */
+  hydrology: ViewHydrology;
 }

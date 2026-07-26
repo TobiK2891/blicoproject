@@ -196,6 +196,28 @@ export const en = {
       spawns: "Placing start positions",
     },
   },
+
+  // In-match strings. Deliberately its own namespace rather than reusing
+  // `editor.stage.*`: those are author-flavoured ("Placing start positions"), and a
+  // player waiting to join wants to be told what is happening to THEIR match.
+  match: {
+    loading: {
+      title: "Preparing the match",
+      generating: "Building the map",
+      baking: "Sealing the map",
+      // The honest name for it: every peer derives water, biomes and passability
+      // from the same bytes, independently.
+      deriving: "Reading the map",
+      ready: "Ready",
+      failed: "The match could not be prepared",
+    },
+    status: {
+      tick: "Tick",
+      generated: "generated in {ms} ms",
+      derived: "derived in {ms} ms",
+      bakeSize: "{kib} KiB",
+    },
+  },
 };
 
 // Deliberately NOT `as const`: that would make every value a string LITERAL

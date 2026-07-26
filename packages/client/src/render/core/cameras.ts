@@ -1,13 +1,15 @@
-import { OrthographicCamera, PerspectiveCamera } from "three";
+import { MOUSE, OrthographicCamera, PerspectiveCamera } from "three";
 import type { Vector3 } from "three";
 import { MapControls } from "three/addons/controls/MapControls.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { SKY_RADIUS_FACTOR } from "./renderer";
 
 /**
- * Two cameras: a free-orbit RTS perspective for viewing and a locked top-down
- * orthographic for precise editing. Ported from the predecessor; the one real
- * change is that the minimum zoom distance is now ABSOLUTE.
+ * Three presets: a free-orbit perspective for viewing, a locked top-down
+ * orthographic for precise editing, and the in-match RTS variant.
+ *
+ * Ported from the predecessor; the real changes are that the minimum zoom distance
+ * is now ABSOLUTE, and that the match preset gives up two mouse buttons to gameplay.
  */
 
 /**
@@ -44,6 +46,52 @@ export function createViewControls(
   c.maxDistance = extent * 1.5;
   c.minPolarAngle = 0.05;
   c.maxPolarAngle = 1.25; // < PI/2 keeps the camera above the horizon
+  c.target.set(extent / 2, 0, extent / 2);
+  c.update();
+  return c;
+}
+
+/**
+ * How far out the match camera may zoom, as a fraction of the map, and its hard cap
+ * in metres.
+ *
+ * Deliberately much tighter than the editor's `extent * 1.5`. Zooming out to see a
+ * 16 km map makes a 7 m settler group sub-pixel, so "zoom all the way out to find
+ * your units" — the predecessor's only reconnaissance gesture, because it had no
+ * minimap — stops being useful anyway. The minimap replaces it, and capping the zoom
+ * keeps the world at a scale where a unit is something you can actually click.
+ */
+const MATCH_MAX_DISTANCE_FRACTION = 0.55;
+const MATCH_MAX_DISTANCE_M = 4000;
+
+/**
+ * In-match controls.
+ *
+ * The camera gives up LEFT and RIGHT entirely: LEFT is the selection marquee, RIGHT
+ * issues orders. That is the RTS convention, and it is also a fix. The predecessor
+ * bound RIGHT to PAN and therefore had to disambiguate "order" from "pan" on every
+ * single right-click, by distance travelled — so a shaky hand lost the order.
+ *
+ * What replaces right-drag panning: edge scrolling, keyboard pan and minimap drag
+ * (see `cameraDrive.ts`). Those three were exactly what the predecessor lacked, so
+ * this trades a gesture nobody needs for three that were missed.
+ */
+export function createMatchControls(
+  cam: PerspectiveCamera,
+  dom: HTMLElement,
+  extent: number,
+): MapControls {
+  const c = new MapControls(cam, dom);
+  c.enableDamping = true;
+  c.dampingFactor = 0.08;
+  c.zoomToCursor = true;
+  c.minDistance = MIN_ORBIT_DISTANCE;
+  c.maxDistance = Math.min(extent * MATCH_MAX_DISTANCE_FRACTION, MATCH_MAX_DISTANCE_M);
+  c.minPolarAngle = 0.05;
+  c.maxPolarAngle = 1.25; // < PI/2 keeps the camera above the horizon
+  // MapControls defaults to LEFT: PAN. Setting it to null is what frees the button
+  // for the marquee — without this, a drag pans the camera instead of selecting.
+  c.mouseButtons = { LEFT: null, MIDDLE: MOUSE.ROTATE, RIGHT: null };
   c.target.set(extent / 2, 0, extent / 2);
   c.update();
   return c;

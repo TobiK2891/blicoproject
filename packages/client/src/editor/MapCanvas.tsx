@@ -53,7 +53,10 @@ export function MapCanvas() {
 
     const view = new TerrainView({
       host,
-      analysis: first,
+      // A `ViewAnalysis` is both halves at once: the world to render and the extras
+      // the eight analysis overlays read.
+      world: first,
+      overlays: first,
       seed: editor.params().seed,
       riverDensity: editor.params().hydrology.riverDensity,
       rockSlope: editor.params().biome.rockSlope,

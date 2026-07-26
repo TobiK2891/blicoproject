@@ -190,4 +190,21 @@ export const de: Dictionary = {
       spawns: "Startpositionen setzen",
     },
   },
+
+  match: {
+    loading: {
+      title: "Partie wird vorbereitet",
+      generating: "Karte wird gebaut",
+      baking: "Karte wird versiegelt",
+      deriving: "Karte wird gelesen",
+      ready: "Bereit",
+      failed: "Die Partie konnte nicht vorbereitet werden",
+    },
+    status: {
+      tick: "Tick",
+      generated: "in {ms} ms erzeugt",
+      derived: "in {ms} ms abgeleitet",
+      bakeSize: "{kib} KiB",
+    },
+  },
 };

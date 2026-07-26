@@ -17,6 +17,7 @@
  * the bake happens to be transported or stored.
  */
 
+import { parseBakeHeader } from "./bake.schema";
 import { createHeightfield, type Heightfield } from "./field";
 import type { BiomeParams, GeneratorParams, HydrologyParams } from "./params";
 import {
@@ -117,6 +118,14 @@ export function bakeToHeightfield(bake: MapBake): Heightfield {
 
 /* --------------------------------------------------------------- header JSON */
 
+/**
+ * The header as the ENCODER writes it. Deliberately a hand-written interface and
+ * not `z.infer<typeof BakeHeaderSchema>`: this type exists to pin the canonical
+ * KEY ORDER (below), which a schema cannot express. The two are kept honest by a
+ * round-trip test — `parseBakeHeader(JSON.parse(canonicalHeader(bake)))` must
+ * succeed — rather than by a structural assertion that would pass while the orders
+ * silently diverged.
+ */
 interface BakeHeader {
   size: number;
   cellSize: number;
@@ -204,6 +213,18 @@ export function encodeBake(bake: MapBake): ArrayBuffer {
   return buffer;
 }
 
+/**
+ * Decode canonical bake bytes.
+ *
+ * This is a TRUST BOUNDARY: the bytes may come from an HTTP upload, a file on
+ * disk, or a peer. The header therefore goes through `parseBakeHeader` (Zod) and
+ * not through a cast — `size` alone drives a `size * size` allocation, so an
+ * unvalidated `size: 100000` is a 20 GB request.
+ *
+ * The length check is `===`, not `<=`: trailing bytes mean this is not the
+ * document the encoder produced, and silently ignoring them would let two peers
+ * hold "the same" bake with different bytes and therefore different hashes.
+ */
 export function decodeBake(buffer: ArrayBuffer): MapBake {
   if (buffer.byteLength < HEADER_OFFSET) throw new Error("bake: buffer too short");
   const view = new DataView(buffer);
@@ -216,12 +237,21 @@ export function decodeBake(buffer: ArrayBuffer): MapBake {
   const padded = jsonLen + (jsonLen % 2);
   if (HEADER_OFFSET + padded > buffer.byteLength) throw new Error("bake: header overruns buffer");
   const json = new TextDecoder().decode(new Uint8Array(buffer, HEADER_OFFSET, jsonLen));
-  const header = JSON.parse(json) as BakeHeader;
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json) as unknown;
+  } catch {
+    throw new Error("bake: header is not valid JSON");
+  }
+  const header = parseBakeHeader(raw);
 
   const count = header.size * header.size;
-  const heightBytes = count * 2;
-  if (HEADER_OFFSET + padded + heightBytes > buffer.byteLength) {
-    throw new Error("bake: height data truncated");
+  const expected = HEADER_OFFSET + padded + count * 2;
+  if (expected !== buffer.byteLength) {
+    throw new Error(
+      `bake: expected ${expected} bytes for a ${header.size}² map, got ${buffer.byteLength}`,
+    );
   }
   const heights = new Int16Array(count);
   heights.set(new Int16Array(buffer, HEADER_OFFSET + padded, count));

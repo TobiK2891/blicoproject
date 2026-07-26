@@ -2,12 +2,13 @@ import {
   Group,
   Scene,
   type Camera,
+  type Material,
   type Mesh,
   type Vector3,
   type WebGLRenderer,
 } from "three";
 import { extentOf } from "@blico/shared";
-import type { ViewAnalysis } from "./types";
+import type { AnalysisExtras, ViewAnalysis, WorldSource } from "./types";
 import { createLights, createRenderer, createSky } from "./core/renderer";
 import { disposeScene } from "./core/dispose";
 import { loadProtos, type ModelProto } from "./core/models";
@@ -22,32 +23,62 @@ import { ScatterLayer } from "./scatter/scatterLayer";
 import { ALL_MODEL_URLS } from "./scatter/catalogue";
 
 /**
- * Owns the whole 3-D world for one generated map: terrain chunks, the three water
- * surfaces, and the scatter layer.
+ * Owns the whole 3-D world for one map: terrain chunks, the three water surfaces,
+ * and the scatter layer.
  *
  * Kept separate from the Solid component so the component only handles lifecycle
- * and input, and so this can be reasoned about (and later reused by the in-match
- * renderer) without any UI framework in the picture.
+ * and input, and so this can be reasoned about — and reused by the in-match
+ * renderer — without any UI framework in the picture.
+ *
+ * It needs only a `WorldSource`. The analysis overlays are OPTIONAL extras: a match
+ * renders none of them and must not have to fabricate four summed-area tables and a
+ * spawn analysis just to draw the ground.
  */
+
+/**
+ * Roles a world material can play. The fog patch behaves differently for each —
+ * water must go opaque where the map is unknown, and vegetation must `discard`
+ * rather than merely wash out, because a tree's skyline bump survives a colour wash.
+ */
+export type WorldMaterialRole = "terrain" | "water" | "scatter";
 
 export interface TerrainViewOpts {
   host: HTMLElement;
-  analysis: ViewAnalysis;
+  world: WorldSource;
+  /** Omit for a match. Required for `setOverlay` to do anything. */
+  overlays?: AnalysisExtras;
   seed: number;
   riverDensity: number;
   rockSlope: number;
   tier: QualityTier;
   autoTier: ResolvedTier;
+  /**
+   * Called once for every world material this view creates — the terrain, both
+   * water instances, and every scatter submesh material. The match installs the fog
+   * of war here.
+   *
+   * One funnel rather than four getters, deliberately. The predecessor let each
+   * render layer opt into the fog individually and three of them silently never did:
+   * troops, sea routes and the discovery toast all leaked information. A single
+   * callback that `TerrainView` invokes for everything it constructs makes
+   * "forgetting" impossible for anything it owns.
+   *
+   * `GLTFLoader` creates fresh materials per `loadAsync`, so patching scatter protos
+   * is scoped to this view's own load and cannot leak into another session.
+   */
+  patchWorldMaterial?: (material: Material, role: WorldMaterialRole) => void;
 }
 
 export class TerrainView {
   readonly scene = new Scene();
   readonly renderer: WebGLRenderer;
   private preset: QualityPreset;
-  private analysis: ViewAnalysis;
+  private world: WorldSource;
+  private overlays: AnalysisExtras | null;
   private seed: number;
   private riverDensity: number;
   private readonly rockSlope: number;
+  private readonly patchMaterial: ((m: Material, r: WorldMaterialRole) => void) | null;
 
   private readonly terrainMaterial: ReturnType<typeof createTerrainMaterial>;
   private readonly overlayMaterial = createOverlayMaterial();
@@ -67,12 +98,14 @@ export class TerrainView {
   private extent: number;
 
   constructor(opts: TerrainViewOpts) {
-    this.analysis = opts.analysis;
+    this.world = opts.world;
+    this.overlays = opts.overlays ?? null;
     this.seed = opts.seed;
     this.riverDensity = opts.riverDensity;
     this.rockSlope = opts.rockSlope;
+    this.patchMaterial = opts.patchWorldMaterial ?? null;
     this.preset = resolveQuality(opts.tier, opts.autoTier);
-    this.extent = extentOf(opts.analysis.field);
+    this.extent = extentOf(opts.world.field);
 
     this.renderer = createRenderer(opts.host, this.preset);
     opts.host.appendChild(this.renderer.domElement);
@@ -80,9 +113,10 @@ export class TerrainView {
     createSky(this.scene, this.preset, this.extent);
 
     this.terrainMaterial = createTerrainMaterial({ rockSlope: opts.rockSlope });
+    this.patchMaterial?.(this.terrainMaterial.material, "terrain");
     this.terrain = new TerrainMesh({
-      field: opts.analysis.field,
-      colorFn: makeBiomeColorFn(opts.analysis.field, opts.analysis.biomeField),
+      field: opts.world.field,
+      colorFn: makeBiomeColorFn(opts.world.field, opts.world.biomeField),
       material: this.terrainMaterial.material,
     });
     this.scene.add(this.terrain.group);
@@ -98,6 +132,8 @@ export class TerrainView {
       waveAmount: 0,
       cacheKey: "river",
     });
+    this.patchMaterial?.(this.oceanWater.material, "water");
+    this.patchMaterial?.(this.riverWater.material, "water");
     this.scene.add(this.waterGroup);
     this.rebuildWater();
   }
@@ -105,9 +141,16 @@ export class TerrainView {
   /** Load the scatter models once, then start populating chunks. */
   async loadModels(): Promise<void> {
     this.protos = await loadProtos(ALL_MODEL_URLS);
+    if (this.patchMaterial) {
+      // Patch every submesh material of every proto. These are this view's own
+      // freshly-loaded materials, so nothing here reaches another session.
+      for (const proto of this.protos.values()) {
+        for (const sub of proto.submeshes) this.patchMaterial(sub.material, "scatter");
+      }
+    }
     this.scatter = new ScatterLayer({
-      field: this.analysis.field,
-      biomeField: this.analysis.biomeField,
+      field: this.world.field,
+      biomeField: this.world.biomeField,
       seed: this.seed,
       protos: this.protos,
       preset: this.preset,
@@ -115,31 +158,42 @@ export class TerrainView {
     this.scene.add(this.scatter.group);
   }
 
-  /** Replace the analysis after a regeneration or a completed brush stroke. */
-  setAnalysis(analysis: ViewAnalysis, seed: number, riverDensity: number): void {
-    const sizeChanged = analysis.field.size !== this.analysis.field.size;
-    this.analysis = analysis;
+  /** Replace the world after a regeneration or a completed brush stroke. */
+  setWorld(world: WorldSource, seed: number, riverDensity: number): void {
+    const sizeChanged = world.field.size !== this.world.field.size;
+    this.world = world;
     this.seed = seed;
     this.riverDensity = riverDensity;
 
     if (sizeChanged) {
       this.terrain.dispose();
       this.scene.remove(this.terrain.group);
-      this.extent = extentOf(analysis.field);
+      this.extent = extentOf(world.field);
       this.terrain = new TerrainMesh({
-        field: analysis.field,
-        colorFn: makeBiomeColorFn(analysis.field, analysis.biomeField),
+        field: world.field,
+        colorFn: makeBiomeColorFn(world.field, world.biomeField),
         material: this.activeMaterial(),
       });
       this.scene.add(this.terrain.group);
     } else {
       // Repoint at the NEW field. Marking the old one dirty would rebuild every
       // chunk from the previous map's heights and biomes.
-      this.terrain.setSource(analysis.field, this.currentColorFn());
+      this.terrain.setSource(world.field, this.currentColorFn());
     }
 
     this.rebuildWater();
-    this.scatter?.refresh(analysis.field, analysis.biomeField, seed);
+    this.scatter?.refresh(world.field, world.biomeField, seed);
+  }
+
+  /**
+   * The editor's entry point: replaces the world AND the overlay extras in one call.
+   * A `ViewAnalysis` satisfies both halves, so this is just `setWorld` plus keeping
+   * the overlay data in step — forgetting the second half would leave `setOverlay`
+   * drawing the previous map's moisture.
+   */
+  setAnalysis(analysis: ViewAnalysis, seed: number, riverDensity: number): void {
+    this.overlays = analysis;
+    this.setWorld(analysis, seed, riverDensity);
   }
 
   /**
@@ -151,8 +205,18 @@ export class TerrainView {
     this.scatter?.invalidate(minI, minJ, maxI, maxJ);
   }
 
+  /**
+   * Switch the analysis overlay. A no-op without `overlays` — a match constructs
+   * this view without them and has no overlay to show.
+   */
   setOverlay(mode: OverlayMode): void {
     if (this.overlay === mode) return;
+    if (!this.overlays && mode !== "terrain") {
+      if (import.meta.env.DEV) {
+        console.warn(`TerrainView: overlay "${mode}" needs \`overlays\`; ignoring.`);
+      }
+      return;
+    }
     this.overlay = mode;
     this.terrain.setMaterial(this.activeMaterial());
     this.applyColors();
@@ -172,16 +236,19 @@ export class TerrainView {
 
   /** Colour provider for the active overlay, or the natural biome colouring. */
   private currentColorFn() {
-    const overlayFn = makeOverlayColorFn(this.overlay, {
-      field: this.analysis.field,
-      hydrology: this.analysis.hydrology,
-      biomeField: this.analysis.biomeField,
-      nav: this.analysis.nav,
-      minHeight: this.analysis.minHeight,
-      maxHeight: this.analysis.maxHeight,
-      riverDensity: this.riverDensity,
-    });
-    return overlayFn ?? makeBiomeColorFn(this.analysis.field, this.analysis.biomeField);
+    const overlays = this.overlays;
+    const overlayFn = overlays
+      ? makeOverlayColorFn(this.overlay, {
+          field: this.world.field,
+          hydrology: overlays.hydrology,
+          biomeField: this.world.biomeField,
+          nav: overlays.nav,
+          minHeight: overlays.minHeight,
+          maxHeight: overlays.maxHeight,
+          riverDensity: this.riverDensity,
+        })
+      : null;
+    return overlayFn ?? makeBiomeColorFn(this.world.field, this.world.biomeField);
   }
 
   private applyColors(): void {
@@ -203,19 +270,15 @@ export class TerrainView {
       this.waterGroup.remove(mesh);
       mesh.geometry.dispose();
     }
-    this.ocean = buildOcean(
-      this.analysis.field,
-      this.oceanWater.material,
-      this.preset.oceanSegments,
-    );
+    this.ocean = buildOcean(this.world.field, this.oceanWater.material, this.preset.oceanSegments);
     this.waterGroup.add(this.ocean);
 
-    this.rivers = buildRivers(this.analysis.hydrology.rivers, this.riverWater.material);
+    this.rivers = buildRivers(this.world.hydrology.rivers, this.riverWater.material);
     if (this.rivers) this.waterGroup.add(this.rivers);
 
     this.lakes = buildLakes(
-      this.analysis.field,
-      this.analysis.hydrology.lakes,
+      this.world.field,
+      this.world.hydrology.lakes,
       this.riverWater.material,
     );
     if (this.lakes) this.waterGroup.add(this.lakes);

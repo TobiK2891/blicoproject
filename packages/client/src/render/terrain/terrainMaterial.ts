@@ -13,9 +13,14 @@ import { MeshBasicMaterial, MeshStandardMaterial } from "three";
  *
  * Built by extending `MeshStandardMaterial` through `onBeforeCompile` rather than
  * as a custom `ShaderMaterial`, so the scene's sun, hemisphere light, shadows and
- * fog all keep working. That depends on three's internal chunk names, so three
- * stays pinned at r184 and `assertTerrainShaderCompiles` guards the upgrade path
- * (ADR 0002).
+ * fog all keep working. That depends on three's internal chunk names, so three stays
+ * pinned at r184 (ADR 0002) and `shaderGuard.test.ts` asserts every chunk this file
+ * patches still exists in r184's shader sources.
+ *
+ * The failure mode that test exists for is silent: every patch below is a
+ * `String.replace` on an `#include` line, and `replace` with a needle that does not
+ * match returns the input UNCHANGED. A renamed chunk would compile cleanly and
+ * simply render flat, unfaceted terrain with no error anywhere.
  */
 
 export interface TerrainMaterialOpts {

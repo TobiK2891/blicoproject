@@ -135,14 +135,24 @@ export function clearAutosave(): void {
 export interface BakeInfo {
   hash: string;
   bytes: number;
+  /**
+   * The canonical bytes themselves.
+   *
+   * Returned rather than discarded because the bake IS the play artifact: a match
+   * is started from these bytes, not from the recipe. Re-generating from a recipe
+   * would not do — ADR 0004 only promises the generator is deterministic where that
+   * is free, i.e. on one engine, so a recipe cannot stand in for the bytes across
+   * two machines. Whoever intends to play a map has to keep them.
+   */
+  buffer: ArrayBuffer;
 }
 
 /**
- * Bake the current map and return its identity.
+ * Bake the current map and return its identity plus its bytes.
  *
- * This is the artifact a match would reference (`MapRef.bakeHash`). Producing it
- * in the editor is how the author can see that two identical recipes really do
- * yield the same map, and what its transfer size will be.
+ * This is the artifact a match references (`MapRef.bakeHash`). Producing it in the
+ * editor is how the author can see that two identical recipes really do yield the
+ * same map, and what its transfer size will be.
  */
 export async function bake(
   field: Heightfield,
@@ -158,7 +168,7 @@ export async function bake(
       overrides,
     ),
   );
-  return { hash: await hashBakeBuffer(buffer), bytes: buffer.byteLength };
+  return { hash: await hashBakeBuffer(buffer), bytes: buffer.byteLength, buffer };
 }
 
 /** Re-export so callers do not also need to import from shared. */

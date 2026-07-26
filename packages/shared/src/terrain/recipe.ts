@@ -13,78 +13,20 @@
 
 import { z } from "zod";
 import { MAP_SIZE_KEYS } from "./field";
+import { defaultGeneratorParams, type GeneratorParams } from "./params";
 import {
-  BIOME_RANGES,
-  EROSION_RANGES,
-  HYDROLOGY_RANGES,
-  SHAPE_RANGES,
-  SPAWN_RANGES,
-  defaultGeneratorParams,
-  type GeneratorParams,
-} from "./params";
+  BiomeSchema,
+  ErosionSchema,
+  HydrologySchema,
+  SerializedChunkSchema,
+  ShapeSchema,
+  SpawnParamsSchema,
+  SpawnPointSchema,
+} from "./paramSchemas";
 import { deserializeOverrides, serializeOverrides, type Overrides } from "./overrides";
 
 /** Bumped when the recipe layout changes in a way older files cannot express. */
 export const RECIPE_FORMAT_VERSION = 1;
-
-/** Build a Zod number schema straight from a UI range, so the two cannot drift. */
-function ranged(r: { min: number; max: number }) {
-  return z.number().finite().min(r.min).max(r.max);
-}
-
-const ShapeSchema = z.object({
-  waterLine: ranged(SHAPE_RANGES.waterLine),
-  continentScale: ranged(SHAPE_RANGES.continentScale),
-  mountainous: ranged(SHAPE_RANGES.mountainous),
-  reliefHeight: ranged(SHAPE_RANGES.reliefHeight),
-  roughness: ranged(SHAPE_RANGES.roughness),
-  warp: ranged(SHAPE_RANGES.warp),
-  borderFalloff: ranged(SHAPE_RANGES.borderFalloff),
-});
-
-const ErosionSchema = z.object({
-  enabled: z.boolean(),
-  intensity: ranged(EROSION_RANGES.intensity),
-  radius: ranged(EROSION_RANGES.radius),
-  inertia: ranged(EROSION_RANGES.inertia),
-  capacity: ranged(EROSION_RANGES.capacity),
-  erodeSpeed: ranged(EROSION_RANGES.erodeSpeed),
-  depositSpeed: ranged(EROSION_RANGES.depositSpeed),
-  evaporation: ranged(EROSION_RANGES.evaporation),
-  gravity: ranged(EROSION_RANGES.gravity),
-  maxLifetime: ranged(EROSION_RANGES.maxLifetime),
-});
-
-const HydrologySchema = z.object({
-  riverDensity: ranged(HYDROLOGY_RANGES.riverDensity),
-  riverBaseWidth: ranged(HYDROLOGY_RANGES.riverBaseWidth),
-  riverWidthGrowth: ranged(HYDROLOGY_RANGES.riverWidthGrowth),
-  minLakeDepth: ranged(HYDROLOGY_RANGES.minLakeDepth),
-  minLakeCells: ranged(HYDROLOGY_RANGES.minLakeCells),
-  marshChance: ranged(HYDROLOGY_RANGES.marshChance),
-  marshReach: ranged(HYDROLOGY_RANGES.marshReach),
-  marshFloodRise: ranged(HYDROLOGY_RANGES.marshFloodRise),
-  marshMaxSlope: ranged(HYDROLOGY_RANGES.marshMaxSlope),
-  moistureReach: ranged(HYDROLOGY_RANGES.moistureReach),
-  altitudeDrying: ranged(HYDROLOGY_RANGES.altitudeDrying),
-});
-
-const BiomeSchema = z.object({
-  beachHeight: ranged(BIOME_RANGES.beachHeight),
-  rockSlope: ranged(BIOME_RANGES.rockSlope),
-  snowLine: ranged(BIOME_RANGES.snowLine),
-  forestMoisture: ranged(BIOME_RANGES.forestMoisture),
-  desertMoisture: ranged(BIOME_RANGES.desertMoisture),
-  vegetationDensity: ranged(BIOME_RANGES.vegetationDensity),
-  rockDensity: ranged(BIOME_RANGES.rockDensity),
-});
-
-const SpawnParamsSchema = z.object({
-  playerCount: ranged(SPAWN_RANGES.playerCount).int(),
-  evaluationRadius: ranged(SPAWN_RANGES.evaluationRadius),
-  minSeparation: ranged(SPAWN_RANGES.minSeparation),
-  buildableSlope: ranged(SPAWN_RANGES.buildableSlope),
-});
 
 export const GeneratorParamsSchema = z.object({
   seed: z.number().int().min(0).max(0xffffffff),
@@ -94,20 +36,6 @@ export const GeneratorParamsSchema = z.object({
   hydrology: HydrologySchema,
   biome: BiomeSchema,
   spawn: SpawnParamsSchema,
-});
-
-const SerializedChunkSchema = z.object({
-  cx: z.number().int().min(0),
-  cy: z.number().int().min(0),
-  height: z.string().optional(),
-  biome: z.string().optional(),
-  tree: z.string().optional(),
-  rock: z.string().optional(),
-});
-
-const SpawnPointSchema = z.object({
-  x: z.number().finite(),
-  z: z.number().finite(),
 });
 
 export const MapRecipeSchema = z.object({

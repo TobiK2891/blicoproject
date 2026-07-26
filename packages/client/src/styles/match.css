@@ -1,0 +1,133 @@
+/*
+ * In-match HUD.
+ *
+ * ## One grid, nine named areas. Never `position: absolute` inside `.hud`.
+ *
+ * The predecessor's HUD was 17 hard-pinned absolute panels across 2 735 lines, with
+ * magic offsets like `left: 252px` coupling one panel's position to a sibling's
+ * width — so moving anything moved everything, and one component was already dead
+ * without anyone noticing. This file exists to make that impossible:
+ *
+ *  - Every panel gets a `grid-area`. If you find yourself reaching for
+ *    `position: absolute` in here, the layout wants a new named area instead.
+ *  - `pointer-events: none` on the grid, `auto` on its children. That single pair is
+ *    what replaces the predecessor's positioning arithmetic: the world stays
+ *    clickable THROUGH the empty parts of the layout, so panels no longer have to be
+ *    laid out around where the player needs to click.
+ *  - Full-bleed overlays (pause, away, menu, hotkeys) are SIBLINGS of `.hud`, not
+ *    grid children — they must swallow input so the world cannot be commanded
+ *    through them.
+ *
+ * Colours come from the tokens in `tokens.css` only (ADR 0018). A `var(--x, fallback)`
+ * in here is a smell, not a safety net: it hides a missing token.
+ */
+
+.match {
+  position: relative;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.match-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.match-canvas canvas {
+  display: block;
+  /* Stops the browser turning a drag into a scroll or a pinch-zoom gesture. */
+  touch-action: none;
+}
+
+/* ------------------------------------------------------------------ the grid */
+
+.hud {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(200px, 16vw) 1fr minmax(220px, 20vw);
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas:
+    "top-left    top-center    top-right"
+    "mid-left    mid-center    mid-right"
+    "bottom-left bottom-center bottom-right";
+  gap: 0.75rem;
+  padding: 0.75rem;
+  pointer-events: none;
+  font-family: var(--font-ui);
+  color: var(--text);
+}
+
+.hud > * {
+  pointer-events: auto;
+}
+
+.hud-panel {
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 0.5rem 0.6rem;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+/* Secondary readouts: measurements, hashes, hints. */
+.hud-dim {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.hud-status {
+  justify-self: center;
+  text-align: center;
+}
+
+/* --------------------------------------------------------------- overlays */
+
+/*
+ * Siblings of `.hud`, deliberately. An overlay that let clicks through would let a
+ * player issue orders during a pause or while a modal asks them to confirm leaving.
+ */
+.match-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.9rem;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  text-align: center;
+  padding: 2rem;
+}
+
+.match-loading h1 {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 1.6rem;
+  font-weight: 400;
+}
+
+.match-loading p {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.match-loading-bar {
+  width: min(360px, 70vw);
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.match-loading-fill {
+  height: 100%;
+  background: var(--accent);
+  /* Eases the jump between coarse stage boundaries without ever going backwards —
+     the progress value itself is already monotone. */
+  transition: width 180ms ease-out;
+}
