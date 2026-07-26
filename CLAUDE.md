@@ -70,9 +70,14 @@ makes the table worse, it is wrong regardless of how it looks in one screenshot.
 ## Current state
 
 - ✅ Monorepo, tooling, docs, ADRs
-- ✅ Terrain core in `shared` — 112 tests
-- ⬜ Client shell (i18n, theme, menu, audio)
-- ⬜ Renderer core, terrain/water rendering
-- ⬜ Map creator
+- ✅ Terrain core in `shared` — heightfield, noise, erosion, hydrology, biomes,
+  scatter, overrides, spawns, nav, pads, recipe, bake, raycast
+- ✅ Client shell — i18n with interpolation and plurals, theme, menu, settings, audio
+- ✅ Renderer — chunked terrain with LOD and skirts, hybrid shading, Gerstner water,
+  rivers, lakes, procedural scatter with distance bands
+- ✅ Map creator — worker-driven generation, height/biome/density brushes, undo,
+  spawn tool, eight analysis overlays, recipe save/load/autosave, bake + hash
 - ⬜ Server: lobby, lockstep relay, bake content store, saved games
 - ⬜ Simulation
+
+154 tests. Known gaps are listed at the end of `docs/ARCHITECTURE.md`.

@@ -199,12 +199,35 @@ tuned blind.
 | Stage | State |
 | --- | --- |
 | Monorepo, tooling, docs, ADRs | ✅ |
-| Terrain core (`shared/terrain`, 112 tests) | ✅ |
-| Client shell — i18n, theme, menu, audio, settings | in progress |
-| Renderer core + terrain/water rendering | planned |
-| Map creator | planned |
+| Terrain core (`shared/terrain`) | ✅ |
+| Client shell — i18n, theme, menu, audio, settings | ✅ |
+| Renderer — terrain, water, scatter | ✅ |
+| Map creator | ✅ |
 | Server — lobby, lockstep relay, bake content store, saved games | planned |
 | Simulation — units, buildings, economy, combat | planned |
+
+## Known gaps
+
+Things deliberately left unfinished, so nobody has to rediscover them:
+
+- **Lakes are rare** (0–1 per default map). Erosion's deposition fills most pits,
+  and fluvial processes do not create lakes — glaciation and tectonics do. A
+  dedicated basin component is the honest fix. ([ADR 0013](adr/0013-generator-pipeline.md))
+- **Chunk LOD seams are unverified visually.** Skirts are implemented and sized from
+  each chunk's own relief, but no screenshot has confirmed they close every crack.
+- **Scatter frame cost is only half-measured.** The pre-fix figure is solid
+  (12 900 draw calls and 7.6 M triangles per frame at full density to 2.2 km); the
+  post-fix figure is not, because it needs a compositing window. The instance-count
+  reduction itself is asserted in `scatter.test.ts`.
+- **No pathfinding**, only walkability and connected regions. A* over the nav
+  raster with string-pulling is the intended shape. ([ADR 0008](adr/0008-continuous-world-space.md))
+- **No bake store** on either side yet — the editor computes and shows the hash, but
+  nothing caches or serves it. ([ADR 0005](adr/0005-map-recipe-and-bake.md))
+- **Scatter has no clearance** around structures, because there are no structures.
+- **Rerolling a seed can leave a sculpted plateau** floating over unrelated terrain.
+  Detectable, not currently flagged. ([ADR 0006](adr/0006-derived-by-default-delta-where-painted.md))
+- **`CREDITS.md` files are not surfaced in the UI.** Required before any public
+  release that ships CC-BY assets. ([ADR 0020](adr/0020-proprietary-license.md))
 
 ## What was deliberately left behind
 

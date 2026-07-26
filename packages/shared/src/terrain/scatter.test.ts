@@ -86,10 +86,16 @@ describe("scatterChunk", () => {
     }
   });
 
-  it("thins out when the spacing is scaled up for distance LOD", () => {
+  it("thins out quadratically when the spacing is scaled up for distance LOD", () => {
+    // The renderer relies on this: instance count falls with the SQUARE of the
+    // spacing, which is what makes distance bands the dominant frame-cost lever.
+    // A fully dense scatter to 2.2 km measured 7.6 M triangles per frame.
     const near = scatterChunk(opts());
-    const far = scatterChunk(opts({ spacingScale: 2 }));
-    expect(far.length).toBeLessThan(near.length);
+    const mid = scatterChunk(opts({ spacingScale: 1.7 }));
+    const far = scatterChunk(opts({ spacingScale: 2.8 }));
+    expect(mid.length / near.length).toBeLessThan(0.45); // ≈ 1/1.7²
+    expect(far.length / near.length).toBeLessThan(0.2); // ≈ 1/2.8²
+    expect(far.length).toBeGreaterThan(0);
   });
 
   it("returns nothing when there are no model variants", () => {
