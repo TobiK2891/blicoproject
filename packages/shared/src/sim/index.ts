@@ -1,0 +1,21 @@
+// The deterministic simulation.
+//
+// Read order: types (what state IS) → context (what is derived once from the bake) →
+// path (how movement decisions are made) → commands (validate then apply) → step.
+//
+// Everything here obeys the restricted-maths rule (CLAUDE.md invariant 4): `+ - * /`,
+// `Math.sqrt`, comparisons and integer arithmetic. No `Math.hypot`, no trig, no
+// `Math.pow`, no `Math.random`, no `Date`.
+export * from "./types";
+export * from "./config";
+export * from "./context";
+export * from "./path/grid";
+export * from "./path/heap";
+export * from "./path/los";
+export * from "./path/astar";
+export * from "./commands/types";
+export * from "./commands/validate";
+export * from "./commands/apply";
+export * from "./step/init";
+export * from "./step/movement";
+export * from "./step/step";

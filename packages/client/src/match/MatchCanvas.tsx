@@ -1,36 +1,55 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import type { PerspectiveCamera } from "three";
 import type { MapControls } from "three/addons/controls/MapControls.js";
-import { extentOf } from "@blico/shared";
-import { TerrainView } from "../render/TerrainView";
+import { extentOf, TICK_RATE } from "@blico/shared";
+import { MatchView } from "../render/MatchView";
 import { createMatchControls, createViewCamera } from "../render/core/cameras";
 import { CameraDrive } from "../render/core/cameraDrive";
 import { detectAutoTier, type ResolvedTier } from "../render/core/quality";
+import type { UnitView } from "../render/units/unitLayer";
+import type { OrderMarker } from "../render/units/groundMarkers";
 import { buildSandbox, type Sandbox, type SandboxProgress } from "./sandbox";
+import { LocalMatch } from "./localMatch";
+import { MatchClock } from "./clock";
+import { coloursForSlots, SELECTION_HEX } from "./palette";
+import { attachMatchInput } from "./input";
+import { Selection, type Rect } from "./selection";
 import { useI18n } from "../i18n";
 
 /**
- * Largest frame step the camera will act on, in seconds.
+ * The in-match three.js host.
  *
- * A backgrounded tab resumes with a multi-second gap, and pan speed is
- * metres-per-second — without this clamp the first frame back teleports the camera
- * clear across the map.
+ * Same lifecycle shape as the editor's `MapCanvas`: build in `onMount`, drive one
+ * `requestAnimationFrame` loop, tear everything down in `onCleanup` — that last part
+ * because browsers allow only a handful of live WebGL contexts, so a leaked one on every
+ * route change silently kills the canvas.
+ *
+ * Everything else lives elsewhere on purpose: scene composition in `MatchView`, camera
+ * behaviour in `CameraDrive`, input rules in `input.ts`, selection rules in `selection.ts`.
+ * What stays here is the part that genuinely needs the framework and the DOM.
  */
+
+/** Largest frame step the camera acts on. A backgrounded tab returns with a huge gap. */
 const MAX_FRAME_DT = 0.05;
+
+/** Selection ring radius in metres — a little wider than the unit's own footprint. */
+const SELECTION_RADIUS_M = 9;
 
 /**
  * Live match internals, exposed on `window` in development only.
  *
- * Camera behaviour — edge scrolling, keyboard pan, the azimuth ease — cannot be
- * verified from the outside: it is state inside three.js objects, and this window does
- * not composite so a screenshot is not available either. This handle is how those
- * checks are made at all. The `F3` debug overlay will read the same values, so this is
- * the beginning of that panel rather than a throwaway.
+ * Camera and selection behaviour is state inside three.js objects, and this window does not
+ * composite so a screenshot is not available either — this handle is how those checks are
+ * made at all. The `F3` debug overlay will read the same values, so it is the beginning of
+ * that panel rather than a throwaway.
  */
 export interface MatchDebugHandle {
   camera: PerspectiveCamera;
   controls: MapControls;
   drive: CameraDrive;
+  match: LocalMatch;
+  selection: Selection;
+  clock: MatchClock;
 }
 
 declare global {
@@ -39,30 +58,6 @@ declare global {
   }
 }
 
-/** True when a text field has focus, so WASD types instead of driving the camera. */
-function typing(): boolean {
-  const el = document.activeElement;
-  if (!el) return false;
-  const tag = el.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || (el as HTMLElement).isContentEditable;
-}
-
-/**
- * The in-match three.js host.
- *
- * Same lifecycle shape as the editor's `MapCanvas`: build in `onMount`, drive one
- * `requestAnimationFrame` loop, tear everything down in `onCleanup` — that last part
- * because browsers allow only a handful of live WebGL contexts, so a leaked one on
- * every route change silently kills the canvas.
- *
- * It constructs `TerrainView` with a `WorldSource` and **no overlay extras**, which is
- * the whole point of narrowing that type: a match has no summed-area tables, no spawn
- * analysis and no moisture raster to give it, and now does not need to invent them.
- *
- * Camera handling here is deliberately the editor's orbit preset. The RTS camera —
- * edge scrolling, screen-relative keyboard pan, minimap jump — is its own milestone;
- * borrowing the working one keeps this milestone about the data path.
- */
 export function MatchCanvas() {
   const { t, n } = useI18n();
   let host!: HTMLDivElement;
@@ -75,10 +70,14 @@ export function MatchCanvas() {
   const [ready, setReady] = createSignal<Sandbox | null>(null);
   const [failed, setFailed] = createSignal<string | null>(null);
   const [tick, setTick] = createSignal(0);
+  const [selectedCount, setSelectedCount] = createSignal(0);
+  const [orderState, setOrderState] = createSignal<"idle" | "moving">("idle");
+  const [marquee, setMarquee] = createSignal<Rect | null>(null);
+  const [notice, setNotice] = createSignal<string | null>(null);
 
   onMount(() => {
     let disposed = false;
-    let view: TerrainView | null = null;
+    let view: MatchView | null = null;
     let raf = 0;
     let observer: ResizeObserver | null = null;
     let controls: MapControls | null = null;
@@ -93,16 +92,26 @@ export function MatchCanvas() {
         if (!disposed) setFailed(err instanceof Error ? err.message : String(err));
         return;
       }
-      // The route may have been left while the worker was still eroding.
       if (disposed) return;
 
       setProgress(null);
       setReady(sandbox);
 
       const extent = extentOf(sandbox.world.field);
-      let autoTier: ResolvedTier = "med";
+      // One player per spawn, all locally controlled. The sandbox has no opponent; slot 0 is
+      // "me" and the rest exist so unit colours and separation are exercised rather than
+      // merely theoretical.
+      const slots = sandbox.analysis.spawns.map((_, index) => index);
+      const localSlot = 0;
+      const match = new LocalMatch(
+        sandbox.simContext,
+        slots.map((slot) => ({ slot, spawnIndex: slot })),
+      );
+      const selection = new Selection();
+      const clock = new MatchClock(TICK_RATE, performance.now());
 
-      view = new TerrainView({
+      let autoTier: ResolvedTier = "med";
+      view = new MatchView({
         host,
         world: sandbox.world,
         seed: sandbox.params.seed,
@@ -110,12 +119,15 @@ export function MatchCanvas() {
         rockSlope: sandbox.params.biome.rockSlope,
         tier: "auto",
         autoTier,
+        colours: coloursForSlots(slots),
+        selectionColour: SELECTION_HEX,
+        selectionRadius: SELECTION_RADIUS_M,
       });
       const activeView = view;
 
       void detectAutoTier(activeView.renderer.getContext()).then((tier) => {
         autoTier = tier;
-        if (!disposed) activeView.setQuality("auto", tier);
+        if (!disposed) activeView.terrain.setQuality("auto", tier);
       });
       void activeView.loadModels();
       activeView.buildAll();
@@ -129,76 +141,36 @@ export function MatchCanvas() {
       const activeControls = controls;
       const drive = new CameraDrive({ extent });
 
-      // Start looking at the first spawn rather than the map centre — on a mostly
+      // Frame on the local player's own unit rather than the map centre — on a mostly
       // oceanic map the centre is often open water, which reads as a broken load.
-      const first = sandbox.analysis.spawns[0];
-      if (first) {
-        // Place the camera due south of and above the spawn, then let `focusOn` centre
-        // it. Setting position and target independently is how you end up with a
-        // camera pointing somewhere other than where the controls think it is.
-        camera.position.set(first.x, 900, first.z + 900);
-        activeControls.target.set(first.x, 0, first.z);
+      const own = match.state.units.find((u) => u.owner === localSlot);
+      if (own) {
+        camera.position.set(own.x, 420, own.z + 420);
+        activeControls.target.set(own.x, 0, own.z);
         activeControls.update();
       }
 
-      // ---- input for the camera ----
-      // Listeners live here rather than inside CameraDrive so the class stays
-      // testable without a DOM and can also be driven from the minimap later.
-      const onKey = (e: KeyboardEvent) => {
-        if (typing()) return;
-        if (e.type === "keydown" && e.code === "Home") {
-          drive.resetAzimuth();
-          return;
-        }
-        drive.setKey(e.code, e.type === "keydown");
-      };
-      const onPointerMove = (e: PointerEvent) => {
-        const rect = dom.getBoundingClientRect();
-        drive.setPointer(
-          e.clientX - rect.left,
-          e.clientY - rect.top,
-          rect.width,
-          rect.height,
-          true,
+      const syncSelection = () => {
+        setSelectedCount(selection.size);
+        const moving = match.state.units.some(
+          (u) => u.owner === localSlot && selection.has(u.id) && u.path.length > u.pathSeg,
         );
+        setOrderState(moving ? "moving" : "idle");
       };
-      // Moving onto a HUD panel fires this, because a panel with `pointer-events: auto`
-      // becomes the target and the canvas is left. Without it the last known pointer
-      // position could sit in the edge band forever and scroll the map on its own.
-      const onPointerLeave = () => drive.clearPointer();
-      const onPointerDown = () => {
-        drive.setPointerDown(true);
-        // Any deliberate mouse action cancels an in-flight azimuth ease — fighting the
-        // user's own rotation would feel like the camera is stuck.
-        drive.cancelAzimuthReset();
-      };
-      const onPointerUp = () => drive.setPointerDown(false);
-      const onWheel = () => drive.cancelAzimuthReset();
-      const onBlur = () => drive.setWindowFocused(false);
-      const onFocus = () => drive.setWindowFocused(true);
 
-      window.addEventListener("keydown", onKey);
-      window.addEventListener("keyup", onKey);
-      window.addEventListener("blur", onBlur);
-      window.addEventListener("focus", onFocus);
-      dom.addEventListener("pointermove", onPointerMove);
-      dom.addEventListener("pointerleave", onPointerLeave);
-      dom.addEventListener("pointerdown", onPointerDown);
-      dom.addEventListener("pointerup", onPointerUp);
-      dom.addEventListener("pointercancel", onPointerUp);
-      dom.addEventListener("wheel", onWheel, { passive: true });
-      detachInput = () => {
-        window.removeEventListener("keydown", onKey);
-        window.removeEventListener("keyup", onKey);
-        window.removeEventListener("blur", onBlur);
-        window.removeEventListener("focus", onFocus);
-        dom.removeEventListener("pointermove", onPointerMove);
-        dom.removeEventListener("pointerleave", onPointerLeave);
-        dom.removeEventListener("pointerdown", onPointerDown);
-        dom.removeEventListener("pointerup", onPointerUp);
-        dom.removeEventListener("pointercancel", onPointerUp);
-        dom.removeEventListener("wheel", onWheel);
-      };
+      detachInput = attachMatchInput({
+        dom,
+        camera,
+        controls: activeControls,
+        drive,
+        match,
+        view: activeView,
+        selection,
+        field: sandbox.world.field,
+        localSlot,
+        onSelectionChange: syncSelection,
+        onMarquee: setMarquee,
+      });
 
       const resize = () => {
         const w = host.clientWidth;
@@ -212,27 +184,85 @@ export function MatchCanvas() {
       observer.observe(host);
       resize();
 
-      // A 20 Hz pump standing in for the simulation. There is no `step()` yet, so it
-      // only advances a counter — but it is the same cadence and the same ownership
-      // (one interval, cleaned up on unmount) the real tick loop will have, which is
-      // what makes the harness worth having before the sim exists.
-      pump = window.setInterval(() => setTick((k) => k + 1), 50);
+      // The 20 Hz simulation pump. A plain interval for now; the networked driver replaces
+      // it with a worker-pumped loop, because a backgrounded tab throttles page timers to
+      // once a minute while worker timers keep running at once a second.
+      let lastNotice = 0;
+      pump = window.setInterval(() => {
+        match.tick();
+        clock.onTick(performance.now());
+        setTick(match.state.tick);
+        selection.retain(new Set(match.state.units.map((u) => u.id)));
+        // Every tick, not only when the SELECTION changes: the selection can stay identical
+        // while what it is doing changes — an order arriving, a destination reached — and
+        // syncing only on selection changes left the panel claiming "holding position" about
+        // a unit that was visibly walking. Solid drops writes that do not change the value.
+        syncSelection();
+
+        const latest = match.events.length;
+        if (latest > lastNotice) {
+          lastNotice = latest;
+          const event = match.events[latest - 1]!;
+          if (event.type === "commandRejected") {
+            const key = `match.reject.${event.reason}`;
+            setNotice(key);
+            window.setTimeout(
+              () => setNotice((current) => (current === key ? null : current)),
+              1600,
+            );
+          }
+        }
+      }, 1000 / TICK_RATE);
 
       if (import.meta.env.DEV) {
-        window.__blicoMatch = { camera, controls: activeControls, drive };
+        window.__blicoMatch = { camera, controls: activeControls, drive, match, selection, clock };
       }
 
       const started = performance.now();
       let last = started;
+      const unitViews: UnitView[] = [];
       const loop = () => {
         raf = requestAnimationFrame(loop);
         const now = performance.now();
         const dt = Math.min((now - last) / 1000, MAX_FRAME_DT);
         last = now;
-        // Drive first, then let the controls apply damping to the result. The other
-        // order would have damping chase a target the drive is about to overwrite.
+
         drive.update(dt, camera, activeControls);
         activeControls.update();
+
+        // Pair each unit with where it was one tick ago. One reused array, because this runs
+        // up to 144 times a second.
+        unitViews.length = 0;
+        const prev = match.prevState;
+        for (const unit of match.state.units) {
+          const before = prev.units.find((u) => u.id === unit.id);
+          unitViews.push({
+            id: unit.id,
+            owner: unit.owner,
+            x: unit.x,
+            z: unit.z,
+            prevX: before?.x ?? unit.x,
+            prevZ: before?.z ?? unit.z,
+          });
+        }
+
+        activeView.setFrame(
+          unitViews,
+          clock.alpha(now),
+          // Rings follow the INTERPOLATED position, so they do not trail the unit by a tick.
+          selection
+            .list()
+            .map((id) => activeView.unitPositions.get(id))
+            .filter((p): p is { x: number; y: number; z: number } => p !== undefined),
+          match.state.units
+            .filter((u) => u.owner === localSlot && selection.has(u.id))
+            .map<OrderMarker>((u) => ({
+              path: u.path.slice(u.pathSeg),
+              fromX: u.x,
+              fromZ: u.z,
+            })),
+        );
+
         activeView.render(camera, activeControls.target, (now - started) / 1000);
       };
       raf = requestAnimationFrame(loop);
@@ -253,6 +283,20 @@ export function MatchCanvas() {
   return (
     <div class="match">
       <div class="match-canvas" ref={host} />
+
+      <Show when={marquee()}>
+        {(box) => (
+          <div
+            class="match-marquee"
+            style={{
+              left: `${box().minX}px`,
+              top: `${box().minY}px`,
+              width: `${box().maxX - box().minX}px`,
+              height: `${box().maxY - box().minY}px`,
+            }}
+          />
+        )}
+      </Show>
 
       <Show when={progress()}>
         {(p) => (
@@ -285,8 +329,6 @@ export function MatchCanvas() {
               <div>
                 {t("match.status.tick")} {n(tick(), 0)}
               </div>
-              {/* Measured on this machine, not estimated. The derive figure is what a
-                  joining peer pays before it can render anything. */}
               <div class="hud-dim">
                 {t("match.status.generated", { ms: n(sandbox().measurements.generateMs, 0) })} ·{" "}
                 {t("match.status.derived", { ms: n(sandbox().measurements.deriveMs, 0) })} ·{" "}
@@ -295,6 +337,25 @@ export function MatchCanvas() {
                 })}
               </div>
               <div class="hud-dim selectable">{sandbox().bakeHash.slice(0, 16)}…</div>
+            </div>
+
+            {/* One grid cell, two stacked children: two elements claiming the same
+                `grid-area` would overlap, and the toast has to sit above the panel. */}
+            <div class="hud-bottom-stack" style={{ "grid-area": "bottom-center" }}>
+              <Show when={notice()}>
+                {(key) => <div class="hud-panel hud-toast">{t(key())}</div>}
+              </Show>
+              <div class="hud-panel hud-selection">
+                <Show
+                  when={selectedCount() > 0}
+                  fallback={<span class="hud-dim">{t("match.selection.empty")}</span>}
+                >
+                  <div>
+                    {t("match.unit.settlers", { count: selectedCount() })} ·{" "}
+                    <span class="hud-dim">{t(`match.selection.order.${orderState()}`)}</span>
+                  </div>
+                </Show>
+              </div>
             </div>
           </div>
         )}

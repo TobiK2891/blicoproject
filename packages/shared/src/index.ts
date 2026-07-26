@@ -5,4 +5,5 @@
 // no DOM, no renderer, no network, no clock.
 export * from "./version";
 export * from "./terrain";
+export * from "./sim";
 export * from "./protocol";

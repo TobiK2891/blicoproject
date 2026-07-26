@@ -217,6 +217,49 @@ export const en = {
       derived: "derived in {ms} ms",
       bakeSize: "{kib} KiB",
     },
+    unit: {
+      // Plural categories; `t()` picks by `params.count`.
+      settlers: {
+        one: "{count} settler group",
+        other: "{count} settler groups",
+      },
+    },
+    selection: {
+      empty: "Nothing selected",
+      order: {
+        idle: "holding position",
+        // ONE key, not "Moving to " stitched to a coordinate at the call site: German
+        // inflects for case and gender, and a translator who only sees fragments cannot
+        // produce a correct sentence (ADR 0017).
+        moving: "on the move",
+      },
+    },
+    reject: {
+      "no-such-unit": "That unit is gone",
+      "not-owner": "Not your unit",
+      "not-controlled": "You are not in control of this player",
+      "out-of-bounds": "That is off the map",
+      "no-standing-room": "Nowhere to stand there",
+      "path-budget": "Too many orders at once — try again",
+      "no-path": "No way through",
+      "empty-selection": "Nothing selected",
+      "too-many-units": "Too many units in one order",
+    },
+    keys: {
+      title: "Controls",
+      select: "Select — left click",
+      marquee: "Select several — left drag",
+      addToSelection: "Add or remove — shift and left click",
+      selectAll: "Select all your units — Ctrl and A",
+      clearSelection: "Clear selection — Esc",
+      order: "Move — right click",
+      queueOrder: "Queue a move — shift and right click",
+      pan: "Pan — W A S D, arrows, or the screen edge",
+      zoom: "Zoom — mouse wheel",
+      rotate: "Rotate — middle drag",
+      resetRotation: "Face north — Home",
+      focus: "Centre on your units — Space",
+    },
   },
 };
 

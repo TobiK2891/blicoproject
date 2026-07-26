@@ -23,6 +23,8 @@
 
 import {
   analyseBake,
+  buildSimContext,
+  contextFingerprint,
   createBake,
   createOverrides,
   decodeBake,
@@ -35,6 +37,7 @@ import {
   type GeneratorParams,
   type MapSizeKey,
   type Overrides,
+  type SimContext,
 } from "@blico/shared";
 import { GenerationClient, type Progress } from "../editor/generationClient";
 import { loadAutosave } from "../editor/storage";
@@ -70,6 +73,14 @@ export interface Sandbox {
   analysis: BakeAnalysis;
   /** The narrow slice the renderer needs. No overlay extras. */
   world: WorldSource;
+  /**
+   * The simulation's static data, built through the SAME `buildSimContext` a server would
+   * call. Going through the real function rather than assembling something equivalent is
+   * what makes the sandbox's search graph the graph a real match would have.
+   */
+  simContext: SimContext;
+  /** Digest a joining peer would compare against, to prove it derived the same graph. */
+  contextHash: string;
   measurements: SandboxMeasurements;
 }
 
@@ -170,12 +181,26 @@ export async function buildSandbox(opts: SandboxOpts = {}): Promise<Sandbox> {
     throw new Error("sandbox: analyseBake returned no biome field");
   }
 
+  const simContext = buildSimContext(
+    {
+      size: analysis.size,
+      cellSize: analysis.cellSize,
+      seed: analysis.seed,
+      field: analysis.field,
+      walkable: analysis.nav.walkable,
+      spawns: analysis.spawns,
+    },
+    bakeHash,
+  );
+
   report?.({ phase: "ready", fraction: 1, detail: "ready" });
   return {
     bakeHash,
     bakeBuffer,
     params,
     analysis,
+    simContext,
+    contextHash: contextFingerprint(simContext),
     world: {
       field: analysis.field,
       biomeField: analysis.biomeField,

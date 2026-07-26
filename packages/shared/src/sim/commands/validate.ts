@@ -1,0 +1,148 @@
+/**
+ * Command validation — read-only, and the only place a game rule is decided.
+ *
+ * Checks run cheapest-first, so the common rejection (a click in the sea) never reaches
+ * the pathfinder. The expensive result is carried forward in the `Plan` rather than
+ * recomputed by `apply`.
+ */
+
+import { Control, type GameState, type Unit } from "../types";
+import type { SimContext } from "../context";
+import { findPath, pathBudgetFor, type PathScratch } from "../path/astar";
+import { sameRegion, snapToWalkable } from "../path/grid";
+import { SYSTEM_SLOT, type Command, type Plan } from "./types";
+
+/** Largest selection a single command may address. */
+export const MAX_SELECTION = 64;
+
+/** Rings `snapToWalkable` searches outward from a click. */
+const SNAP_RINGS = 3;
+
+/** Per-tick path budget, mutated in place as commands consume it. */
+export interface TickBudget {
+  paths: number;
+}
+
+/**
+ * Resolve unit ids to ascending indices, rejecting anything not owned by the sender.
+ *
+ * Ascending order is part of the determinism contract: `apply` writes in this order, and
+ * the formation offset a unit receives depends on its position in the list.
+ */
+function resolveUnits(
+  state: GameState,
+  owner: number,
+  unitIds: readonly number[],
+): { indices: number[] } | { reason: "no-such-unit" | "not-owner" | "empty-selection" } {
+  if (unitIds.length === 0) return { reason: "empty-selection" };
+  const indices: number[] = [];
+  // `state.units` is ascending by id, so a linear scan yields ascending indices without
+  // a sort — and a sort would need a comparator, which is another thing to get wrong.
+  const wanted = new Set(unitIds);
+  for (let k = 0; k < state.units.length; k++) {
+    const unit = state.units[k]!;
+    if (!wanted.has(unit.id)) continue;
+    if (unit.owner !== owner) return { reason: "not-owner" };
+    indices.push(k);
+  }
+  if (indices.length === 0) return { reason: "no-such-unit" };
+  return { indices };
+}
+
+/** The player whose slot this is, or undefined. */
+function playerOf(state: GameState, slot: number): { control: number } | undefined {
+  for (const p of state.players) if (p.slot === slot) return p;
+  return undefined;
+}
+
+export function validateCommand(
+  state: GameState,
+  command: Command,
+  ctx: SimContext,
+  budget: TickBudget,
+  scratch: PathScratch,
+): Plan {
+  switch (command.type) {
+    case "setControl": {
+      // Unreachable from a client — see `SYSTEM_SLOT`.
+      if (command.owner !== SYSTEM_SLOT) return { ok: false, reason: "not-owner", command };
+      if (!playerOf(state, command.slot)) return { ok: false, reason: "no-such-unit", command };
+      return { ok: true, command, unitIndices: [] };
+    }
+
+    case "stopUnits": {
+      if (command.unitIds.length > MAX_SELECTION) {
+        return { ok: false, reason: "too-many-units", command };
+      }
+      const resolved = resolveUnits(state, command.owner, command.unitIds);
+      if ("reason" in resolved) return { ok: false, reason: resolved.reason, command };
+      return { ok: true, command, unitIndices: resolved.indices };
+    }
+
+    case "moveUnits": {
+      if (command.unitIds.length > MAX_SELECTION) {
+        return { ok: false, reason: "too-many-units", command };
+      }
+      // An away slot must not act. Hardens the window between a reconnect and the
+      // `setControl` that restores the seat.
+      const player = playerOf(state, command.owner);
+      if (!player || player.control !== Control.Human) {
+        return { ok: false, reason: "not-controlled", command };
+      }
+      if (
+        !Number.isFinite(command.x) ||
+        !Number.isFinite(command.z) ||
+        command.x < 0 ||
+        command.z < 0 ||
+        command.x > ctx.extent ||
+        command.z > ctx.extent
+      ) {
+        return { ok: false, reason: "out-of-bounds", command };
+      }
+      const resolved = resolveUnits(state, command.owner, command.unitIds);
+      if ("reason" in resolved) return { ok: false, reason: resolved.reason, command };
+
+      const grid = ctx.pathGrid;
+      const goalNode = snapToWalkable(grid, command.x, command.z, SNAP_RINGS);
+      if (goalNode < 0) return { ok: false, reason: "no-standing-room", command };
+
+      // The lowest-id selected unit leads; the others follow its route. One command is
+      // one search, so the tick budget scales with ORDERS and not with selection size —
+      // otherwise "select forty units, right-click" costs forty searches in one tick.
+      const leader = state.units[resolved.indices[0]!]!;
+      const startNode = snapToWalkable(grid, leader.x, leader.z, SNAP_RINGS);
+      if (startNode < 0) return { ok: false, reason: "no-standing-room", command };
+
+      if (budget.paths <= 0) return { ok: false, reason: "path-budget", command };
+      budget.paths--;
+
+      const result = findPath(
+        grid,
+        { size: ctx.size, walkable: ctx.walkable },
+        scratch,
+        startNode,
+        goalNode,
+        leader.x,
+        leader.z,
+        { budget: pathBudgetFor(grid) },
+      );
+      if (!result) return { ok: false, reason: "no-path", command };
+
+      return {
+        ok: true,
+        command,
+        unitIndices: resolved.indices,
+        path: result.points,
+        // `sameRegion` is the authoritative answer, not whether the search happened to
+        // reach the node: a search can terminate at the goal and still have crossed no
+        // region boundary, and a caller showing "unreachable" must agree with the graph.
+        complete: result.complete && sameRegion(grid, startNode, goalNode),
+      };
+    }
+  }
+}
+
+/** Exposed for tests: a unit's remaining route length in waypoints. */
+export function remainingWaypoints(unit: Unit): number {
+  return unit.path.length - unit.pathSeg;
+}

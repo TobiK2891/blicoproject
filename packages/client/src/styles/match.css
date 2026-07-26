@@ -83,6 +83,57 @@
   text-align: center;
 }
 
+/*
+ * Two stacked panels in ONE grid cell. Giving both the same `grid-area` would overlap
+ * them — the grid places children on top of each other, it does not stack them.
+ */
+.hud-bottom-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  /* The stack itself is a layout box, so it must stay transparent to the pointer; only
+     its panels take input. */
+  pointer-events: none;
+}
+
+.hud-bottom-stack > * {
+  pointer-events: auto;
+}
+
+.hud-selection {
+  min-width: 12rem;
+  text-align: center;
+}
+
+.hud-toast {
+  border-color: color-mix(in srgb, var(--warning) 60%, var(--border));
+  animation: hud-toast-in 140ms ease-out;
+}
+
+@keyframes hud-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/*
+ * The selection marquee.
+ *
+ * A DOM rectangle rather than a three.js overlay: it is a screen-space affordance, it must
+ * be pixel-crisp, and drawing it in the scene would mean a second camera or an orthographic
+ * pass for four lines.
+ */
+.match-marquee {
+  position: absolute;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  pointer-events: none;
+  z-index: 2;
+}
+
 /* --------------------------------------------------------------- overlays */
 
 /*
