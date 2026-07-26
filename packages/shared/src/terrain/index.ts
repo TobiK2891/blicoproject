@@ -19,3 +19,5 @@ export * from "./pads";
 export * from "./recipe";
 export * from "./bake";
 export * from "./generate";
+export * from "./raycast";
+export * from "./distance";

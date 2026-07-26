@@ -25,7 +25,10 @@ const KIND_INDEX: Record<ScatterKind, number> = { tree: 1, rock: 2, grass: 3 };
 export const SCATTER_SPACING: Record<ScatterKind, number> = {
   tree: 13,
   rock: 22,
-  grass: 7.5,
+  // Tight, because grass is a near-field detail. The renderer stops building it
+  // a few hundred metres out; drawn to the horizon it would be millions of
+  // instances and buy nothing visible.
+  grass: 4.5,
 };
 
 /** Scale jitter (± fraction) per kind. */

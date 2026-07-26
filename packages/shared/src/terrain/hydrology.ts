@@ -24,6 +24,7 @@
  * Thresholds are rounded to integers so a boundary cell can never flip.
  */
 
+import { chamferDistance } from "./distance";
 import type { Heightfield } from "./field";
 import { fbmValue2D, smoothRamp } from "./noise";
 import type { HydrologyParams } from "./params";
@@ -507,49 +508,6 @@ export function extractLakes(
 /* -------------------------------------------------------------------- moisture */
 
 /**
- * Two-pass chamfer distance to the nearest water cell, in CELLS. Approximate
- * Euclidean (error < 2%), deterministic, and one order of magnitude cheaper than
- * an exact transform — plenty for driving a moisture falloff.
- */
-function distanceToWater(size: number, isWater: Uint8Array): Float32Array {
-  const n = size * size;
-  const dist = new Float32Array(n);
-  const FAR = 1e9;
-  for (let k = 0; k < n; k++) dist[k] = isWater[k] === 1 ? 0 : FAR;
-
-  const relax = (k: number, from: number, cost: number): void => {
-    const v = dist[from]! + cost;
-    if (v < dist[k]!) dist[k] = v;
-  };
-
-  for (let j = 0; j < size; j++) {
-    for (let i = 0; i < size; i++) {
-      const k = j * size + i;
-      if (dist[k] === 0) continue;
-      if (j > 0) {
-        relax(k, k - size, 1);
-        if (i > 0) relax(k, k - size - 1, SQRT2);
-        if (i < size - 1) relax(k, k - size + 1, SQRT2);
-      }
-      if (i > 0) relax(k, k - 1, 1);
-    }
-  }
-  for (let j = size - 1; j >= 0; j--) {
-    for (let i = size - 1; i >= 0; i--) {
-      const k = j * size + i;
-      if (dist[k] === 0) continue;
-      if (j < size - 1) {
-        relax(k, k + size, 1);
-        if (i < size - 1) relax(k, k + size + 1, SQRT2);
-        if (i > 0) relax(k, k + size - 1, SQRT2);
-      }
-      if (i < size - 1) relax(k, k + 1, 1);
-    }
-  }
-  return dist;
-}
-
-/**
  * Moisture in [0, 1] per cell. Three additive sources — regional humidity,
  * proximity to open water, and upstream flow — then dried out by altitude.
  *
@@ -568,7 +526,7 @@ export function moistureField(
   const { size, cellSize, data } = field;
   const n = size * size;
   const out = new Float32Array(n);
-  const dist = distanceToWater(size, isWater);
+  const dist = chamferDistance(size, isWater);
   const reachCells = p.moistureReach / cellSize;
   const humiditySeed = streamSeed(seed, SALT_HUMIDITY);
   const humidityOpts = {
