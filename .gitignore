@@ -1,0 +1,51 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+.cache/
+.turbo/
+*.tsbuildinfo
+
+# Vite
+packages/client/dist/
+packages/client/.vite/
+
+# Server runtime state (match persistence, baked map content store) — written at runtime
+packages/server/dist/
+packages/server/data/
+/data/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Test / coverage
+coverage/
+.nyc_output/
+
+# Caches
+.eslintcache
+.npm
+
+# Claude Code local-only config
+.claude/launch.json
+.claude/settings.local.json
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env
+.env
+.env.local
+.env.*.local

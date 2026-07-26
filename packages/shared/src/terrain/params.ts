@@ -1,0 +1,338 @@
+/**
+ * Every knob the map generator exposes, with its default and its UI range.
+ *
+ * The ranges live here rather than in the editor so that validation (Zod, in
+ * `recipe.ts`), the sliders and the tests all read the SAME numbers — a slider
+ * can never offer a value the schema rejects.
+ */
+
+import { MAP_SIZES, type MapSizeKey } from "./field";
+
+export interface Range {
+  min: number;
+  max: number;
+  /** Slider step. */
+  step: number;
+}
+
+/** Shape of the land: continents, mountains, roughness, sea level. */
+export interface ShapeParams {
+  /**
+   * THE primary knob: where the waterline cuts the continental field.
+   *
+   * Expressed on the NORMALIZED continental field (-1 … 1), not in metres. The
+   * field is normalized against its own distribution, so 0 means roughly half
+   * the map is land on every seed and every footprint: high values leave only
+   * peaks above water (archipelago), low values expose a continuous landmass.
+   * One code path, no modes (ADR 0011).
+   *
+   * A metre value cannot do this job — it fights the relief amplitude, so
+   * lowering `reliefHeight` would silently drown the map.
+   */
+  waterLine: number;
+  /**
+   * 0..1 — spatial scale of the landmasses. 0 = few very large continents,
+   * 1 = many small islands. Drives the continental mask frequency.
+   */
+  continentScale: number;
+  /** 0..1 — how much of the relief comes from ridged mountain ranges. */
+  mountainous: number;
+  /** Metres — total relief amplitude from the lowest basin to the highest crest. */
+  reliefHeight: number;
+  /** 0..1 — high-frequency surface roughness on top of the large forms. */
+  roughness: number;
+  /** 0..1 — domain-warping strength; bends features into curved valleys. */
+  warp: number;
+  /**
+   * 0..1 — how hard the map border sinks below sea level. 1 guarantees an ocean
+   * frame (no land runs off the edge); 0 lets the landmass reach the boundary.
+   */
+  borderFalloff: number;
+}
+
+export const SHAPE_RANGES: Record<keyof ShapeParams, Range> = {
+  waterLine: { min: -0.8, max: 0.9, step: 0.01 },
+  continentScale: { min: 0, max: 1, step: 0.01 },
+  mountainous: { min: 0, max: 1, step: 0.01 },
+  reliefHeight: { min: 100, max: 1600, step: 10 },
+  roughness: { min: 0, max: 1, step: 0.01 },
+  warp: { min: 0, max: 1, step: 0.01 },
+  borderFalloff: { min: 0, max: 1, step: 0.01 },
+};
+
+export const SHAPE_DEFAULTS: ShapeParams = {
+  waterLine: 0.1,
+  continentScale: 0.35,
+  mountainous: 0.55,
+  reliefHeight: 700,
+  roughness: 0.4,
+  warp: 0.45,
+  // 0.35 maps to a frame ~10 % of the extent wide — enough to guarantee the map
+  // is ringed by ocean, without the 32 % of each axis that 0.6 consumed.
+  borderFalloff: 0.35,
+};
+
+/** Particle-based hydraulic erosion. */
+export interface ErosionParams {
+  enabled: boolean;
+  /**
+   * 0..1 — droplet budget, scaled by cell count. At 1 roughly 1.5 droplets per
+   * cell, which is where valleys are fully carved on a medium map.
+   */
+  intensity: number;
+  /** Cells over which a droplet's erode/deposit is spread. Larger = smoother. */
+  radius: number;
+  /** 0..1 — how strongly a droplet keeps its previous direction. */
+  inertia: number;
+  /** Sediment a droplet can carry per unit of (slope × speed × water). */
+  capacity: number;
+  /** 0..1 — fraction of the capacity deficit eroded per step. */
+  erodeSpeed: number;
+  /** 0..1 — fraction of the excess sediment deposited per step. */
+  depositSpeed: number;
+  /** 0..1 — water lost per step. */
+  evaporation: number;
+  /** Acceleration converting a height drop into speed. */
+  gravity: number;
+  /** Hard cap on steps per droplet. */
+  maxLifetime: number;
+}
+
+export const EROSION_RANGES: Record<Exclude<keyof ErosionParams, "enabled">, Range> = {
+  intensity: { min: 0, max: 1, step: 0.01 },
+  radius: { min: 1, max: 6, step: 1 },
+  inertia: { min: 0, max: 0.95, step: 0.01 },
+  capacity: { min: 1, max: 16, step: 0.5 },
+  erodeSpeed: { min: 0.05, max: 1, step: 0.05 },
+  depositSpeed: { min: 0.05, max: 1, step: 0.05 },
+  evaporation: { min: 0.005, max: 0.1, step: 0.005 },
+  gravity: { min: 1, max: 20, step: 0.5 },
+  maxLifetime: { min: 8, max: 128, step: 8 },
+};
+
+export const EROSION_DEFAULTS: ErosionParams = {
+  enabled: true,
+  intensity: 0.6,
+  radius: 3,
+  inertia: 0.35,
+  capacity: 6,
+  erodeSpeed: 0.35,
+  depositSpeed: 0.3,
+  evaporation: 0.02,
+  gravity: 8,
+  maxLifetime: 48,
+};
+
+/** River and lake extraction from the flow field. */
+export interface HydrologyParams {
+  /**
+   * 0..1 — how dense the river network is. 1 = a fine dendritic web down to
+   * every brook, 0 = only the major trunks. Mapped to an absolute upstream-cell
+   * threshold (`riverThresholdCells`), so the same value means the same channel
+   * size on every map footprint rather than the same channel COUNT.
+   */
+  riverDensity: number;
+  /** Metres of channel width at the threshold; widens with upstream area. */
+  riverBaseWidth: number;
+  /** 0..1 — how fast width grows with upstream area. */
+  riverWidthGrowth: number;
+  /** Minimum lake depth in metres for a filled depression to count as a lake. */
+  minLakeDepth: number;
+  /** Minimum lake area in cells; smaller filled pits are treated as noise. */
+  minLakeCells: number;
+  /**
+   * Metres. How far inland from open water the moisture bonus reaches. Drives
+   * the wet-coast / dry-interior gradient that separates forest from steppe.
+   */
+  moistureReach: number;
+  /** 0..1 — how much altitude dries the air out (rain shadow, thin air). */
+  altitudeDrying: number;
+}
+
+export const HYDROLOGY_RANGES: Record<keyof HydrologyParams, Range> = {
+  riverDensity: { min: 0, max: 1, step: 0.01 },
+  riverBaseWidth: { min: 4, max: 60, step: 1 },
+  riverWidthGrowth: { min: 0, max: 1, step: 0.01 },
+  minLakeDepth: { min: 1, max: 40, step: 1 },
+  minLakeCells: { min: 4, max: 400, step: 4 },
+  moistureReach: { min: 200, max: 4000, step: 50 },
+  altitudeDrying: { min: 0, max: 1, step: 0.01 },
+};
+
+export const HYDROLOGY_DEFAULTS: HydrologyParams = {
+  riverDensity: 0.55,
+  riverBaseWidth: 14,
+  riverWidthGrowth: 0.5,
+  // Erosion's deposition pass fills most pits, so basins that survive it are
+  // few and shallow. A lower bar keeps ponds and tarns rather than reporting
+  // almost no standing water at all.
+  minLakeDepth: 2.5,
+  minLakeCells: 12,
+  moistureReach: 1200,
+  altitudeDrying: 0.45,
+};
+
+/** Biome thresholds and vegetation density. */
+export interface BiomeParams {
+  /** Metres above sea level that still count as beach. */
+  beachHeight: number;
+  /** Slope (rise/run) above which terrain reads as bare rock regardless of height. */
+  rockSlope: number;
+  /** Metres above sea level where snow starts. */
+  snowLine: number;
+  /** 0..1 moisture needed for closed forest. */
+  forestMoisture: number;
+  /** 0..1 moisture above which flat ground turns to marsh. */
+  marshMoisture: number;
+  /** Slope below which marsh can form. */
+  marshMaxSlope: number;
+  /** 0..1 — global multiplier on tree density. */
+  vegetationDensity: number;
+  /** 0..1 — global multiplier on loose-rock density. */
+  rockDensity: number;
+}
+
+export const BIOME_RANGES: Record<keyof BiomeParams, Range> = {
+  beachHeight: { min: 0, max: 40, step: 1 },
+  rockSlope: { min: 0.2, max: 1.5, step: 0.05 },
+  snowLine: { min: 100, max: 1600, step: 10 },
+  forestMoisture: { min: 0, max: 1, step: 0.01 },
+  marshMoisture: { min: 0.5, max: 1, step: 0.01 },
+  marshMaxSlope: { min: 0.01, max: 0.2, step: 0.01 },
+  vegetationDensity: { min: 0, max: 1, step: 0.01 },
+  rockDensity: { min: 0, max: 1, step: 0.01 },
+};
+
+export const BIOME_DEFAULTS: BiomeParams = {
+  // A genuine shore strip. The quadratic continental profile makes the coastal
+  // band very flat and therefore very WIDE, so an 8 m threshold labelled ~40 %
+  // of all land as bare sand.
+  beachHeight: 4,
+  rockSlope: 0.62,
+  // Below the peak altitude the default relief actually reaches, so snow caps
+  // appear on the highest ground instead of never showing up at all.
+  snowLine: 520,
+  // At 0.42 nearly every land cell cleared the bar and the maps came out as
+  // wall-to-wall forest with ~1 % open ground.
+  forestMoisture: 0.52,
+  marshMoisture: 0.82,
+  marshMaxSlope: 0.05,
+  vegetationDensity: 0.6,
+  rockDensity: 0.4,
+};
+
+/** Player spawn search. */
+export interface SpawnParams {
+  playerCount: number;
+  /** Metres — radius over which a spawn's buildable land and resources are scored. */
+  evaluationRadius: number;
+  /** Metres — minimum distance between two spawns. */
+  minSeparation: number;
+  /** Slope below which ground counts as buildable. */
+  buildableSlope: number;
+}
+
+export const SPAWN_RANGES: Record<keyof SpawnParams, Range> = {
+  playerCount: { min: 2, max: 8, step: 1 },
+  evaluationRadius: { min: 200, max: 1500, step: 50 },
+  minSeparation: { min: 400, max: 8000, step: 100 },
+  buildableSlope: { min: 0.05, max: 0.5, step: 0.01 },
+};
+
+export const SPAWN_DEFAULTS: SpawnParams = {
+  playerCount: 4,
+  evaluationRadius: 600,
+  minSeparation: 1500,
+  buildableSlope: 0.22,
+};
+
+/** Slope above which units cannot walk. Terrain-wide, not a per-map knob. */
+export const MAX_WALK_SLOPE = 0.75;
+
+/** The complete generator input: one seed plus every knob above. */
+export interface GeneratorParams {
+  seed: number;
+  sizeKey: MapSizeKey;
+  shape: ShapeParams;
+  erosion: ErosionParams;
+  hydrology: HydrologyParams;
+  biome: BiomeParams;
+  spawn: SpawnParams;
+}
+
+/**
+ * Distances that only make sense relative to the map, as a fraction of its
+ * extent.
+ *
+ * A 4 km map and a 16 km map are different design targets, not the same map at
+ * two zoom levels. Fixed metre defaults tuned for the medium footprint left the
+ * small one with no valid spawns at all: a 1500 m minimum separation and a 600 m
+ * evaluation window simply do not fit inside 4 km of mostly-coastal land.
+ */
+const EXTENT_FRACTION = {
+  minSeparation: 0.18,
+  evaluationRadius: 0.09,
+  moistureReach: 0.15,
+} as const;
+
+/**
+ * River density per footprint. The threshold itself is absolute in catchment
+ * cells (so a slider value means the same CHANNEL SIZE everywhere), which means
+ * the DEFAULT has to shift: a small map has no catchment big enough to feed a
+ * river system, so it is dialled toward brooks.
+ */
+const RIVER_DENSITY_BY_SIZE: Record<MapSizeKey, number> = {
+  small: 0.85,
+  medium: 0.55,
+  large: 0.42,
+};
+
+export function defaultGeneratorParams(seed = 1, sizeKey: MapSizeKey = "medium"): GeneratorParams {
+  const extent = MAP_SIZES[sizeKey].extent;
+  return {
+    seed,
+    sizeKey,
+    shape: { ...SHAPE_DEFAULTS },
+    erosion: { ...EROSION_DEFAULTS },
+    hydrology: {
+      ...HYDROLOGY_DEFAULTS,
+      riverDensity: RIVER_DENSITY_BY_SIZE[sizeKey],
+      moistureReach: clampToRange(
+        extent * EXTENT_FRACTION.moistureReach,
+        HYDROLOGY_RANGES.moistureReach,
+      ),
+    },
+    biome: { ...BIOME_DEFAULTS },
+    spawn: {
+      ...SPAWN_DEFAULTS,
+      minSeparation: clampToRange(
+        extent * EXTENT_FRACTION.minSeparation,
+        SPAWN_RANGES.minSeparation,
+      ),
+      evaluationRadius: clampToRange(
+        extent * EXTENT_FRACTION.evaluationRadius,
+        SPAWN_RANGES.evaluationRadius,
+      ),
+    },
+  };
+}
+
+/** Deep copy — params are edited as plain objects in the editor's signals. */
+export function cloneGeneratorParams(p: GeneratorParams): GeneratorParams {
+  return {
+    seed: p.seed,
+    sizeKey: p.sizeKey,
+    shape: { ...p.shape },
+    erosion: { ...p.erosion },
+    hydrology: { ...p.hydrology },
+    biome: { ...p.biome },
+    spawn: { ...p.spawn },
+  };
+}
+
+/** Clamp a value into a range and snap it to the range's step. */
+export function clampToRange(v: number, r: Range): number {
+  const snapped = Math.round(v / r.step) * r.step;
+  const fixed = Math.round(snapped * 1e6) / 1e6; // kill float dust from the snap
+  return fixed < r.min ? r.min : fixed > r.max ? r.max : fixed;
+}

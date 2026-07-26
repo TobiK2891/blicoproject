@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { CELL_SIZE, CHUNK_CELLS } from "./field";
+import { SCATTER_SPACING, scatterChunk, type ScatterOpts } from "./scatter";
+
+const SIZE = 65;
+
+function opts(overrides: Partial<ScatterOpts> = {}): ScatterOpts {
+  return {
+    seed: 4242,
+    kind: "tree",
+    size: SIZE,
+    cellSize: CELL_SIZE,
+    density: new Uint8Array(SIZE * SIZE).fill(255),
+    variants: 10,
+    chunkX: 0,
+    chunkY: 0,
+    chunkCells: CHUNK_CELLS,
+    ...overrides,
+  };
+}
+
+describe("scatterChunk", () => {
+  it("is deterministic for the same chunk and seed", () => {
+    const a = scatterChunk(opts());
+    const b = scatterChunk(opts());
+    expect(a.length).toBeGreaterThan(0);
+    expect(a).toEqual(b);
+  });
+
+  it("differs between chunks and between seeds", () => {
+    const base = scatterChunk(opts());
+    const otherChunk = scatterChunk(opts({ chunkX: 1 }));
+    const otherSeed = scatterChunk(opts({ seed: 99 }));
+    // Positions are chunk-local-offset, so compare the jitter pattern.
+    const pattern = (list: { x: number; z: number }[], ox: number) =>
+      list.map((p) => `${(p.x - ox).toFixed(4)},${p.z.toFixed(4)}`).join("|");
+    const chunkExtent = CHUNK_CELLS * CELL_SIZE;
+    expect(pattern(otherChunk, chunkExtent)).not.toBe(pattern(base, 0));
+    expect(pattern(otherSeed, 0)).not.toBe(pattern(base, 0));
+  });
+
+  it("never correlates two kinds in the same chunk", () => {
+    const trees = scatterChunk(opts({ kind: "tree" }));
+    const rocks = scatterChunk(opts({ kind: "rock" }));
+    expect(trees[0]!.x).not.toBeCloseTo(rocks[0]!.x, 3);
+  });
+
+  it("holds the minimum distance between every pair", () => {
+    const list = scatterChunk(opts());
+    const minDist = SCATTER_SPACING.tree * 0.62;
+    const min2 = minDist * minDist - 1e-6;
+    for (let a = 0; a < list.length; a++) {
+      for (let b = a + 1; b < list.length; b++) {
+        const dx = list[a]!.x - list[b]!.x;
+        const dz = list[a]!.z - list[b]!.z;
+        expect(dx * dx + dz * dz).toBeGreaterThanOrEqual(min2);
+      }
+    }
+  });
+
+  it("places nothing where the density is zero", () => {
+    expect(scatterChunk(opts({ density: new Uint8Array(SIZE * SIZE) }))).toEqual([]);
+  });
+
+  it("places fewer instances at lower density", () => {
+    const full = scatterChunk(opts());
+    const sparse = scatterChunk(opts({ density: new Uint8Array(SIZE * SIZE).fill(60) }));
+    expect(sparse.length).toBeLessThan(full.length);
+    expect(sparse.length).toBeGreaterThan(0);
+  });
+
+  it("keeps every instance inside the world and in a valid variant range", () => {
+    const list = scatterChunk(opts());
+    const worldMax = (SIZE - 1) * CELL_SIZE;
+    for (const inst of list) {
+      expect(inst.x).toBeGreaterThanOrEqual(0);
+      expect(inst.z).toBeGreaterThanOrEqual(0);
+      expect(inst.x).toBeLessThanOrEqual(worldMax);
+      expect(inst.z).toBeLessThanOrEqual(worldMax);
+      expect(inst.variant).toBeGreaterThanOrEqual(0);
+      expect(inst.variant).toBeLessThan(10);
+      expect(inst.scale).toBeGreaterThan(0.5);
+      expect(inst.scale).toBeLessThan(1.5);
+      expect(inst.rotation).toBeGreaterThanOrEqual(0);
+      expect(inst.rotation).toBeLessThan(6.284);
+    }
+  });
+
+  it("thins out when the spacing is scaled up for distance LOD", () => {
+    const near = scatterChunk(opts());
+    const far = scatterChunk(opts({ spacingScale: 2 }));
+    expect(far.length).toBeLessThan(near.length);
+  });
+
+  it("returns nothing when there are no model variants", () => {
+    expect(scatterChunk(opts({ variants: 0 }))).toEqual([]);
+  });
+});

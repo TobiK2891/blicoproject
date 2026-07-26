@@ -1,0 +1,40 @@
+/**
+ * Version constants — deliberately THREE independent numbers.
+ *
+ * The predecessor project had a single `PROTOCOL_VERSION` that covered the wire
+ * format, the simulation rules and the map format at once. It reached 20, and
+ * because almost every bump was a gameplay tweak, every rules change invalidated
+ * every saved match: 27 persisted games ended up unreadable history. Splitting
+ * the three concerns means a balance change no longer throws away save files, and
+ * a transport fix no longer forces a resave (ADR 0012).
+ *
+ * Bump exactly one of these, and say why in its changelog.
+ */
+
+/** Human-facing build version. */
+export const BLICO_VERSION = "2.0.0-alpha.1";
+
+/**
+ * Wire handshake compatibility. Bump ONLY when a client and server that disagree
+ * could not talk to each other: message shapes, framing, handshake order.
+ *
+ * 1 — initial.
+ */
+export const TRANSPORT_VERSION = 1;
+
+/**
+ * Simulation rules compatibility. Gates whether a persisted match can resume:
+ * a mismatch means the stored state would step differently than it was recorded.
+ *
+ * 1 — no simulation yet (map creator stage).
+ */
+export const SIM_VERSION = 1;
+
+/**
+ * Map recipe and bake format compatibility. Gates whether a stored map can be
+ * read at all. Kept separate from `SIM_VERSION` so that changing gameplay rules
+ * never invalidates the map library.
+ *
+ * 1 — heightfield recipe + content-hashed bake.
+ */
+export const MAP_FORMAT_VERSION = 1;

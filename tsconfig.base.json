@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "useDefineForClassFields": true,
+    "incremental": true,
+    "baseUrl": ".",
+    "paths": {
+      "@blico/shared": ["./packages/shared/src/index.ts"],
+      "@blico/shared/*": ["./packages/shared/src/*"]
+    }
+  },
+  "exclude": ["**/node_modules", "**/dist", "**/build"]
+}
