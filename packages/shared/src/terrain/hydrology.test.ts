@@ -191,6 +191,33 @@ describe("computeHydrology", () => {
     expect(checked).toBeGreaterThan(0);
   });
 
+  it("stays above the ground BETWEEN samples, so the ribbon is never dashed", () => {
+    const f = bowlField();
+    const result = computeHydrology(f, 1234, { ...HYDROLOGY_DEFAULTS, riverDensity: 1 });
+    let checked = 0;
+    for (const river of result.rivers) {
+      for (let k = 1; k < river.points.length; k++) {
+        const a = river.points[k - 1]!;
+        const b = river.points[k]!;
+        if (a.y <= 0 || b.y <= 0) continue; // the sample past the shoreline
+        // The regression this guards: checking only the sample points passed while
+        // the ribbon still vanished in between, because the surface was flat and the
+        // raw ground rose over it.
+        for (let s = 1; s < 4; s++) {
+          const t = s / 4;
+          const x = a.x + (b.x - a.x) * t;
+          const z = a.z + (b.z - a.z) * t;
+          const y = a.y + (b.y - a.y) * t;
+          const ground = sampleHeight(f, x, z);
+          if (ground <= 0) continue;
+          expect(y).toBeGreaterThanOrEqual(ground - 1e-3);
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
   it("widens a channel as its catchment grows", () => {
     const f = bowlField();
     const result = computeHydrology(f, 1234, { ...HYDROLOGY_DEFAULTS, riverDensity: 1 });

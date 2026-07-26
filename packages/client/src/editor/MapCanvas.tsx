@@ -83,7 +83,7 @@ export function MapCanvas() {
     const activeCamera = (): Camera => (editor.topDown() ? ortho : perspective);
     const activeControls = () => (editor.topDown() ? pan : orbit);
 
-    view.buildAll(activeCamera());
+    view.buildAll();
     void view.loadModels();
 
     // ---- brush cursor ----
@@ -318,7 +318,7 @@ export function MapCanvas() {
       const controls = activeControls();
       controls.update();
       clampTarget(controls.target, extent);
-      view.render(activeCamera(), (performance.now() - started) / 1000);
+      view.render(activeCamera(), controls.target, (performance.now() - started) / 1000);
       // Only on change: writing a signal every frame would invalidate the panel
       // sixty times a second for nothing.
       const pending = view.pendingChunks;

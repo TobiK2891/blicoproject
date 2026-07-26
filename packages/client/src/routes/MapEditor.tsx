@@ -17,6 +17,7 @@ import { editor, TOOLS, type Tool } from "../editor/state";
 import { MapCanvas } from "../editor/MapCanvas";
 import { HEIGHT_BRUSH_MODES, PAINTABLE } from "../editor/brushes";
 import { OVERLAY_MODES } from "../render/terrain/overlays";
+import { DENSITY_TARGETS } from "../render/scatter/catalogue";
 import { QUALITY_TIERS } from "../render/core/quality";
 import {
   bake,
@@ -411,7 +412,7 @@ export function MapEditor() {
 
           <Show when={editor.tool() === "density"}>
             <div class="ed-row wrap">
-              <For each={["treeDensity", "rockDensity"] as const}>
+              <For each={DENSITY_TARGETS}>
                 {(kind) => (
                   <button
                     type="button"

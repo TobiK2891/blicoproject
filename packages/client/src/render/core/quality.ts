@@ -2,14 +2,15 @@
  * Adaptive render-quality tiers.
  *
  * `detect-gpu` seeds an automatic tier; a manual Low/Med/High override wins. What
- * scales is everything whose cost grows with map size: shadow resolution, pixel
- * ratio, wave count, ocean tessellation, fog, and — new here — the terrain
- * chunk LOD distances and how far scatter is built.
+ * scales is shadow resolution, pixel ratio, wave count, ocean tessellation, fog,
+ * and how far vegetation is built.
  *
- * The predecessor scaled `terrainCell`, the terrain grid resolution. That knob is
- * gone: the heightfield is fixed at 16 m and IS the simulation's truth
- * (ADR 0009), so quality can only change how much of it a chunk draws, never what
- * the terrain is.
+ * Two knobs are deliberately absent. The predecessor scaled `terrainCell`, its
+ * terrain grid resolution — gone, because the heightfield is fixed at 16 m and IS
+ * the simulation's truth (ADR 0009). And there are no terrain LOD distances: LOD
+ * changed with camera distance, so orbiting visibly altered the terrain silhouette
+ * and the faceted rock shading while nothing about the scene had changed. Terrain
+ * now always draws at full raster resolution.
  */
 
 export type QualityTier = "auto" | "low" | "med" | "high";
@@ -30,12 +31,6 @@ export interface QualityPreset {
   oceanSegments: number;
   /** FogExp2 density, tuned for a 2000 m span and rescaled to the actual map. */
   fog: number;
-  /**
-   * Camera distances in METRES at which a terrain chunk drops to the next LOD.
-   * Absolute rather than map-relative, so a chunk of given size looks the same
-   * on a 4 km map and a 16 km one.
-   */
-  lodDistances: [number, number, number];
   /** Beyond this distance in metres, scatter instances are not built at all. */
   scatterDistance: number;
   /** Multiplier on scatter spacing; > 1 thins vegetation out. */
@@ -50,7 +45,6 @@ export const QUALITY: Record<ResolvedTier, QualityPreset> = {
     waves: 2,
     oceanSegments: 64,
     fog: 0.00018,
-    lodDistances: [500, 1200, 2600],
     scatterDistance: 1800,
     scatterSpacing: 1.6,
   },
@@ -61,7 +55,6 @@ export const QUALITY: Record<ResolvedTier, QualityPreset> = {
     waves: 3,
     oceanSegments: 128,
     fog: 0.00012,
-    lodDistances: [900, 2200, 5000],
     // 2200 m at FULL density measured ~35 000 trees and 7.6 M triangles per frame.
     // The four distance bands in ScatterLayer cut that by roughly an order of
     // magnitude, so the horizon can go further out than the cost alone suggests —
@@ -76,7 +69,6 @@ export const QUALITY: Record<ResolvedTier, QualityPreset> = {
     waves: 4,
     oceanSegments: 256,
     fog: 0.00009,
-    lodDistances: [1400, 3400, 7500],
     scatterDistance: 6500,
     scatterSpacing: 1,
   },

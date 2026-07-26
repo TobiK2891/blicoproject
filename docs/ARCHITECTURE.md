@@ -166,8 +166,13 @@ DOM and Solid render the menus and HUD; the world renders through three.js (pinn
 r184). Elevation is read from the same `sampleHeight` the simulation uses, so a unit
 and the triangle it stands on cannot disagree.
 
-- **Chunked terrain mesh**, 32 cells per chunk, per-chunk LOD and frustum culling,
-  with incremental rebuilds so a brush stroke only touches the chunks it changed.
+- **Chunked terrain mesh**, 32 cells per chunk, frustum culled, with incremental
+  rebuilds so a brush stroke only touches the chunks it changed. Chunking exists for
+  those rebuilds, **not** for level of detail: an earlier version coarsened distant
+  chunks, and because LOD keys on camera DISTANCE, merely orbiting made the terrain
+  silhouette and the faceted rock shading visibly change while nothing about the
+  scene had. Every chunk now draws at full raster resolution — 0.5 M triangles for an
+  8 km map, 2.1 M for a 16 km one.
 - **Hybrid shading** — smooth normals on flat ground, faceted on steep rock, blended
   around the same slope threshold the biome classifier uses. High-frequency detail
   is added as normals and colour only, never as displacement.
@@ -213,12 +218,17 @@ Things deliberately left unfinished, so nobody has to rediscover them:
 - **Lakes are rare** (0–1 per default map). Erosion's deposition fills most pits,
   and fluvial processes do not create lakes — glaciation and tectonics do. A
   dedicated basin component is the honest fix. ([ADR 0013](adr/0013-generator-pipeline.md))
-- **Chunk LOD seams are unverified visually.** Skirts are implemented and sized from
-  each chunk's own relief, but no screenshot has confirmed they close every crack.
-- **Scatter frame cost is only half-measured.** The pre-fix figure is solid
-  (12 900 draw calls and 7.6 M triangles per frame at full density to 2.2 km); the
-  post-fix figure is not, because it needs a compositing window. The instance-count
-  reduction itself is asserted in `scatter.test.ts`.
+- **Frame cost is measured but not frame TIME.** A default 8 km map draws roughly
+  2 400 calls and 2.1 M triangles per frame (about half of it terrain, the rest
+  trees). Whether that is comfortable cannot be established in a non-compositing
+  window, so no fps figure is claimed. If draw calls need reducing, merging a chunk's
+  tree variants into fewer instanced meshes is the move — not reintroducing LOD.
+- **Rocks are switched off.** Their catalogue entry, models and density field remain;
+  re-enabling them is adding `"rock"` back to `SCATTER_KINDS`. Grass was removed
+  outright.
+- **Scatter still pops on zoom.** Streaming is keyed to the camera TARGET, which
+  makes orbiting stable, but zooming genuinely changes distance and so crosses band
+  boundaries. Hysteresis or a cross-fade would smooth it.
 - **No pathfinding**, only walkability and connected regions. A* over the nav
   raster with string-pulling is the intended shape. ([ADR 0008](adr/0008-continuous-world-space.md))
 - **No bake store** on either side yet — the editor computes and shows the hash, but

@@ -20,9 +20,10 @@ import type { QualityPreset } from "../core/quality";
  * removes the predecessor's 5.44 MB of per-tree records from the map format —
  * and it means density costs nothing on disk, however dense a forest gets.
  *
- * Each kind has its own draw distance. One global distance does not work: grass at
- * 4.5 m spacing over the visible part of a 16 km map is millions of instances,
- * while trees at 13 m spacing are affordable to the horizon.
+ * Streaming decisions are keyed to the camera's TARGET, not its position. Orbiting
+ * swings the position around a fixed target, so keying on position made trees pop
+ * in and out while the scene itself was not moving. Panning and zooming still move
+ * the target, which is correct — those genuinely change what is nearby.
  */
 
 interface LoadedChunk {
@@ -141,7 +142,7 @@ export class ScatterLayer {
    * Build and drop chunks to match the camera. `budget` caps builds per call so a
    * fast pan cannot stall a frame.
    */
-  update(cameraPos: Vector3, budget = 3): number {
+  update(focus: Vector3, budget = 3): number {
     let built = 0;
     for (const kind of SCATTER_KINDS) {
       const map = this.loaded.get(kind)!;
@@ -149,7 +150,7 @@ export class ScatterLayer {
       // Drop what has left range, or what has crossed into a different detail
       // band, first — so memory is reclaimed before more is used.
       for (const [key, entry] of [...map]) {
-        const d = this.chunkDistance(key, cameraPos);
+        const d = this.chunkDistance(key, focus);
         if (d > maxDistance * 1.15 || bandFor(d, maxDistance) !== entry.band) {
           this.dropChunk(entry);
           map.delete(key);
@@ -157,12 +158,12 @@ export class ScatterLayer {
       }
       if (built >= budget) continue;
 
-      const wanted = this.chunksWithin(cameraPos, maxDistance)
+      const wanted = this.chunksWithin(focus, maxDistance)
         .filter((key) => !map.has(key))
-        .sort((a, b) => this.chunkDistance(a, cameraPos) - this.chunkDistance(b, cameraPos));
+        .sort((a, b) => this.chunkDistance(a, focus) - this.chunkDistance(b, focus));
       for (const key of wanted) {
         if (built >= budget) break;
-        const band = bandFor(this.chunkDistance(key, cameraPos), maxDistance);
+        const band = bandFor(this.chunkDistance(key, focus), maxDistance);
         map.set(key, this.buildChunk(kind, key, band));
         built++;
       }
@@ -170,25 +171,25 @@ export class ScatterLayer {
     return built;
   }
 
-  private chunkDistance(key: number, cameraPos: Vector3): number {
+  private chunkDistance(key: number, focus: Vector3): number {
     const cx = key % this.chunksPerAxis;
     const cy = (key - cx) / this.chunksPerAxis;
-    const dx = (cx + 0.5) * this.chunkExtent - cameraPos.x;
-    const dz = (cy + 0.5) * this.chunkExtent - cameraPos.z;
+    const dx = (cx + 0.5) * this.chunkExtent - focus.x;
+    const dz = (cy + 0.5) * this.chunkExtent - focus.z;
     return Math.sqrt(dx * dx + dz * dz);
   }
 
-  private chunksWithin(cameraPos: Vector3, maxDistance: number): number[] {
+  private chunksWithin(focus: Vector3, maxDistance: number): number[] {
     const reach = Math.ceil((maxDistance + this.chunkExtent) / this.chunkExtent);
-    const ccx = Math.floor(cameraPos.x / this.chunkExtent);
-    const ccy = Math.floor(cameraPos.z / this.chunkExtent);
+    const ccx = Math.floor(focus.x / this.chunkExtent);
+    const ccy = Math.floor(focus.z / this.chunkExtent);
     const out: number[] = [];
     for (let cy = ccy - reach; cy <= ccy + reach; cy++) {
       if (cy < 0 || cy >= this.chunksPerAxis) continue;
       for (let cx = ccx - reach; cx <= ccx + reach; cx++) {
         if (cx < 0 || cx >= this.chunksPerAxis) continue;
         const key = cy * this.chunksPerAxis + cx;
-        if (this.chunkDistance(key, cameraPos) <= maxDistance) out.push(key);
+        if (this.chunkDistance(key, focus) <= maxDistance) out.push(key);
       }
     }
     return out;

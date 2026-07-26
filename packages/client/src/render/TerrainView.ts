@@ -1,9 +1,9 @@
 import {
   Group,
   Scene,
-  Vector3,
   type Camera,
   type Mesh,
+  type Vector3,
   type WebGLRenderer,
 } from "three";
 import { extentOf } from "@blico/shared";
@@ -84,21 +84,15 @@ export class TerrainView {
       field: opts.analysis.field,
       colorFn: makeBiomeColorFn(opts.analysis.field, opts.analysis.biomeField),
       material: this.terrainMaterial.material,
-      lodDistances: this.preset.lodDistances,
     });
     this.scene.add(this.terrain.group);
 
-    this.oceanWater = createWaterMaterial({
-      preset: this.preset,
-      extent: this.extent,
-      cacheKey: "ocean",
-    });
-    // Rivers need their own instance: the ocean's shore-scaled foam band is tens of
-    // metres wide, which would render a 14 m channel as solid whitewater. No waves
-    // either — Gerstner swell in a stream looks wrong.
+    this.oceanWater = createWaterMaterial({ preset: this.preset, cacheKey: "ocean" });
+    // Rivers need their own instance: the ocean's 14 m foam band would render a
+    // channel of similar width as solid whitewater. No waves either — Gerstner
+    // swell in a stream looks wrong.
     this.riverWater = createWaterMaterial({
       preset: this.preset,
-      extent: this.extent,
       foamWidth: 3,
       deepDistance: 30,
       waveAmount: 0,
@@ -136,7 +130,6 @@ export class TerrainView {
         field: analysis.field,
         colorFn: makeBiomeColorFn(analysis.field, analysis.biomeField),
         material: this.activeMaterial(),
-        lodDistances: this.preset.lodDistances,
       });
       this.scene.add(this.terrain.group);
     } else {
@@ -199,7 +192,6 @@ export class TerrainView {
     this.preset = resolveQuality(tier, autoTier);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.preset.pixelRatio));
     this.renderer.shadowMap.enabled = this.preset.shadows;
-    this.terrain.setLodDistances(this.preset.lodDistances);
     this.terrain.markAllDirty();
     this.scatter?.setPreset(this.preset);
     this.rebuildWater();
@@ -233,24 +225,26 @@ export class TerrainView {
     this.renderer.setSize(width, height);
   }
 
-  /** Per-frame work: animate the water, stream chunks, draw. */
-  render(camera: Camera, elapsedSeconds: number): void {
+  /**
+   * Per-frame work: animate the water, stream chunks, draw.
+   *
+   * `focus` is the camera's TARGET, not its position. Orbiting swings the position
+   * around a fixed target, and keying the streaming on position made chunks and
+   * trees pop in and out while nothing about the scene was changing.
+   */
+  render(camera: Camera, focus: Vector3, elapsedSeconds: number): void {
     this.oceanWater.uniforms.uTime.value = elapsedSeconds;
     this.riverWater.uniforms.uTime.value = elapsedSeconds;
 
-    const pos = new Vector3();
-    camera.getWorldPosition(pos);
-    this.terrain.update(pos);
-    this.scatter?.update(pos);
+    this.terrain.update(focus);
+    this.scatter?.update(focus);
 
     this.renderer.render(this.scene, camera);
   }
 
   /** Build every terrain chunk at once — used after a fresh generation. */
-  buildAll(camera: Camera): void {
-    const pos = new Vector3();
-    camera.getWorldPosition(pos);
-    this.terrain.buildAll(pos);
+  buildAll(): void {
+    this.terrain.buildAll();
   }
 
   get pendingChunks(): number {

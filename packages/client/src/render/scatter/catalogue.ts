@@ -38,19 +38,21 @@ function v(dir: string, name: string, height: number): VariantDef {
 
 export const CATALOGUE: Record<ScatterKind, KindDef> = {
   tree: {
+    // Heights are 25 % below the first pass, which read as oversized against the
+    // 16 m terrain grid.
     variants: [
       // Conifers: tall and narrow.
-      v("forest", "pine1", 22),
-      v("forest", "pine2", 24),
-      v("forest", "pine3", 20),
-      v("forest", "pine4", 23),
-      v("forest", "pine5", 21),
+      v("forest", "pine1", 16.5),
+      v("forest", "pine2", 18),
+      v("forest", "pine3", 15),
+      v("forest", "pine4", 17.25),
+      v("forest", "pine5", 15.75),
       // Broadleaves: shorter and broader.
-      v("forest", "tree1", 16),
-      v("forest", "tree2", 15),
-      v("forest", "tree3", 17),
-      v("forest", "tree4", 14),
-      v("forest", "tree5", 16),
+      v("forest", "tree1", 12),
+      v("forest", "tree2", 11.25),
+      v("forest", "tree3", 12.75),
+      v("forest", "tree4", 10.5),
+      v("forest", "tree5", 12),
     ],
     groundOffset: -0.5, // bed the trunk slightly into the ground
     heightSquash: 1,
@@ -76,11 +78,26 @@ export const CATALOGUE: Record<ScatterKind, KindDef> = {
 
 };
 
-export const SCATTER_KINDS: ScatterKind[] = ["tree", "rock"];
+/**
+ * Kinds actually built. Rocks are switched off for now — their catalogue entry and
+ * models stay, so re-enabling them is adding `"rock"` back to this list.
+ */
+export const SCATTER_KINDS: ScatterKind[] = ["tree"];
 
-/** Every model URL in the catalogue, for preloading. */
+/** Every model URL that will actually be built, for preloading. */
 export const ALL_MODEL_URLS: string[] = SCATTER_KINDS.flatMap((k) =>
   CATALOGUE[k].variants.map((variant) => variant.url),
+);
+
+/**
+ * Density layers the brush may paint, derived from the kinds actually built.
+ *
+ * Derived rather than listed separately so the two cannot drift: with rocks off,
+ * offering a rock-density brush would let the author paint something that has no
+ * visible effect.
+ */
+export const DENSITY_TARGETS = SCATTER_KINDS.map((kind) =>
+  kind === "tree" ? ("treeDensity" as const) : ("rockDensity" as const),
 );
 
 /** Variant for an index from `scatterChunk`, wrapping defensively. */

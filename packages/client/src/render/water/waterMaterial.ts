@@ -28,7 +28,6 @@ export interface WaterUniforms {
   uShallow: { value: Color };
   uDeep: { value: Color };
   uFresnelPower: { value: number };
-  uWaveScale: { value: number };
 }
 
 export interface WaterMaterialBundle {
@@ -36,13 +35,8 @@ export interface WaterMaterialBundle {
   uniforms: WaterUniforms;
 }
 
-/** Wave and colour sizes are tuned against this span and rescaled to the map. */
-const REFERENCE_SPAN = 2000;
-
 export interface WaterMaterialOpts {
   preset: QualityPreset;
-  /** Map extent in metres; wave and foam sizes scale with it. */
-  extent: number;
   /** Foam band width in metres. Defaults to a shore-appropriate width. */
   foamWidth?: number;
   /** Distance in metres over which the colour reaches its deep value. */
@@ -54,17 +48,15 @@ export interface WaterMaterialOpts {
 }
 
 export function createWaterMaterial(opts: WaterMaterialOpts): WaterMaterialBundle {
-  const scale = opts.extent / REFERENCE_SPAN;
   const uniforms: WaterUniforms = {
     uTime: { value: 0 },
     uExaggeration: { value: opts.waveAmount ?? 1 },
-    uFoamWidth: { value: opts.foamWidth ?? 16 * scale },
+    uFoamWidth: { value: opts.foamWidth ?? 14 },
     uFoamStrength: { value: 0.9 },
-    uDeepDistance: { value: opts.deepDistance ?? 240 * scale },
+    uDeepDistance: { value: opts.deepDistance ?? 220 },
     uShallow: { value: new Color(0.3, 0.78, 0.8) },
     uDeep: { value: new Color(0.04, 0.18, 0.42) },
     uFresnelPower: { value: 4 },
-    uWaveScale: { value: scale },
   };
   const waves = Math.max(1, Math.min(4, opts.preset.waves));
 
@@ -86,17 +78,22 @@ export function createWaterMaterial(opts: WaterMaterialOpts): WaterMaterialBundl
         /* glsl */ `#include <common>
         uniform float uTime;
         uniform float uExaggeration;
-        uniform float uWaveScale;
         attribute float aCoastDist;
         varying float vCoastDist;
         varying vec3 vWaveNormal;
         const int WAVE_COUNT = ${waves};
-        // (direction x, direction z, amplitude in metres, wavelength in metres)
+        // (direction x, direction z, amplitude in METRES, wavelength in METRES).
+        //
+        // Absolute, NOT scaled by map size. The predecessor scaled these by
+        // extent/2000 because its "units" were pixels with no physical meaning;
+        // carried over to a metre world that turned a 9 m swell into a 37 m wall of
+        // water on an 8 km map. These are real sea-state numbers: roughly 1 m of
+        // significant wave height on an 80 m wavelength.
         const vec4 WAVES[4] = vec4[4](
-          vec4( 1.0,  0.0,  9.0, 420.0),
-          vec4( 0.6,  0.8,  6.0, 260.0),
-          vec4(-0.7,  0.6,  4.0, 180.0),
-          vec4( 0.2, -1.0,  2.5, 120.0));`,
+          vec4( 1.0,  0.0,  1.10,  82.0),
+          vec4( 0.6,  0.8,  0.70,  54.0),
+          vec4(-0.7,  0.6,  0.45,  37.0),
+          vec4( 0.2, -1.0,  0.28,  24.0));`,
       )
       .replace(
         "#include <begin_vertex>",
@@ -105,12 +102,13 @@ export function createWaterMaterial(opts: WaterMaterialOpts): WaterMaterialBundl
         vCoastDist = aCoastDist;
         vec3 waveN = vec3(0.0, 1.0, 0.0);
         if (uExaggeration > 0.0) {
-          // Waves flatten toward the shore, so the surf line stays calm.
-          float openWater = smoothstep(0.0, 90.0 * uWaveScale, max(aCoastDist, 0.0));
+          // Waves flatten over the last 90 m before the shore, so the surf line
+          // stays calm instead of the swell cutting into the beach.
+          float openWater = smoothstep(0.0, 90.0, max(aCoastDist, 0.0));
           for (int i = 0; i < WAVE_COUNT; i++) {
             vec2 dir = normalize(WAVES[i].xy);
-            float A = WAVES[i].z * uWaveScale * uExaggeration * openWater;
-            float L = WAVES[i].w * uWaveScale;
+            float A = WAVES[i].z * uExaggeration * openWater;
+            float L = WAVES[i].w;
             float k = 6.28318530718 / L;
             float Q = 0.30 / max(k * A * float(WAVE_COUNT), 1e-3);
             float rad = k * dot(dir, transformed.xz) - sqrt(9.8 * k) * uTime;

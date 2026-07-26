@@ -41,20 +41,25 @@ const ND = [1, SQRT2, 1, SQRT2, 1, SQRT2, 1, SQRT2];
 const FILL_EPSILON = 1e-4;
 
 /**
- * Height in metres at which a river's water surface sits ABOVE the ground beneath
- * it.
+ * Height in metres at which a river's water surface sits above the FILLED
+ * surface.
  *
- * The first version placed the surface 1.5 m BELOW the local thalweg, on the theory
- * that erosion had already cut a channel to sit in. It has not: erosion cuts a
- * VALLEY, tens of metres wide, and the ground at the flow line is simply that
- * valley's floor. A surface below the floor is buried inside the terrain, so the
- * ribbons were invisible — the rivers existed in the data and could not be seen.
+ * Which surface this is measured from is the whole point, and it took two wrong
+ * answers to get right:
  *
- * Since nothing is carved (see the module note), the honest placement is just
- * above the floor: the water lies in the bottom of the V, and where the valley
- * narrows the banks clip the ribbon's edges, which is what a stream looks like.
+ *  1. `filled - 1.5` — buried. A surface below the ground is inside the terrain.
+ *  2. `data + 0.4` (raw terrain) — dashed. The raw valley floor undulates, so a
+ *     monotone surface has to stay flat while the ground climbs over it, and the
+ *     ribbon vanishes wherever it does. Patching that with a running minimum only
+ *     moved the problem: the running minimum IS what buried the ribbon.
+ *
+ * `filled` solves both at once, because the ε-fill guarantees exactly the two
+ * properties needed: it is >= the raw terrain everywhere (so the ribbon is never
+ * buried) and it decreases strictly along every flow path (so the water cannot
+ * appear to run uphill) — with no post-pass at all. Inside a basin it is that
+ * basin's water level, which is what a pond in a river's course should be.
  */
-export const RIVER_SURFACE_RISE = 0.4;
+export const RIVER_SURFACE_RISE = 1;
 
 /**
  * Catchment size in cells that maps to river density 1 and 0 respectively.
@@ -402,7 +407,7 @@ export function extractRivers(
       points.push({
         x: i * cellSize,
         z: j * cellSize,
-        y: data[k]! + RIVER_SURFACE_RISE,
+        y: filled[k]! + RIVER_SURFACE_RISE,
         half: halfWidthFor(catchment, threshold, p),
       });
       claimed[k] = 1;
@@ -430,7 +435,7 @@ export function extractRivers(
         points.push({
           x: di * cellSize,
           z: dj * cellSize,
-          y: data[d]! + RIVER_SURFACE_RISE,
+          y: filled[d]! + RIVER_SURFACE_RISE,
           half: halfWidthFor(acc[d]!, threshold, p),
         });
         break;
@@ -440,19 +445,9 @@ export function extractRivers(
 
     if (points.length < 2) continue;
 
-    // Guarantee the surface never rises going downstream.
-    //
-    // Flow direction follows the FILLED surface, which is monotone by
-    // construction — but these heights come from the RAW terrain, and inside a
-    // basin too shallow to count as a lake the raw ground can climb again. A
-    // running minimum makes the invariant hold regardless, which matters: water
-    // that visibly flows uphill destroys the illusion instantly.
-    let running = Infinity;
-    for (const point of points) {
-      if (point.y < running) running = point.y;
-      else point.y = running;
-    }
-
+    // No monotonicity post-pass: `filled` already decreases along every flow path
+    // by construction. A running minimum here is what produced the dashed ribbons,
+    // because it flattened the surface while the ground rose over it.
     rivers.push({ points, maxCatchment });
   }
 
