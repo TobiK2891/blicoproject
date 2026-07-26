@@ -8,10 +8,10 @@
  * cannot disagree about who starts where even if one of them mis-orders its player list.
  */
 
+import { PAUSE_COOLDOWN_TICKS } from "../config";
 import { Control, EMPTY_PATH, Phase, UnitKind, type GameState, type Unit } from "../types";
 import type { SimContext } from "../context";
-import { snapToWalkable } from "../path/grid";
-import { nodeCenterX, nodeCenterZ } from "../path/grid";
+import { nodeCenterX, nodeCenterZ, snapToWalkable } from "../path/grid";
 
 /** How far from its spawn a unit may be relocated to find standing room. */
 const SPAWN_SNAP_RINGS = 6;
@@ -67,7 +67,14 @@ export function createInitialState(
     tick: 0,
     seed: ctx.seed,
     phase: Phase.Play,
-    players: ordered.map((p) => ({ slot: p.slot, control: Control.Human })),
+    pause: null,
+    players: ordered.map((p) => ({
+      slot: p.slot,
+      control: Control.Human,
+      // Back-dated so the first pause of a match is allowed at tick 0. Zero would forbid
+      // pausing for the first minute, which reads as a bug rather than as a rule.
+      lastPauseTick: -PAUSE_COOLDOWN_TICKS,
+    })),
     units,
     nextUnitId,
   };

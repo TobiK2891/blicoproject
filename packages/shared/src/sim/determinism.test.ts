@@ -1,0 +1,462 @@
+/**
+ * The tests that catch a desync.
+ *
+ * ## Why the fixture is synthetic
+ *
+ * The map here is hand-built — a ramp, a lake, a wall with a gap, an isthmus — and NOT
+ * generator output. That is the whole point. ADR 0004 only promises the generator is
+ * deterministic where that is free, i.e. on one engine, so a golden checksum taken over a
+ * generated map would be testing the generator's cross-engine reproducibility, which is
+ * explicitly not guaranteed. A committed mask tests the SIMULATION and nothing else.
+ *
+ * ## What each test would catch
+ *
+ * - **Golden run**: any change in simulation behaviour at all. It is meant to fail on
+ *   purpose whenever the rules change, forcing a conscious `SIM_VERSION` bump — which
+ *   ADR 0012 requires and nothing else enforces.
+ * - **Double context**: nondeterminism in building the search graph — `Map`/`Set` iteration
+ *   order, an unstable sort, region ids assigned in a different sweep order.
+ * - **Snapshot round-trip**: a field serialized but not restored, or restored slightly
+ *   differently. This is what makes a rejoining peer desync a few ticks later, somewhere
+ *   unrelated to the actual mistake.
+ * - **Snapshot totality**: a field added to `GameState` and forgotten in the snapshot or
+ *   the checksum. The cheapest guard against the most common cause.
+ * - **Checksum sensitivity**: a field that is state but not hashed, which diverges silently.
+ */
+
+import { describe, expect, it } from "vitest";
+import { CELL_SIZE, createHeightfield } from "../terrain/field";
+import { SIM_VERSION } from "../version";
+import { checksumState, isChecksumTick } from "./checksum";
+import { DEFAULT_GAME_CONFIG, PAUSE_COOLDOWN_TICKS, PAUSE_FREE_RESUME_TICKS } from "./config";
+import { buildSimContext, contextFingerprint, type SimContext, type SimTerrain } from "./context";
+import { createPathScratchFor } from "./path/astar";
+import { fromSnapshot, SNAPSHOT_KEYS, toSnapshot } from "./snapshot";
+import { createInitialState } from "./step/init";
+import { step, type SimEvent } from "./step/step";
+import type { Command } from "./commands/types";
+import { Control, Phase, type GameState } from "./types";
+
+/** 2ⁿ+1, giving a 32×32-node search graph. */
+const SIZE = 65;
+
+/**
+ * The committed fixture.
+ *
+ * Built from a small set of rules rather than a 65-line ASCII picture, so it stays readable
+ * and its shape is stated rather than drawn:
+ *
+ * - the outermost ring is impassable, standing in for the ocean border `borderFalloff`
+ *   guarantees;
+ * - a lake occupies a block in the north-west;
+ * - a wall spans the map at i = 40 with a four-cell gap, so there is exactly one legitimate
+ *   crossing and a route must find it;
+ * - a one-cell isthmus at j = 10 crosses the wall, which the AND aggregation must refuse.
+ */
+function fixtureMask(): Uint8Array {
+  const mask = new Uint8Array(SIZE * SIZE).fill(1);
+  const block = (i0: number, j0: number, i1: number, j1: number) => {
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) mask[j * SIZE + i] = 0;
+    }
+  };
+  // Ocean border.
+  block(0, 0, SIZE - 1, 0);
+  block(0, SIZE - 1, SIZE - 1, SIZE - 1);
+  block(0, 0, 0, SIZE - 1);
+  block(SIZE - 1, 0, SIZE - 1, SIZE - 1);
+  // Lake.
+  block(6, 6, 16, 18);
+  // Wall with one four-cell gap, plus a one-cell isthmus that must not count.
+  block(40, 1, 40, SIZE - 2);
+  for (let j = 30; j <= 33; j++) mask[j * SIZE + 40] = 1;
+  mask[10 * SIZE + 40] = 1;
+  return mask;
+}
+
+/** A ramp rising eastward, so elevation is non-trivial without affecting walkability. */
+function fixtureField() {
+  const field = createHeightfield(SIZE, CELL_SIZE);
+  for (let j = 0; j < SIZE; j++) {
+    for (let i = 0; i < SIZE; i++) field.data[j * SIZE + i] = 20 + i * 3;
+  }
+  return field;
+}
+
+function fixtureContext(): SimContext {
+  const terrain: SimTerrain = {
+    size: SIZE,
+    cellSize: CELL_SIZE,
+    seed: 20260726,
+    field: fixtureField(),
+    walkable: fixtureMask(),
+    spawns: [
+      { x: 8 * CELL_SIZE, z: 40 * CELL_SIZE },
+      { x: 56 * CELL_SIZE, z: 40 * CELL_SIZE },
+    ],
+  };
+  // A fixed pseudo-hash: the real one would come from the bake bytes, and hashing the
+  // fixture here would make the golden checksum depend on SHA-256 availability in the
+  // test environment.
+  return buildSimContext(terrain, "f".repeat(64));
+}
+
+const PLAYERS = [
+  { slot: 0, spawnIndex: 0 },
+  { slot: 1, spawnIndex: 1 },
+];
+
+/**
+ * The scripted command log.
+ *
+ * Exercises movement across the wall's single gap, a queued order, a stop, a pause with a
+ * resume by the OTHER player after the free window, and an away/back transition. Anything
+ * `step` does is meant to be reachable from here.
+ */
+function script(): Map<number, Command[]> {
+  const at = (tick: number, ...commands: Command[]): [number, Command[]] => [tick, commands];
+  return new Map([
+    // Both players walk toward the gap.
+    at(1, { type: "moveUnits", owner: 0, unitIds: [1], x: 39 * CELL_SIZE, z: 31 * CELL_SIZE, queue: false }),
+    at(1, { type: "moveUnits", owner: 1, unitIds: [2], x: 42 * CELL_SIZE, z: 31 * CELL_SIZE, queue: false }),
+    // Slot 0 queues a second leg through the gap.
+    at(40, { type: "moveUnits", owner: 0, unitIds: [1], x: 45 * CELL_SIZE, z: 31 * CELL_SIZE, queue: true }),
+    // Slot 1 changes its mind.
+    at(120, { type: "stopUnits", owner: 1, unitIds: [2] }),
+    at(140, { type: "moveUnits", owner: 1, unitIds: [2], x: 50 * CELL_SIZE, z: 50 * CELL_SIZE, queue: false }),
+    // Slot 1 pauses; slot 0's order during the pause must be refused.
+    at(200, { type: "pauseMatch", owner: 1 }),
+    at(210, { type: "moveUnits", owner: 0, unitIds: [1], x: 30 * CELL_SIZE, z: 30 * CELL_SIZE, queue: false }),
+    // Slot 0 may resume only after the free window.
+    at(300, { type: "resumeMatch", owner: 0 }),
+    at(200 + PAUSE_FREE_RESUME_TICKS + 1, { type: "resumeMatch", owner: 0 }),
+    // An away transition and back, via the system slot.
+    at(900, { type: "setControl", owner: -1, slot: 1, control: 1 }),
+    at(1000, { type: "setControl", owner: -1, slot: 1, control: 0 }),
+  ]);
+}
+
+/** Run the script for `ticks`, returning the final state and every event. */
+function run(ticks: number, ctx = fixtureContext()) {
+  const scratch = createPathScratchFor(SIZE);
+  const commands = script();
+  const events: SimEvent[] = [];
+  let state = createInitialState(ctx, PLAYERS);
+  const checkpoints: string[] = [];
+  for (let k = 0; k < ticks; k++) {
+    state = step(state, commands.get(state.tick + 1) ?? [], DEFAULT_GAME_CONFIG, ctx, scratch, events);
+    if (isChecksumTick(state.tick)) {
+      checkpoints.push(`${state.tick}:${checksumState(state, ctx, SIM_VERSION)}`);
+    }
+  }
+  return { state, events, checkpoints, ctx };
+}
+
+describe("the golden run", () => {
+  /**
+   * Long enough for the script to finish what it starts.
+   *
+   * Not an arbitrary round number: slot 0 has ~612 m to walk, which at 4 m/s and 20 Hz is
+   * about 3 060 ticks, and the scripted pause freezes the world for a further 601. A shorter
+   * run still produces a stable digest but never reaches the wall's single gap — so it would
+   * be a golden checksum over a unit strolling across open ground, which proves much less.
+   */
+  const GOLDEN_TICKS = 4000;
+
+  it("is stable across two runs in one process", () => {
+    const a = run(GOLDEN_TICKS);
+    const b = run(GOLDEN_TICKS);
+    expect(b.checkpoints).toEqual(a.checkpoints);
+    expect(checksumState(b.state, b.ctx, SIM_VERSION)).toBe(
+      checksumState(a.state, a.ctx, SIM_VERSION),
+    );
+  });
+
+  it("is stable across two independently built contexts", () => {
+    // Catches nondeterminism in CONTEXT construction rather than in stepping: iteration
+    // order over a Map, an unstable sort, region ids assigned differently.
+    const a = run(GOLDEN_TICKS, fixtureContext());
+    const b = run(GOLDEN_TICKS, fixtureContext());
+    expect(contextFingerprint(b.ctx)).toBe(contextFingerprint(a.ctx));
+    expect(b.checkpoints).toEqual(a.checkpoints);
+  });
+
+  it("matches the committed checksum", () => {
+    const { state, ctx } = run(GOLDEN_TICKS);
+    expect(checksumState(state, ctx, SIM_VERSION)).toBe(GOLDEN_CHECKSUM);
+  });
+
+  it("actually exercised the interesting paths", () => {
+    // A golden checksum over a script that did nothing would pass forever and prove
+    // nothing, so assert the script had the effects it was written for.
+    const { state, events } = run(GOLDEN_TICKS);
+    expect(state.tick).toBe(GOLDEN_TICKS);
+    expect(state.pause).toBeNull();
+    // Slot 0 crossed the wall through the single gap.
+    expect(state.units[0]!.x).toBeGreaterThan(40 * CELL_SIZE);
+    // The order issued during the pause was refused.
+    expect(events.some((e) => e.type === "commandRejected" && e.reason === "paused")).toBe(true);
+    // And the early resume attempt was refused too.
+    expect(
+      events.some((e) => e.type === "commandRejected" && e.reason === "pause-too-recent"),
+    ).toBe(true);
+    // Slot 1 went away and came back.
+    expect(state.players[1]!.control).toBe(Control.Human);
+  });
+});
+
+/**
+ * The committed digest of the whole scripted run.
+ *
+ * **If this test fails, the simulation's behaviour changed.** That is the test doing its job,
+ * not a flaky assertion: decide whether the change was intended, and if it was, bump
+ * `SIM_VERSION` and update this constant in the SAME commit. ADR 0012 requires that bump and
+ * nothing else in the codebase enforces it.
+ *
+ * It is also the reason the fixture is hand-built rather than generated — a digest over a
+ * generated map would break whenever the generator changed, which ADR 0004 explicitly
+ * permits, and the signal would be worthless.
+ */
+const GOLDEN_CHECKSUM = "c2c92ee7";
+
+describe("pause rules", () => {
+  const ctx = fixtureContext();
+  const scratch = createPathScratchFor(SIZE);
+  const run1 = (state: GameState, commands: Command[], events?: SimEvent[]) =>
+    step(state, commands, DEFAULT_GAME_CONFIG, ctx, scratch, events);
+
+  const fresh = () => createInitialState(ctx, PLAYERS);
+
+  it("lets any player pause at the very start of a match", () => {
+    // `lastPauseTick` is back-dated for exactly this: zero would forbid pausing for the
+    // first minute, which reads as a bug rather than as a rule.
+    const paused = run1(fresh(), [{ type: "pauseMatch", owner: 0 }]);
+    expect(paused.pause).toEqual({ by: 0, sinceTick: 1 });
+  });
+
+  it("keeps ticking while paused, but stops the world", () => {
+    // The load-bearing property. The relay knows nothing about pausing and keeps
+    // broadcasting, which is the only reason a resume can arrive at all.
+    let state = run1(fresh(), [
+      { type: "moveUnits", owner: 0, unitIds: [1], x: 20 * CELL_SIZE, z: 40 * CELL_SIZE, queue: false },
+    ]);
+    for (let k = 0; k < 20; k++) state = run1(state, []);
+    const before = { x: state.units[0]!.x, z: state.units[0]!.z, tick: state.tick };
+
+    state = run1(state, [{ type: "pauseMatch", owner: 0 }]);
+    for (let k = 0; k < 50; k++) state = run1(state, []);
+
+    expect(state.tick).toBe(before.tick + 51);
+    expect(state.units[0]!.x).toBe(before.x);
+    expect(state.units[0]!.z).toBe(before.z);
+    // The route is untouched, so resuming continues rather than restarting.
+    expect(state.units[0]!.path.length).toBeGreaterThan(0);
+  });
+
+  it("resumes movement in the same tick the resume is applied", () => {
+    let state = run1(fresh(), [
+      { type: "moveUnits", owner: 0, unitIds: [1], x: 20 * CELL_SIZE, z: 40 * CELL_SIZE, queue: false },
+    ]);
+    state = run1(state, [{ type: "pauseMatch", owner: 0 }]);
+    const held = state.units[0]!.x;
+    state = run1(state, [{ type: "resumeMatch", owner: 0 }]);
+    expect(state.units[0]!.x).not.toBe(held);
+  });
+
+  it("refuses orders while paused", () => {
+    const events: SimEvent[] = [];
+    let state = run1(fresh(), [{ type: "pauseMatch", owner: 0 }]);
+    state = run1(
+      state,
+      [{ type: "moveUnits", owner: 0, unitIds: [1], x: 20 * CELL_SIZE, z: 40 * CELL_SIZE, queue: false }],
+      events,
+    );
+    expect(state.units[0]!.path.length).toBe(0);
+    expect(events.at(-1)).toMatchObject({ reason: "paused" });
+  });
+
+  it("blocks the pauser for the cooldown, measured from when the pause STARTED", () => {
+    const events: SimEvent[] = [];
+    let state = run1(fresh(), [{ type: "pauseMatch", owner: 0 }]);
+    // Resume immediately — the cooldown must not be shortened by a brief pause.
+    state = run1(state, [{ type: "resumeMatch", owner: 0 }]);
+    state = run1(state, [{ type: "pauseMatch", owner: 0 }], events);
+    expect(state.pause).toBeNull();
+    expect(events.at(-1)).toMatchObject({ reason: "pause-cooldown" });
+
+    for (let k = 0; k < PAUSE_COOLDOWN_TICKS; k++) state = run1(state, []);
+    state = run1(state, [{ type: "pauseMatch", owner: 0 }]);
+    expect(state.pause).not.toBeNull();
+  });
+
+  it("does not block a DIFFERENT player from pausing", () => {
+    let state = run1(fresh(), [{ type: "pauseMatch", owner: 0 }]);
+    state = run1(state, [{ type: "resumeMatch", owner: 0 }]);
+    state = run1(state, [{ type: "pauseMatch", owner: 1 }]);
+    expect(state.pause).toMatchObject({ by: 1 });
+  });
+
+  it("lets the pauser resume at once and everyone else only after the free window", () => {
+    const events: SimEvent[] = [];
+    let state = run1(fresh(), [{ type: "pauseMatch", owner: 0 }]);
+    state = run1(state, [{ type: "resumeMatch", owner: 1 }], events);
+    expect(state.pause).not.toBeNull();
+    expect(events.at(-1)).toMatchObject({ reason: "pause-too-recent" });
+
+    for (let k = 0; k < PAUSE_FREE_RESUME_TICKS; k++) state = run1(state, []);
+    state = run1(state, [{ type: "resumeMatch", owner: 1 }]);
+    expect(state.pause).toBeNull();
+  });
+
+  it("survives the pauser leaving: anyone lifts it after the window", () => {
+    // The structural difference from "absence itself is the pause". A player who pauses and
+    // then vanishes cannot freeze the match.
+    let state = run1(fresh(), [{ type: "pauseMatch", owner: 0 }]);
+    state = run1(state, [{ type: "setControl", owner: -1, slot: 0, control: 1 }]);
+    for (let k = 0; k < PAUSE_FREE_RESUME_TICKS; k++) state = run1(state, []);
+    state = run1(state, [{ type: "resumeMatch", owner: 1 }]);
+    expect(state.pause).toBeNull();
+  });
+
+  it("refuses a resume when nothing is paused", () => {
+    const events: SimEvent[] = [];
+    run1(fresh(), [{ type: "resumeMatch", owner: 0 }], events);
+    expect(events.at(-1)).toMatchObject({ reason: "not-paused" });
+  });
+});
+
+describe("snapshot", () => {
+  const ctx = fixtureContext();
+  const scratch = createPathScratchFor(SIZE);
+
+  it("round-trips to an identical checksum", () => {
+    const { state } = run(400);
+    const restored = fromSnapshot(toSnapshot(state));
+    expect(checksumState(restored, ctx, SIM_VERSION)).toBe(checksumState(state, ctx, SIM_VERSION));
+  });
+
+  it("continues identically from a restored state", () => {
+    // THE resume test. A field serialized but not restored shows up here rather than in a
+    // real match three weeks later.
+    const { state } = run(400);
+    const restored = fromSnapshot(toSnapshot(state));
+    let direct = state;
+    let viaSnapshot = restored;
+    for (let k = 0; k < 100; k++) {
+      direct = step(direct, [], DEFAULT_GAME_CONFIG, ctx, scratch);
+      viaSnapshot = step(viaSnapshot, [], DEFAULT_GAME_CONFIG, ctx, scratch);
+    }
+    expect(checksumState(viaSnapshot, ctx, SIM_VERSION)).toBe(
+      checksumState(direct, ctx, SIM_VERSION),
+    );
+  });
+
+  it("round-trips a pause", () => {
+    let state = createInitialState(ctx, PLAYERS);
+    state = step(state, [{ type: "pauseMatch", owner: 1 }], DEFAULT_GAME_CONFIG, ctx, scratch);
+    const restored = fromSnapshot(toSnapshot(state));
+    expect(restored.pause).toEqual(state.pause);
+    expect(restored.players[1]!.lastPauseTick).toBe(state.players[1]!.lastPauseTick);
+  });
+
+  it("covers every field of every snapshotted type", () => {
+    // Adding a field to GameState fails this until it is added to the snapshot AND the
+    // checksum. Cheap, and it guards the single most common source of desync.
+    const { state } = run(50);
+    expect(Object.keys(state).sort()).toEqual([...SNAPSHOT_KEYS.state]);
+    expect(Object.keys(state.players[0]!).sort()).toEqual([...SNAPSHOT_KEYS.player]);
+    expect(Object.keys(state.units[0]!).sort()).toEqual([...SNAPSHOT_KEYS.unit]);
+  });
+
+  it("rejects a snapshot from another format version", () => {
+    const snapshot = toSnapshot(createInitialState(ctx, PLAYERS));
+    expect(() => fromSnapshot({ ...snapshot, v: 99 })).toThrow(/unsupported version/);
+  });
+});
+
+describe("checksum sensitivity", () => {
+  const ctx = fixtureContext();
+  const base = () => run(60).state;
+
+  /** Every field, mutated minimally. A field missing from here is a field not covered. */
+  const mutations: [name: string, mutate: (s: GameState) => GameState][] = [
+    ["tick", (s) => ({ ...s, tick: s.tick + 1 })],
+    ["seed", (s) => ({ ...s, seed: s.seed + 1 })],
+    ["phase", (s) => ({ ...s, phase: Phase.Ended })],
+    ["nextUnitId", (s) => ({ ...s, nextUnitId: s.nextUnitId + 1 })],
+    ["pause", (s) => ({ ...s, pause: { by: 0, sinceTick: 0 } })],
+    [
+      "player.slot",
+      (s) => ({ ...s, players: [{ ...s.players[0]!, slot: 9 }, ...s.players.slice(1)] }),
+    ],
+    [
+      "player.control",
+      (s) => ({ ...s, players: [{ ...s.players[0]!, control: Control.Away }, ...s.players.slice(1)] }),
+    ],
+    [
+      "player.lastPauseTick",
+      (s) => ({ ...s, players: [{ ...s.players[0]!, lastPauseTick: 5 }, ...s.players.slice(1)] }),
+    ],
+    ["unit.id", (s) => ({ ...s, units: [{ ...s.units[0]!, id: 99 }, ...s.units.slice(1)] })],
+    ["unit.owner", (s) => ({ ...s, units: [{ ...s.units[0]!, owner: 7 }, ...s.units.slice(1)] })],
+    [
+      // One millimetre. This is the assertion that justifies 1/1024 m quantization over the
+      // predecessor's whole metres, which hid five ticks of drift.
+      "unit.x by 1 mm",
+      (s) => ({ ...s, units: [{ ...s.units[0]!, x: s.units[0]!.x + 0.001 }, ...s.units.slice(1)] }),
+    ],
+    [
+      "unit.z by 1 mm",
+      (s) => ({ ...s, units: [{ ...s.units[0]!, z: s.units[0]!.z + 0.001 }, ...s.units.slice(1)] }),
+    ],
+    [
+      "unit.pathSeg",
+      (s) => ({ ...s, units: [{ ...s.units[0]!, pathSeg: s.units[0]!.pathSeg + 1 }, ...s.units.slice(1)] }),
+    ],
+    [
+      "unit.path contents",
+      (s) => ({
+        ...s,
+        units: [
+          { ...s.units[0]!, path: [...s.units[0]!.path, { x: 1, z: 2 }] },
+          ...s.units.slice(1),
+        ],
+      }),
+    ],
+    ["units removed", (s) => ({ ...s, units: s.units.slice(1) })],
+    ["players removed", (s) => ({ ...s, players: s.players.slice(1) })],
+  ];
+
+  for (const [name, mutate] of mutations) {
+    it(`changes when ${name} changes`, () => {
+      const state = base();
+      const before = checksumState(state, ctx, SIM_VERSION);
+      expect(checksumState(mutate(state), ctx, SIM_VERSION)).not.toBe(before);
+    });
+  }
+
+  it("changes when the map identity changes", () => {
+    const state = base();
+    const other = buildSimContext(
+      {
+        size: SIZE,
+        cellSize: CELL_SIZE,
+        seed: ctx.seed,
+        field: fixtureField(),
+        walkable: fixtureMask(),
+        spawns: [...ctx.spawns],
+      },
+      "e".repeat(64),
+    );
+    expect(checksumState(state, other, SIM_VERSION)).not.toBe(
+      checksumState(state, ctx, SIM_VERSION),
+    );
+  });
+
+  it("changes when the simulation version changes", () => {
+    const state = base();
+    expect(checksumState(state, ctx, SIM_VERSION + 1)).not.toBe(
+      checksumState(state, ctx, SIM_VERSION),
+    );
+  });
+});

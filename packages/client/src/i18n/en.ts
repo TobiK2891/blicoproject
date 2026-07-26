@@ -245,8 +245,18 @@ export const en = {
       "empty-selection": "Nothing selected",
       "too-many-units": "Too many units in one order",
     },
+    pause: {
+      title: "Paused",
+      by: "Paused by {name}",
+      // Placeholder until a lobby supplies real names.
+      player: "Player {slot}",
+      canResume: "Press P to resume",
+      freeIn: "Anyone may resume in {seconds} s",
+      hint: "Orders are not accepted while paused",
+    },
     keys: {
       title: "Controls",
+      pause: "Pause or resume — P",
       select: "Select — left click",
       marquee: "Select several — left drag",
       addToSelection: "Add or remove — shift and left click",

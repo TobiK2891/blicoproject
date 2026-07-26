@@ -1,0 +1,130 @@
+/**
+ * The desync detector: one 32-bit digest of the entire simulation state.
+ *
+ * Peers exchange it every hundred ticks. If two differ, they have diverged, and the tick it
+ * first differs on is where to look. That only works if two properties hold, and both are
+ * easy to break by accident:
+ *
+ * 1. **Everything in `GameState` is hashed.** A field that is state but not checksummed
+ *    diverges silently and shows up much later as strange behaviour. `checksum.test.ts`
+ *    mutates every field in turn and asserts the digest changes.
+ * 2. **The order is fixed and total.** Players ascending by slot, units ascending by id,
+ *    waypoints in path order. Nothing is iterated from a `Map` or a `Set`.
+ *
+ * ## Quantization is 1/1024 m, not 1 m
+ *
+ * The predecessor rounded positions to whole units. It had to: it used `Math.hypot`, which
+ * is not bit-specified across engines, so real float noise accumulated and the checksum
+ * needed slack to tolerate it. We banned `Math.hypot` (CLAUDE.md invariant 4), so there is
+ * no legitimate source of divergence left — and slack now only delays detection. At 0.2 m
+ * per tick, 1 m rounding hides five ticks of drift before it trips.
+ *
+ * `Math.imul` is used for the FNV multiply. It is exact 32-bit integer multiplication
+ * specified by ECMAScript, so it is bit-identical everywhere; `rng.ts` already relies on it
+ * for the same reason.
+ */
+
+import type { SimContext } from "./context";
+import type { GameState } from "./types";
+
+/** Metres per checksum quantization step. */
+export const CHECKSUM_STEP = 1 / 1024;
+
+/** Ticks between checksum exchanges. */
+export const CHECKSUM_EVERY = 100;
+
+const FNV_OFFSET = 0x811c9dc5;
+const FNV_PRIME = 0x01000193;
+
+/**
+ * Incremental FNV-1a over 32-bit words.
+ *
+ * A class rather than a closure so the hot loop has no allocation and no captured scope,
+ * and so `contextFingerprint` and this share one shape.
+ */
+class Fnv {
+  private hash = FNV_OFFSET;
+
+  byte(value: number): void {
+    this.hash ^= value & 0xff;
+    this.hash = Math.imul(this.hash, FNV_PRIME) >>> 0;
+  }
+
+  int(value: number): void {
+    // Little-endian, four bytes. `| 0` first so a float never reaches the shifts.
+    const v = value | 0;
+    this.byte(v);
+    this.byte(v >>> 8);
+    this.byte(v >>> 16);
+    this.byte(v >>> 24);
+  }
+
+  /** A world coordinate, quantized to millimetres. */
+  coord(value: number): void {
+    this.int(Math.round(value / CHECKSUM_STEP));
+  }
+
+  hex(): string {
+    return (this.hash >>> 0).toString(16).padStart(8, "0");
+  }
+}
+
+/**
+ * Hash the whole state.
+ *
+ * `ctx` contributes the simulation version and the map identity, so "we are playing
+ * different maps" or "we are running different rules" surfaces as a desync at the first
+ * comparison rather than as units behaving oddly for a hundred ticks.
+ */
+export function checksumState(state: GameState, ctx: SimContext, simVersion: number): string {
+  const f = new Fnv();
+
+  f.int(simVersion);
+  // First 32 bits of the bake hash. The whole thing adds nothing: if two peers hold
+  // different maps, the first word differs with overwhelming probability.
+  f.int(Number.parseInt(ctx.bakeHash.slice(0, 8), 16) | 0);
+
+  f.int(state.tick);
+  f.int(state.phase);
+  f.int(state.seed);
+  f.int(state.nextUnitId);
+
+  // Pause. Hashed as a presence flag plus its two fields, so "paused by nobody" and
+  // "paused by slot 0 at tick 0" cannot collide.
+  if (state.pause) {
+    f.int(1);
+    f.int(state.pause.by);
+    f.int(state.pause.sinceTick);
+  } else {
+    f.int(0);
+  }
+
+  f.int(state.players.length);
+  for (const player of state.players) {
+    f.int(player.slot);
+    f.int(player.control);
+    f.int(player.lastPauseTick);
+  }
+
+  f.int(state.units.length);
+  for (const unit of state.units) {
+    f.int(unit.id);
+    f.int(unit.owner);
+    f.int(unit.kind);
+    f.coord(unit.x);
+    f.coord(unit.z);
+    f.int(unit.pathSeg);
+    f.int(unit.path.length);
+    for (const point of unit.path) {
+      f.coord(point.x);
+      f.coord(point.z);
+    }
+  }
+
+  return f.hex();
+}
+
+/** True on ticks where peers should compare digests. */
+export function isChecksumTick(tick: number): boolean {
+  return tick % CHECKSUM_EVERY === 0;
+}

@@ -142,6 +142,18 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
         opts.onSelectionChange();
         return;
       }
+      if (e.code === "KeyP") {
+        // One key toggles, because the two commands are mutually exclusive by definition.
+        // Whether it is ALLOWED is the simulation's decision — the cooldown and the
+        // free-resume window live there, and duplicating them here would be two rules that
+        // could disagree.
+        match.submit(
+          match.state.pause
+            ? { type: "resumeMatch", owner: localSlot }
+            : { type: "pauseMatch", owner: localSlot },
+        );
+        return;
+      }
     }
     drive.setKey(e.code, e.type === "keydown");
   };

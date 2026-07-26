@@ -27,6 +27,7 @@
  * expanded nodes, so tracking it costs one comparison per expansion.
  */
 
+import { PATH_BUDGET_PER_QUERY } from "../config";
 import type { PathPoint } from "../types";
 import { IntHeap } from "./heap";
 import {
@@ -121,6 +122,11 @@ export interface PathResult {
    * The caller shows a different affordance for each — but issues the move either way.
    */
   complete: boolean;
+  /**
+   * Nodes expanded. Reported so the budget can be chosen from measurement rather than
+   * guessed, and so the debug overlay can show how close a real query comes to the cap.
+   */
+  expansions: number;
 }
 
 /** Admissible octile heuristic, in the same integer units as `g`. */
@@ -174,6 +180,7 @@ export function findPath(
       points: [{ x: goalX, z: goalZ }],
       length: Math.sqrt(dx * dx + dz * dz),
       complete: true,
+      expansions: 0,
     };
   }
 
@@ -289,17 +296,20 @@ export function findPath(
     pz = p.z;
   }
 
-  return { points, length, complete };
+  return { points, length, complete, expansions };
 }
 
 /**
- * Expansion budget for a map, as a constant of its size.
+ * Expansion budget for one query.
  *
- * Half the node count: generous enough that a legitimate cross-map walk finishes, small
- * enough that a pathological query cannot stall a tick. Being a function of the map
- * rather than of wall-clock time is what makes giving up deterministic — a slow machine
- * must fail at exactly the same query a fast one does.
+ * A CONSTANT, not a fraction of the node count — see `PATH_BUDGET_PER_QUERY` for why the
+ * first attempt at this was wrong. It is still bounded by the graph, since a search cannot
+ * expand a node twice, so on a small map the cap is effectively "the whole graph".
+ *
+ * A fixed expansion count rather than a time limit is what makes giving up deterministic: a
+ * slow machine must abandon exactly the same query a fast one does, or the two produce
+ * different paths and desync.
  */
 export function pathBudgetFor(grid: PathGrid): number {
-  return Math.max(1024, (grid.size * grid.size) / 2);
+  return Math.min(PATH_BUDGET_PER_QUERY, grid.size * grid.size);
 }

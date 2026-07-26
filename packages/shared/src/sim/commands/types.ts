@@ -28,7 +28,18 @@ export type Command =
       queue: boolean;
     }
   | { type: "stopUnits"; owner: number; unitIds: number[] }
+  | { type: "pauseMatch"; owner: number }
+  | { type: "resumeMatch"; owner: number }
   | { type: "setControl"; owner: typeof SYSTEM_SLOT; slot: number; control: 0 | 1 };
+
+/**
+ * Commands that remain valid while the match is paused.
+ *
+ * Everything else is refused. Otherwise a player could call a pause and spend it queueing
+ * orders at leisure — which would turn the anti-grief cooldown into a way to buy thinking
+ * time, and make pausing worth doing for advantage rather than for a phone call.
+ */
+export const PAUSED_COMMANDS: readonly CommandType[] = ["pauseMatch", "resumeMatch", "setControl"];
 
 export type CommandType = Command["type"];
 
@@ -42,7 +53,12 @@ export type RejectReason =
   | "path-budget"
   | "no-path"
   | "empty-selection"
-  | "too-many-units";
+  | "too-many-units"
+  | "paused"
+  | "not-paused"
+  | "already-paused"
+  | "pause-cooldown"
+  | "pause-too-recent";
 
 /**
  * A validated command plus everything expensive that validation already worked out.

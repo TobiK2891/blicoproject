@@ -230,8 +230,17 @@ export const de: Dictionary = {
       "empty-selection": "Nichts ausgewählt",
       "too-many-units": "Zu viele Einheiten in einem Befehl",
     },
+    pause: {
+      title: "Pausiert",
+      by: "Pausiert von {name}",
+      player: "Spieler {slot}",
+      canResume: "P drücken, um fortzusetzen",
+      freeIn: "In {seconds} s darf jeder fortsetzen",
+      hint: "Während der Pause werden keine Befehle angenommen",
+    },
     keys: {
       title: "Steuerung",
+      pause: "Pausieren oder fortsetzen — P",
       select: "Auswählen — Linksklick",
       marquee: "Mehrere auswählen — links ziehen",
       addToSelection: "Hinzufügen oder entfernen — Umschalt und Linksklick",

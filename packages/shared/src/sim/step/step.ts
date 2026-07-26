@@ -6,7 +6,7 @@
  * reference and an idle match allocates almost nothing.
  */
 
-import { PATH_QUERIES_PER_TICK } from "../config";
+import { PATH_EXPANSIONS_PER_TICK } from "../config";
 import type { SimContext } from "../context";
 import { applyCommand } from "../commands/apply";
 import { validateCommand, type TickBudget } from "../commands/validate";
@@ -45,7 +45,7 @@ export function step(
     units: state.units.slice(),
   };
 
-  const budget: TickBudget = { paths: PATH_QUERIES_PER_TICK };
+  const budget: TickBudget = { expansions: PATH_EXPANSIONS_PER_TICK };
 
   // Commands are applied in the order the RELAY produced them — system first, then slots
   // ascending. `step` deliberately does not re-sort: a test asserts the relay's ordering
@@ -73,6 +73,13 @@ export function step(
       });
     }
   }
+
+  // A pause stops the WORLD, not the clock. Commands above still ran — that is how a
+  // `resumeMatch` gets through — but nothing moves, and nothing that moves gets stamped.
+  //
+  // Checked AFTER the commands so a pause issued this tick takes effect immediately and a
+  // resume issued this tick lets the world move in the same tick.
+  if (next.pause) return next;
 
   // Movement, then separation. Vision stamping joins here once fog exists, and must come
   // LAST: the position that gets stamped has to be the position that gets checksummed, or

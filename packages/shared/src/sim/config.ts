@@ -34,8 +34,56 @@ export const SETTLER_RADIUS = 6;
  */
 export const SETTLER_SIGHT = 384;
 
-/** Maximum path queries per TICK, match-wide. */
-export const PATH_QUERIES_PER_TICK = 16;
+/**
+ * Node expansions one path query may spend.
+ *
+ * Chosen from measurement, not from the graph's size. `sim/budget.test.ts` measures ~2.7 M
+ * expansions per second, so 32 000 is about 12 ms — a quarter of a tick for the worst
+ * imaginable single query.
+ *
+ * The first attempt made this a fraction of the node count (`nodes / 2`), which read as
+ * principled and was not: on a large map that is 131 072 expansions and a measured 48.5 ms,
+ * so ONE pathological order consumed an entire tick. What bounds the cost is expansions, and
+ * expansions have nothing to do with how big the map is.
+ */
+export const PATH_BUDGET_PER_QUERY = 32_000;
+
+/**
+ * Total expansions all path queries in one tick may spend, match-wide.
+ *
+ * A per-query cap alone is not enough: eight players issuing two hard orders each in the same
+ * tick would multiply it by sixteen. Bounding the TICK is what makes the worst case finite
+ * regardless of how many commands arrive.
+ */
+export const PATH_EXPANSIONS_PER_TICK = 48_000;
+
+/**
+ * Minimum charged against the tick budget per query, however cheap it turns out.
+ *
+ * A query answered by the straight-line early-out reports zero expansions, but it is not
+ * free: `lineClear` samples every 8 m, so a 16 km diagonal is ~2 800 walkability tests.
+ * Charging a floor keeps a batch of nothing-but-early-outs bounded too.
+ */
+export const PATH_MIN_QUERY_CHARGE = 600;
+
+/**
+ * Pause cooldown per player, in ticks (60 s).
+ *
+ * A pause blocks its OWN starter for a minute, so nobody can pause repeatedly. Combined
+ * with the free-resume window below, that is what makes pausing a game feature rather than
+ * a weapon: the predecessor paused the whole match whenever anyone disconnected, which is
+ * playable for two people and a liability for eight.
+ */
+export const PAUSE_COOLDOWN_TICKS = 60 * TICK_RATE;
+
+/**
+ * After this many ticks (30 s), ANY player may resume — not just the one who paused.
+ *
+ * The important half. Because resuming does not depend on the pauser, someone who pauses
+ * and then leaves cannot freeze the match: thirty seconds later anybody lifts it. That is
+ * the structural difference from "absence itself is the pause".
+ */
+export const PAUSE_FREE_RESUME_TICKS = 30 * TICK_RATE;
 
 /**
  * Why this is per tick and not per command: the predecessor capped its A* budget per

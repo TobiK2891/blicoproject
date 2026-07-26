@@ -74,6 +74,34 @@ export type ControlId = (typeof Control)[keyof typeof Control];
 export interface PlayerState {
   slot: number;
   control: ControlId;
+  /**
+   * Tick at which this player last STARTED a pause, for the cooldown.
+   *
+   * Anchored on starting rather than on ending, so pausing blocks the pauser for a fixed
+   * window regardless of how long the pause ran — otherwise a player could pause, resume
+   * immediately, and pause again.
+   *
+   * Initialised to `-PAUSE_COOLDOWN_TICKS` so the first pause of a match is allowed at
+   * tick 0. A sentinel like `-Infinity` would not survive the checksum's integer
+   * quantization, and `0` would forbid pausing for the first minute.
+   */
+  lastPauseTick: number;
+}
+
+/**
+ * An active pause.
+ *
+ * Ticks keep flowing while this is set — see `step`. That is the load-bearing decision:
+ * the relay knows nothing about pausing and keeps broadcasting at 20 Hz, which is the
+ * only reason a `resumeMatch` command can still reach every peer. Genuinely stopping the
+ * tick stream would need an out-of-band resume channel and would bring back the
+ * predecessor's anchor-shifting.
+ */
+export interface PauseState {
+  /** Slot that started it. */
+  by: number;
+  /** Tick it started on, for the free-resume window. */
+  sinceTick: number;
 }
 
 export const Phase = {
@@ -88,6 +116,8 @@ export interface GameState {
   /** The only RNG root. No stream state is ever stored. */
   seed: number;
   phase: PhaseId;
+  /** Null when running. */
+  pause: PauseState | null;
   /** Ascending by slot. */
   players: PlayerState[];
   /** Ascending by id — the order commands and the checksum both rely on. */

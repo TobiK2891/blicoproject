@@ -1,7 +1,7 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import type { PerspectiveCamera } from "three";
 import type { MapControls } from "three/addons/controls/MapControls.js";
-import { extentOf, TICK_RATE } from "@blico/shared";
+import { extentOf, PAUSE_FREE_RESUME_TICKS, TICK_RATE } from "@blico/shared";
 import { MatchView } from "../render/MatchView";
 import { createMatchControls, createViewCamera } from "../render/core/cameras";
 import { CameraDrive } from "../render/core/cameraDrive";
@@ -74,6 +74,10 @@ export function MatchCanvas() {
   const [orderState, setOrderState] = createSignal<"idle" | "moving">("idle");
   const [marquee, setMarquee] = createSignal<Rect | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
+  /** Pause view: who paused, and seconds until anyone may lift it (0 = now). */
+  const [paused, setPaused] = createSignal<{ by: number; freeIn: number; mine: boolean } | null>(
+    null,
+  );
 
   onMount(() => {
     let disposed = false;
@@ -193,6 +197,25 @@ export function MatchCanvas() {
         clock.onTick(performance.now());
         setTick(match.state.tick);
         selection.retain(new Set(match.state.units.map((u) => u.id)));
+
+        const pause = match.state.pause;
+        setPaused(
+          pause
+            ? {
+                by: pause.by,
+                // Counted in TICKS and converted here, because the rule lives in the
+                // simulation. Deriving it from a wall clock would drift from what the sim
+                // will actually allow.
+                freeIn: Math.max(
+                  0,
+                  Math.ceil(
+                    (PAUSE_FREE_RESUME_TICKS - (match.state.tick - pause.sinceTick)) / TICK_RATE,
+                  ),
+                ),
+                mine: pause.by === localSlot,
+              }
+            : null,
+        );
         // Every tick, not only when the SELECTION changes: the selection can stay identical
         // while what it is doing changes — an order arriving, a destination reached — and
         // syncing only on selection changes left the panel claiming "holding position" about
@@ -295,6 +318,26 @@ export function MatchCanvas() {
               height: `${box().maxY - box().minY}px`,
             }}
           />
+        )}
+      </Show>
+
+      {/*
+        A SIBLING of `.hud`, not a grid child: an overlay that let clicks through would let a
+        player keep issuing orders during a pause, and the simulation refusing them silently
+        would look like the game had frozen rather than paused.
+      */}
+      <Show when={paused()}>
+        {(p) => (
+          <div class="match-overlay">
+            <h1>{t("match.pause.title")}</h1>
+            <p>{t("match.pause.by", { name: t("match.pause.player", { slot: p().by + 1 }) })}</p>
+            <p class="hud-dim">
+              {p().mine || p().freeIn === 0
+                ? t("match.pause.canResume")
+                : t("match.pause.freeIn", { seconds: p().freeIn })}
+            </p>
+            <p class="hud-dim">{t("match.pause.hint")}</p>
+          </div>
         )}
       </Show>
 

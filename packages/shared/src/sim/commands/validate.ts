@@ -6,11 +6,16 @@
  * recomputed by `apply`.
  */
 
-import { Control, type GameState, type Unit } from "../types";
+import {
+  PATH_MIN_QUERY_CHARGE,
+  PAUSE_COOLDOWN_TICKS,
+  PAUSE_FREE_RESUME_TICKS,
+} from "../config";
+import { Control, type GameState, type PlayerState, type Unit } from "../types";
 import type { SimContext } from "../context";
 import { findPath, pathBudgetFor, type PathScratch } from "../path/astar";
 import { sameRegion, snapToWalkable } from "../path/grid";
-import { SYSTEM_SLOT, type Command, type Plan } from "./types";
+import { PAUSED_COMMANDS, SYSTEM_SLOT, type Command, type Plan } from "./types";
 
 /** Largest selection a single command may address. */
 export const MAX_SELECTION = 64;
@@ -18,9 +23,16 @@ export const MAX_SELECTION = 64;
 /** Rings `snapToWalkable` searches outward from a click. */
 const SNAP_RINGS = 3;
 
-/** Per-tick path budget, mutated in place as commands consume it. */
+/**
+ * Per-tick pathfinding budget, mutated in place as commands consume it.
+ *
+ * Counts EXPANSIONS, not queries. Counting queries bounds the wrong thing: sixteen cheap
+ * orders cost almost nothing while sixteen pathological ones cost sixteen times the worst
+ * single query, and `sim/budget.test.ts` measured that worst query at 48 ms — a whole tick.
+ * Expansions are what the time is actually spent on.
+ */
 export interface TickBudget {
-  paths: number;
+  expansions: number;
 }
 
 /**
@@ -50,7 +62,7 @@ function resolveUnits(
 }
 
 /** The player whose slot this is, or undefined. */
-function playerOf(state: GameState, slot: number): { control: number } | undefined {
+function playerOf(state: GameState, slot: number): PlayerState | undefined {
   for (const p of state.players) if (p.slot === slot) return p;
   return undefined;
 }
@@ -62,7 +74,36 @@ export function validateCommand(
   budget: TickBudget,
   scratch: PathScratch,
 ): Plan {
+  // Nothing but pause control and system commands survives a pause. Checked once here
+  // rather than per case, so a command added later cannot forget the rule.
+  if (state.pause && !PAUSED_COMMANDS.includes(command.type)) {
+    return { ok: false, reason: "paused", command };
+  }
+
   switch (command.type) {
+    case "pauseMatch": {
+      if (!playerOf(state, command.owner)) return { ok: false, reason: "not-owner", command };
+      if (state.pause) return { ok: false, reason: "already-paused", command };
+      const player = playerOf(state, command.owner)!;
+      if (state.tick - player.lastPauseTick < PAUSE_COOLDOWN_TICKS) {
+        return { ok: false, reason: "pause-cooldown", command };
+      }
+      return { ok: true, command, unitIndices: [] };
+    }
+
+    case "resumeMatch": {
+      if (!playerOf(state, command.owner)) return { ok: false, reason: "not-owner", command };
+      if (!state.pause) return { ok: false, reason: "not-paused", command };
+      // The pauser may lift it at once; everyone else waits out the free-resume window.
+      // That window is what keeps a pause from outliving the player who called it.
+      const own = state.pause.by === command.owner;
+      const elapsed = state.tick - state.pause.sinceTick;
+      if (!own && elapsed < PAUSE_FREE_RESUME_TICKS) {
+        return { ok: false, reason: "pause-too-recent", command };
+      }
+      return { ok: true, command, unitIndices: [] };
+    }
+
     case "setControl": {
       // Unreachable from a client — see `SYSTEM_SLOT`.
       if (command.owner !== SYSTEM_SLOT) return { ok: false, reason: "not-owner", command };
@@ -113,8 +154,14 @@ export function validateCommand(
       const startNode = snapToWalkable(grid, leader.x, leader.z, SNAP_RINGS);
       if (startNode < 0) return { ok: false, reason: "no-standing-room", command };
 
-      if (budget.paths <= 0) return { ok: false, reason: "path-budget", command };
-      budget.paths--;
+      // Refuse before searching if the tick has no room left. The threshold is the minimum
+      // charge rather than zero, so a query can never start knowing it cannot be paid for.
+      if (budget.expansions < PATH_MIN_QUERY_CHARGE) {
+        return { ok: false, reason: "path-budget", command };
+      }
+      // Never let one query exceed what remains in the tick, so the LAST order of a busy tick
+      // degrades to a partial route instead of overrunning the budget it was checked against.
+      const queryBudget = Math.min(pathBudgetFor(grid), budget.expansions);
 
       const result = findPath(
         grid,
@@ -124,8 +171,10 @@ export function validateCommand(
         goalNode,
         leader.x,
         leader.z,
-        { budget: pathBudgetFor(grid) },
+        { budget: queryBudget },
       );
+      // Charged whether or not the search succeeded: a failed search did the work anyway.
+      budget.expansions -= Math.max(result?.expansions ?? 0, PATH_MIN_QUERY_CHARGE);
       if (!result) return { ok: false, reason: "no-path", command };
 
       return {

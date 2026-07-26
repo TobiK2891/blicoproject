@@ -140,7 +140,8 @@
  * Siblings of `.hud`, deliberately. An overlay that let clicks through would let a
  * player issue orders during a pause or while a modal asks them to confirm leaving.
  */
-.match-loading {
+.match-loading,
+.match-overlay {
   position: absolute;
   inset: 0;
   display: flex;
@@ -148,11 +149,37 @@
   align-items: center;
   justify-content: center;
   gap: 0.9rem;
-  background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
   text-align: center;
   padding: 2rem;
+}
+
+/* Opaque: there is nothing behind it worth seeing yet. */
+.match-loading {
+  background: var(--bg);
+}
+
+/*
+ * Translucent, because the paused world IS the point — the player wants to look at it, they
+ * just cannot act on it. `pointer-events` defaults to auto here, which is what stops orders
+ * from reaching the canvas underneath.
+ */
+.match-overlay {
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  backdrop-filter: blur(2px);
+  z-index: 3;
+}
+
+.match-overlay h1 {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 2rem;
+  font-weight: 400;
+}
+
+.match-overlay p {
+  margin: 0;
 }
 
 .match-loading h1 {

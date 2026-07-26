@@ -60,6 +60,23 @@ export function applyCommand(
 ): void {
   const command = plan.command;
   switch (command.type) {
+    case "pauseMatch": {
+      state.pause = { by: command.owner, sinceTick: state.tick };
+      // The cooldown is stamped when the pause STARTS, so its length does not depend on how
+      // long the pause ran.
+      for (let k = 0; k < state.players.length; k++) {
+        const player = state.players[k]!;
+        if (player.slot !== command.owner) continue;
+        state.players[k] = { ...player, lastPauseTick: state.tick };
+      }
+      return;
+    }
+
+    case "resumeMatch": {
+      state.pause = null;
+      return;
+    }
+
     case "setControl": {
       for (let k = 0; k < state.players.length; k++) {
         const player = state.players[k]!;

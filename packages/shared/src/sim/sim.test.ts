@@ -11,7 +11,11 @@
 import { describe, expect, it } from "vitest";
 import { createHeightfield, CELL_SIZE } from "../terrain/field";
 import { buildSimContext, contextFingerprint, type SimTerrain } from "./context";
-import { DEFAULT_GAME_CONFIG, PATH_QUERIES_PER_TICK } from "./config";
+import {
+  DEFAULT_GAME_CONFIG,
+  PATH_EXPANSIONS_PER_TICK,
+  PATH_MIN_QUERY_CHARGE,
+} from "./config";
 import { buildPathGrid, nodeAt, nodeCenterX, nodeCenterZ, NO_REGION, snapToWalkable } from "./path/grid";
 import { createPathScratchFor, findPath, pathBudgetFor } from "./path/astar";
 import { lineClear, stringPull, walkableAt } from "./path/los";
@@ -447,9 +451,12 @@ describe("commands and one tick", () => {
     expect(current.units[0]!.path.at(-1)).toMatchObject({ z: expect.any(Number) });
   });
 
-  it("spends at most PATH_QUERIES_PER_TICK searches per tick", () => {
+  it("bounds pathfinding per TICK, not per query", () => {
     const { ctx, state } = fresh();
-    const many = Array.from({ length: 20 }, () => ({
+    // Far more orders than the tick can pay for. Each costs at least the minimum charge, so
+    // the number that get through is bounded even when every one of them is cheap.
+    const affordable = Math.floor(PATH_EXPANSIONS_PER_TICK / PATH_MIN_QUERY_CHARGE);
+    const many = Array.from({ length: affordable + 12 }, () => ({
       type: "moveUnits" as const,
       owner: 0,
       unitIds: [1],
@@ -459,13 +466,14 @@ describe("commands and one tick", () => {
     }));
     const events: SimEvent[] = [];
     step(state, many, config, ctx, scratch, events);
-    const budgetRejections = events.filter(
+    const rejected = events.filter(
       (e) => e.type === "commandRejected" && e.reason === "path-budget",
-    );
-    // Budget is reserved BEFORE the straight-line early-out, deliberately: `lineClear`
-    // samples every 8 m, so a 16 km diagonal is ~2 800 walkability tests. Cheap is not
-    // free, and unbounded cheap commands are still unbounded work.
-    expect(budgetRejections.length).toBe(20 - PATH_QUERIES_PER_TICK);
+    ).length;
+    // A query answered by the straight-line early-out reports zero expansions but is not
+    // free — `lineClear` samples every 8 m — so it is still charged the floor. Without that
+    // charge an unbounded batch of cheap orders would be unbounded work.
+    expect(rejected).toBeGreaterThanOrEqual(1);
+    expect(many.length - rejected).toBeLessThanOrEqual(affordable);
   });
 
   it("never mutates the state it was given", () => {
