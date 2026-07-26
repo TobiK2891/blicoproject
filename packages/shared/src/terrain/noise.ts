@@ -9,8 +9,9 @@
  *  - `valueNoise2D` — cheaper smoothstep value noise. Fine for masks, humidity
  *    and per-instance jitter where grid artifacts do not show.
  *
- * The predecessor project used value noise for elevation and its ADR 0013 noted
- * the axis-aligned streaking that caused. Gradient noise fixes it at the source.
+ * The predecessor project used value noise for elevation, and its own ADR 0013
+ * recorded the axis-aligned streaking that caused. Gradient noise fixes it at
+ * the source. See ADR 0013 here for the generator pipeline as a whole.
  */
 
 /** Hash an integer 2-D lattice cell + seed to a 32-bit unsigned integer. */
