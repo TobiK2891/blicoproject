@@ -45,6 +45,17 @@ produce a *different* network each time, and two peers would disagree. Instead a
 river ribbon is drawn 1.5 m below the local thalweg that erosion already cut, and a
 lake surface sits at its fill level — which is above the ground by definition.
 
+> **Correction, 2026-07-26.** The sentence above is wrong about rivers, and the
+> implementation that followed it shipped invisible ones. Erosion cuts a VALLEY tens
+> of metres wide, not a channel; the ground at the flow line is simply that valley's
+> floor, so a surface 1.5 m below it is buried inside the terrain. The ribbon is now
+> drawn 0.4 m ABOVE the ground (`RIVER_SURFACE_RISE`), with a running-minimum pass
+> downstream so it can never appear to flow uphill where a sub-threshold basin makes
+> the raw terrain climb again. The decision itself — that hydrology is derived and
+> nothing is carved — is unaffected; only this detail of how the surface is placed
+> was wrong. `hydrology.test.ts` now asserts that the surface is at or above the
+> ground, which is the check whose absence let this ship.
+
 The river threshold is **absolute in catchment cells**, so a slider value means the
 same channel SIZE on every map footprint rather than the same channel COUNT. The
 per-footprint *default* shifts instead (`RIVER_DENSITY_BY_SIZE`), because a 4 km map
