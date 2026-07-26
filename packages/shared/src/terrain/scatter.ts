@@ -16,23 +16,26 @@
 
 import { SALT_SCATTER, makeRng, streamSeed } from "./rng";
 
-export type ScatterKind = "tree" | "rock" | "grass";
+export type ScatterKind = "tree" | "rock";
 
-/** Stable index per kind — used to salt the RNG so kinds never correlate. */
-const KIND_INDEX: Record<ScatterKind, number> = { tree: 1, rock: 2, grass: 3 };
+/**
+ * Stable index per kind — used to salt the RNG so kinds never correlate.
+ *
+ * Grass tufts were a third kind and were removed: at the few metres of spacing
+ * that reads as ground cover they cost hundreds of thousands of instances for
+ * detail only visible from a few metres away, and the biome colour already
+ * carries the meadow.
+ */
+const KIND_INDEX: Record<ScatterKind, number> = { tree: 1, rock: 2 };
 
 /** Base spacing in metres at full density, per kind. */
 export const SCATTER_SPACING: Record<ScatterKind, number> = {
   tree: 13,
   rock: 22,
-  // Tight, because grass is a near-field detail. The renderer stops building it
-  // a few hundred metres out; drawn to the horizon it would be millions of
-  // instances and buy nothing visible.
-  grass: 4.5,
 };
 
 /** Scale jitter (± fraction) per kind. */
-const SCALE_JITTER: Record<ScatterKind, number> = { tree: 0.22, rock: 0.3, grass: 0.25 };
+const SCALE_JITTER: Record<ScatterKind, number> = { tree: 0.22, rock: 0.3 };
 
 export interface ScatterInstance {
   x: number;

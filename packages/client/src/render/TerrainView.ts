@@ -140,12 +140,13 @@ export class TerrainView {
       });
       this.scene.add(this.terrain.group);
     } else {
-      this.applyColors();
-      this.terrain.markAllDirty();
+      // Repoint at the NEW field. Marking the old one dirty would rebuild every
+      // chunk from the previous map's heights and biomes.
+      this.terrain.setSource(analysis.field, this.currentColorFn());
     }
 
     this.rebuildWater();
-    this.scatter?.refresh(analysis.biomeField, seed);
+    this.scatter?.refresh(analysis.field, analysis.biomeField, seed);
   }
 
   /**
@@ -176,7 +177,8 @@ export class TerrainView {
     return this.overlay === "terrain" ? this.terrainMaterial.material : this.overlayMaterial;
   }
 
-  private applyColors(): void {
+  /** Colour provider for the active overlay, or the natural biome colouring. */
+  private currentColorFn() {
     const overlayFn = makeOverlayColorFn(this.overlay, {
       field: this.analysis.field,
       hydrology: this.analysis.hydrology,
@@ -186,9 +188,11 @@ export class TerrainView {
       maxHeight: this.analysis.maxHeight,
       riverDensity: this.riverDensity,
     });
-    this.terrain.setColorFn(
-      overlayFn ?? makeBiomeColorFn(this.analysis.field, this.analysis.biomeField),
-    );
+    return overlayFn ?? makeBiomeColorFn(this.analysis.field, this.analysis.biomeField);
+  }
+
+  private applyColors(): void {
+    this.terrain.setColorFn(this.currentColorFn());
   }
 
   setQuality(tier: QualityTier, autoTier: ResolvedTier): void {

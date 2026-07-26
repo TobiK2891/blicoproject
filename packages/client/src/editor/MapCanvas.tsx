@@ -311,6 +311,7 @@ export function MapCanvas() {
 
     // ---- frame loop ----
     let raf = 0;
+    let reportedPending = -1;
     const started = performance.now();
     const loop = () => {
       raf = requestAnimationFrame(loop);
@@ -318,6 +319,13 @@ export function MapCanvas() {
       controls.update();
       clampTarget(controls.target, extent);
       view.render(activeCamera(), (performance.now() - started) / 1000);
+      // Only on change: writing a signal every frame would invalidate the panel
+      // sixty times a second for nothing.
+      const pending = view.pendingChunks;
+      if (pending !== reportedPending) {
+        reportedPending = pending;
+        editor.setPendingChunks(pending);
+      }
     };
     raf = requestAnimationFrame(loop);
 

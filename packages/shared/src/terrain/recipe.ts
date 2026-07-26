@@ -100,7 +100,6 @@ const SerializedChunkSchema = z.object({
   biome: z.string().optional(),
   tree: z.string().optional(),
   rock: z.string().optional(),
-  grass: z.string().optional(),
 });
 
 const SpawnPointSchema = z.object({

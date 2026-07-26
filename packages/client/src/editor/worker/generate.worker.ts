@@ -52,7 +52,6 @@ function toPayload(
     biome: new Uint8Array(biomeField.biome),
     treeDensity: new Uint8Array(biomeField.treeDensity),
     rockDensity: new Uint8Array(biomeField.rockDensity),
-    grassDensity: new Uint8Array(biomeField.grassDensity),
     moisture: new Float32Array(hydrology.moisture),
     acc: new Int32Array(hydrology.acc),
     isWater: new Uint8Array(hydrology.isWater),

@@ -49,7 +49,6 @@ function toAnalysis(payload: ResultPayload, spawnParams: SpawnParams): ViewAnaly
     biome: payload.biome,
     treeDensity: payload.treeDensity,
     rockDensity: payload.rockDensity,
-    grassDensity: payload.grassDensity,
     slope: payload.slope,
   };
 

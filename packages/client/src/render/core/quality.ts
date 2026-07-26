@@ -51,7 +51,7 @@ export const QUALITY: Record<ResolvedTier, QualityPreset> = {
     oceanSegments: 64,
     fog: 0.00018,
     lodDistances: [500, 1200, 2600],
-    scatterDistance: 650,
+    scatterDistance: 1800,
     scatterSpacing: 1.6,
   },
   med: {
@@ -62,10 +62,11 @@ export const QUALITY: Record<ResolvedTier, QualityPreset> = {
     oceanSegments: 128,
     fog: 0.00012,
     lodDistances: [900, 2200, 5000],
-    // Measured: 2200 m put ~35 000 trees and 7.6 M triangles in every frame on a
-    // default 8 km map. Combined with the distance bands in ScatterLayer, 1200 m
-    // keeps the near field intact at a fraction of the cost.
-    scatterDistance: 1200,
+    // 2200 m at FULL density measured ~35 000 trees and 7.6 M triangles per frame.
+    // The four distance bands in ScatterLayer cut that by roughly an order of
+    // magnitude, so the horizon can go further out than the cost alone suggests —
+    // a forest that stops 1 km away is far more noticeable than one that thins.
+    scatterDistance: 4000,
     scatterSpacing: 1.15,
   },
   high: {
@@ -76,7 +77,7 @@ export const QUALITY: Record<ResolvedTier, QualityPreset> = {
     oceanSegments: 256,
     fog: 0.00009,
     lodDistances: [1400, 3400, 7500],
-    scatterDistance: 2000,
+    scatterDistance: 6500,
     scatterSpacing: 1,
   },
 };

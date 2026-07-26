@@ -75,8 +75,6 @@ export interface BiomeField {
   treeDensity: Uint8Array;
   /** Loose-rock / boulder density, 0..255. */
   rockDensity: Uint8Array;
-  /** Grass-tuft density, 0..255. */
-  grassDensity: Uint8Array;
   /** Precomputed slope field — the caller usually wants it too (overlays, spawns). */
   slope: Float32Array;
 }
@@ -106,7 +104,6 @@ export function buildBiomeField(
   const biome = new Uint8Array(n);
   const treeDensity = new Uint8Array(n);
   const rockDensity = new Uint8Array(n);
-  const grassDensity = new Uint8Array(n);
 
   const treeLine = p.snowLine * 0.85;
   const forestSpan = 1 - p.forestMoisture;
@@ -126,32 +123,26 @@ export function buildBiomeField(
 
     let tree = 0;
     let rock = 0;
-    let grass = 0;
     switch (b) {
       case Biome.Forest: {
         // Denser the wetter it is, from half density at the threshold to full.
         const wet = forestSpan > 0 ? (m - p.forestMoisture) / forestSpan : 1;
         tree = 0.5 + 0.5 * (wet < 0 ? 0 : wet > 1 ? 1 : wet);
-        grass = 0.35;
         rock = 0.04;
         break;
       }
       case Biome.Grass:
         tree = 0.08 * m; // scattered solitary trees, thicker where it is wetter
-        grass = 0.85;
         rock = 0.06;
         break;
       case Biome.Marsh:
         tree = 0.14;
-        grass = 0.5;
         break;
       case Biome.Beach:
-        grass = 0.06;
         rock = 0.05;
         break;
       case Biome.Rock:
         rock = 0.9;
-        grass = 0.04;
         break;
       case Biome.Snow:
         rock = 0.25;
@@ -162,8 +153,7 @@ export function buildBiomeField(
 
     treeDensity[k] = toByte(tree * slopeFade * altFade * p.vegetationDensity);
     rockDensity[k] = toByte(rock * p.rockDensity);
-    grassDensity[k] = toByte(grass * slopeFade * altFade);
   }
 
-  return { biome, treeDensity, rockDensity, grassDensity, slope };
+  return { biome, treeDensity, rockDensity, slope };
 }

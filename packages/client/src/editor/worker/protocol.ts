@@ -61,7 +61,6 @@ export interface ResultPayload {
   biome: Uint8Array;
   treeDensity: Uint8Array;
   rockDensity: Uint8Array;
-  grassDensity: Uint8Array;
   moisture: Float32Array;
   /** Upstream catchment in cells. */
   acc: Int32Array;
@@ -111,7 +110,6 @@ export function payloadTransferables(p: ResultPayload): ArrayBuffer[] {
     p.biome.buffer as ArrayBuffer,
     p.treeDensity.buffer as ArrayBuffer,
     p.rockDensity.buffer as ArrayBuffer,
-    p.grassDensity.buffer as ArrayBuffer,
     p.moisture.buffer as ArrayBuffer,
     p.acc.buffer as ArrayBuffer,
     p.isWater.buffer as ArrayBuffer,

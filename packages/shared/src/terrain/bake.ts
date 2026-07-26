@@ -82,7 +82,7 @@ export function createBake(
   // Strip the height layer: it is baked into `heights` above.
   const stripped = createOverrides(size);
   for (const [key, c] of overrides.chunks) {
-    if (!c.biome && !c.treeDensity && !c.rockDensity && !c.grassDensity) continue;
+    if (!c.biome && !c.treeDensity && !c.rockDensity) continue;
     stripped.chunks.set(key, {
       cx: c.cx,
       cy: c.cy,
@@ -90,7 +90,6 @@ export function createBake(
       biome: c.biome ? new Uint8Array(c.biome) : null,
       treeDensity: c.treeDensity ? new Uint16Array(c.treeDensity) : null,
       rockDensity: c.rockDensity ? new Uint16Array(c.rockDensity) : null,
-      grassDensity: c.grassDensity ? new Uint16Array(c.grassDensity) : null,
     });
   }
 
@@ -170,7 +169,6 @@ function canonicalHeader(bake: MapBake): string {
       if (c.biome !== undefined) out.biome = c.biome;
       if (c.tree !== undefined) out.tree = c.tree;
       if (c.rock !== undefined) out.rock = c.rock;
-      if (c.grass !== undefined) out.grass = c.grass;
       return out;
     }),
   };

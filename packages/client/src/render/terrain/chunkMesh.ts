@@ -60,7 +60,13 @@ export interface TerrainMeshOpts {
 
 export class TerrainMesh {
   readonly group = new Group();
-  private readonly field: Heightfield;
+  /**
+   * NOT readonly: each generation produces a NEW heightfield object, and holding
+   * the one from construction meant a reroll rebuilt chunks from the previous
+   * map's heights. Sculpting hid the bug, because a brush mutates the field object
+   * the mesh already had.
+   */
+  private field: Heightfield;
   private readonly chunks: Chunk[] = [];
   private readonly chunksPerAxis: number;
   private colorFn: VertexColorFn;
@@ -95,6 +101,20 @@ export class TerrainMesh {
         });
       }
     }
+  }
+
+  /**
+   * Point the mesh at a new heightfield and colour provider, and mark everything
+   * for rebuild. The raster dimensions must match; a different map size needs a
+   * new `TerrainMesh`.
+   */
+  setSource(field: Heightfield, colorFn: VertexColorFn): void {
+    if (field.size !== this.field.size) {
+      throw new Error("TerrainMesh.setSource: field size changed; rebuild the mesh instead");
+    }
+    this.field = field;
+    this.colorFn = colorFn;
+    this.markAllDirty();
   }
 
   /** Swap the material — used to switch between shaded terrain and an overlay. */

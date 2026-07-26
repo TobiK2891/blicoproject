@@ -40,8 +40,21 @@ const ND = [1, SQRT2, 1, SQRT2, 1, SQRT2, 1, SQRT2];
 /** Fill increment per step. Small enough to be invisible, large enough to break ties. */
 const FILL_EPSILON = 1e-4;
 
-/** Depth (metres) below the local thalweg at which a river ribbon is drawn. */
-export const RIVER_SURFACE_DROP = 1.5;
+/**
+ * Height in metres at which a river's water surface sits ABOVE the ground beneath
+ * it.
+ *
+ * The first version placed the surface 1.5 m BELOW the local thalweg, on the theory
+ * that erosion had already cut a channel to sit in. It has not: erosion cuts a
+ * VALLEY, tens of metres wide, and the ground at the flow line is simply that
+ * valley's floor. A surface below the floor is buried inside the terrain, so the
+ * ribbons were invisible — the rivers existed in the data and could not be seen.
+ *
+ * Since nothing is carved (see the module note), the honest placement is just
+ * above the floor: the water lies in the bottom of the V, and where the valley
+ * narrows the banks clip the ribbon's edges, which is what a stream looks like.
+ */
+export const RIVER_SURFACE_RISE = 0.4;
 
 /**
  * Catchment size in cells that maps to river density 1 and 0 respectively.
@@ -389,7 +402,7 @@ export function extractRivers(
       points.push({
         x: i * cellSize,
         z: j * cellSize,
-        y: filled[k]! - RIVER_SURFACE_DROP,
+        y: data[k]! + RIVER_SURFACE_RISE,
         half: halfWidthFor(catchment, threshold, p),
       });
       claimed[k] = 1;
@@ -404,7 +417,7 @@ export function extractRivers(
         points.push({
           x: di * cellSize,
           z: dj * cellSize,
-          y: -RIVER_SURFACE_DROP,
+          y: 0,
           half: halfWidthFor(catchment, threshold, p),
         });
         break;
@@ -417,7 +430,7 @@ export function extractRivers(
         points.push({
           x: di * cellSize,
           z: dj * cellSize,
-          y: filled[d]! - RIVER_SURFACE_DROP,
+          y: data[d]! + RIVER_SURFACE_RISE,
           half: halfWidthFor(acc[d]!, threshold, p),
         });
         break;
@@ -425,7 +438,22 @@ export function extractRivers(
       k = d;
     }
 
-    if (points.length >= 2) rivers.push({ points, maxCatchment });
+    if (points.length < 2) continue;
+
+    // Guarantee the surface never rises going downstream.
+    //
+    // Flow direction follows the FILLED surface, which is monotone by
+    // construction — but these heights come from the RAW terrain, and inside a
+    // basin too shallow to count as a lake the raw ground can climb again. A
+    // running minimum makes the invariant hold regardless, which matters: water
+    // that visibly flows uphill destroys the illusion instantly.
+    let running = Infinity;
+    for (const point of points) {
+      if (point.y < running) running = point.y;
+      else point.y = running;
+    }
+
+    rivers.push({ points, maxCatchment });
   }
 
   return rivers;

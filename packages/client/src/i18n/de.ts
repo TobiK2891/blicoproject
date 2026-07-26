@@ -138,7 +138,6 @@ export const de: Dictionary = {
     density: {
       treeDensity: "Bäume",
       rockDensity: "Felsen",
-      grassDensity: "Gras",
     },
     undo: "Rückgängig",
     redo: "Wiederholen",
@@ -169,6 +168,7 @@ export const de: Dictionary = {
     statWalkable: "Begehbar",
     statPeak: "Höchster Punkt",
     statSpawns: "Startpositionen",
+    statRebuilding: "Baut Chunks neu",
     statTime: "Letzter Lauf",
     droplets: "Tropfen",
 

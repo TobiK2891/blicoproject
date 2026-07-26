@@ -31,7 +31,6 @@ function emptyBiomeField(size: number, fill = Biome.Grass): BiomeField {
     biome: new Uint8Array(n).fill(fill),
     treeDensity: new Uint8Array(n).fill(10),
     rockDensity: new Uint8Array(n).fill(20),
-    grassDensity: new Uint8Array(n).fill(30),
     slope: new Float32Array(n),
   };
 }
@@ -164,14 +163,12 @@ describe("serialization", () => {
     setBiomeOverride(o, 5, 6, Biome.Snow);
     setDensityOverride(o, "treeDensity", 5, 7, 200);
     setDensityOverride(o, "rockDensity", 5, 8, 100);
-    setDensityOverride(o, "grassDensity", 5, 9, 5);
 
     const restored = deserializeOverrides(SIZE, serializeOverrides(o));
     expect(getHeightDelta(restored, 5, 5)).toBeCloseTo(-17.25, 6);
     expect(getBiomeOverride(restored, 5, 6)).toBe(Biome.Snow);
     expect(getDensityOverride(restored, "treeDensity", 5, 7)).toBe(200);
     expect(getDensityOverride(restored, "rockDensity", 5, 8)).toBe(100);
-    expect(getDensityOverride(restored, "grassDensity", 5, 9)).toBe(5);
   });
 
   it("emits chunks in a stable order, so a bake hash is reproducible", () => {

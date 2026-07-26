@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createHeightfield, type Heightfield } from "./field";
+import { createHeightfield, sampleHeight, type Heightfield } from "./field";
 import {
   computeHydrology,
   extractLakes,
@@ -171,6 +171,24 @@ describe("computeHydrology", () => {
       }
       expect(river.points.length).toBeGreaterThanOrEqual(2);
     }
+  });
+
+  it("puts the water surface ABOVE the ground, not inside it", () => {
+    const f = bowlField();
+    const result = computeHydrology(f, 1234, { ...HYDROLOGY_DEFAULTS, riverDensity: 1 });
+    expect(result.rivers.length).toBeGreaterThan(0);
+    let checked = 0;
+    for (const river of result.rivers) {
+      for (const point of river.points) {
+        const ground = sampleHeight(f, point.x, point.z);
+        if (ground <= 0) continue; // the extra sample past the shoreline
+        // The regression this guards: placing the surface below the thalweg buried
+        // every ribbon inside the terrain, so the rivers were invisible.
+        expect(point.y).toBeGreaterThanOrEqual(ground - 1e-3);
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
   });
 
   it("widens a channel as its catchment grows", () => {

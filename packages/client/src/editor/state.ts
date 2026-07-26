@@ -44,7 +44,7 @@ import { GenerationClient, type GenerationStats, type Progress } from "./generat
 export type Tool = "look" | "height" | "biome" | "density" | "spawn";
 export const TOOLS: Tool[] = ["look", "height", "biome", "density", "spawn"];
 
-export type DensityTarget = "treeDensity" | "rockDensity" | "grassDensity";
+export type DensityTarget = "treeDensity" | "rockDensity";
 
 export type Status = "empty" | "generating" | "analysing" | "ready" | "failed";
 
@@ -75,6 +75,8 @@ const [selectedSpawn, setSelectedSpawn] = createSignal<number | null>(null);
 const [authorSpawns, setAuthorSpawns] = createSignal<{ x: number; z: number }[]>([]);
 const [undoDepth, setUndoDepth] = createSignal(0);
 const [redoDepth, setRedoDepth] = createSignal(0);
+/** Terrain chunks still awaiting a rebuild — shown so the author can see progress. */
+const [pendingChunks, setPendingChunks] = createSignal(0);
 
 /* ------------------------------------------------------- non-reactive buffers */
 
@@ -174,6 +176,8 @@ export const editor = {
   authorSpawns,
   undoDepth,
   redoDepth,
+  pendingChunks,
+  setPendingChunks,
 
   setMapName,
   setOverlay,

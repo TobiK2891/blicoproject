@@ -144,7 +144,6 @@ export const en = {
     density: {
       treeDensity: "Trees",
       rockDensity: "Rocks",
-      grassDensity: "Grass",
     },
     undo: "Undo",
     redo: "Redo",
@@ -175,6 +174,7 @@ export const en = {
     statWalkable: "Walkable",
     statPeak: "Highest point",
     statSpawns: "Start positions",
+    statRebuilding: "Rebuilding chunks",
     statTime: "Last run",
     droplets: "droplets",
 

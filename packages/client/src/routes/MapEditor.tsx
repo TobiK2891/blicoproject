@@ -411,7 +411,7 @@ export function MapEditor() {
 
           <Show when={editor.tool() === "density"}>
             <div class="ed-row wrap">
-              <For each={["treeDensity", "rockDensity", "grassDensity"] as const}>
+              <For each={["treeDensity", "rockDensity"] as const}>
                 {(kind) => (
                   <button
                     type="button"
@@ -537,6 +537,12 @@ export function MapEditor() {
                       wanted: n(editor.params().spawn.minSeparation, 0),
                     })}
                   </p>
+                </Show>
+                <Show when={editor.pendingChunks() > 0}>
+                  <div>
+                    <dt>{t("editor.statRebuilding")}</dt>
+                    <dd>{n(editor.pendingChunks(), 0)}</dd>
+                  </div>
                 </Show>
                 <Show when={editor.stats()}>
                   {(s) => (

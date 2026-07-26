@@ -65,7 +65,6 @@ describe("buildBiomeField", () => {
       expect(bf.biome[k]!).toBe(Biome.Water);
       expect(bf.treeDensity[k]!).toBe(0);
       expect(bf.rockDensity[k]!).toBe(0);
-      expect(bf.grassDensity[k]!).toBe(0);
     }
   });
 

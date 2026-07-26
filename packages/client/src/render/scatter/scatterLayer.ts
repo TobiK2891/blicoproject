@@ -39,14 +39,18 @@ interface LoadedChunk {
  * This is the single biggest frame-cost lever, and it was measured rather than
  * guessed. Building every chunk at full density put **7.6 million triangles and
  * 12 900 draw calls in every frame** on a default 8 km map — around 35 000 trees,
- * all of them casting shadows. Spacing scales the count quadratically, so ×1.7 in
- * the middle band and ×2.8 in the far one removes most of that while leaving the
- * near field, which is the only part anyone can actually resolve, untouched.
+ * all of them casting shadows.
+ *
+ * Instance count falls with the SQUARE of spacing, so the outer bands are nearly
+ * free: ×4.2 in the last band is 1/18th the instances. That is what lets the draw
+ * distance reach several kilometres, which matters — a forest that simply STOPS a
+ * kilometre out is far more noticeable than one that thins with distance.
  */
 const BANDS: { upTo: number; spacing: number; shadows: boolean }[] = [
-  { upTo: 0.3, spacing: 1, shadows: true },
-  { upTo: 0.6, spacing: 1.7, shadows: false },
-  { upTo: 1, spacing: 2.8, shadows: false },
+  { upTo: 0.15, spacing: 1, shadows: true },
+  { upTo: 0.35, spacing: 1.6, shadows: false },
+  { upTo: 0.65, spacing: 2.6, shadows: false },
+  { upTo: 1, spacing: 4.2, shadows: false },
 ];
 
 function bandFor(distance: number, maxDistance: number): number {
@@ -65,7 +69,12 @@ export interface ScatterLayerOpts {
 
 export class ScatterLayer {
   readonly group = new Group();
-  private readonly field: Heightfield;
+  /**
+   * NOT readonly, for the same reason as in `TerrainMesh`: a regeneration hands
+   * over a new heightfield, and keeping the old one placed trees at the previous
+   * map's ground heights.
+   */
+  private field: Heightfield;
   private biomeField: BiomeField;
   private seed: number;
   private readonly protos: Map<string, ModelProto>;
@@ -92,7 +101,8 @@ export class ScatterLayer {
   }
 
   /** After a regeneration or a density brush: drop everything and rebuild lazily. */
-  refresh(biomeField: BiomeField, seed: number): void {
+  refresh(field: Heightfield, biomeField: BiomeField, seed: number): void {
+    this.field = field;
     this.biomeField = biomeField;
     this.seed = seed;
     this.clear();
@@ -120,14 +130,7 @@ export class ScatterLayer {
   }
 
   private densityFor(kind: ScatterKind): Uint8Array {
-    switch (kind) {
-      case "tree":
-        return this.biomeField.treeDensity;
-      case "rock":
-        return this.biomeField.rockDensity;
-      case "grass":
-        return this.biomeField.grassDensity;
-    }
+    return kind === "tree" ? this.biomeField.treeDensity : this.biomeField.rockDensity;
   }
 
   private maxDistanceFor(kind: ScatterKind): number {

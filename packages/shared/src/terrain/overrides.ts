@@ -36,7 +36,6 @@ export interface OverrideChunk {
   /** 0 = derived, otherwise `density + 1` (density is 0..255, hence Uint16). */
   treeDensity: Uint16Array | null;
   rockDensity: Uint16Array | null;
-  grassDensity: Uint16Array | null;
 }
 
 export interface Overrides {
@@ -75,7 +74,6 @@ function ensureChunk(o: Overrides, cx: number, cy: number): OverrideChunk {
       biome: null,
       treeDensity: null,
       rockDensity: null,
-      grassDensity: null,
     };
     o.chunks.set(key, c);
   }
@@ -146,7 +144,7 @@ export function setBiomeOverride(o: Overrides, i: number, j: number, biome: Biom
   c.biome[localIndex(i, j)] = biome === null ? 0 : biome + 1;
 }
 
-export type DensityKind = "treeDensity" | "rockDensity" | "grassDensity";
+export type DensityKind = "treeDensity" | "rockDensity";
 
 /** Painted density (0..255) at a vertex, or -1 when the derived value wins. */
 export function getDensityOverride(
@@ -244,10 +242,6 @@ export function applyBiomeOverrides(bf: BiomeField, o: Overrides, size: number):
           const v = c.rockDensity[li2]!;
           if (v !== 0) bf.rockDensity[k] = v - 1;
         }
-        if (c.grassDensity) {
-          const v = c.grassDensity[li2]!;
-          if (v !== 0) bf.grassDensity[k] = v - 1;
-        }
       }
     }
   }
@@ -314,7 +308,6 @@ function cloneChunk(c: OverrideChunk): OverrideChunk {
     biome: c.biome ? new Uint8Array(c.biome) : null,
     treeDensity: c.treeDensity ? new Uint16Array(c.treeDensity) : null,
     rockDensity: c.rockDensity ? new Uint16Array(c.rockDensity) : null,
-    grassDensity: c.grassDensity ? new Uint16Array(c.grassDensity) : null,
   };
 }
 
@@ -335,8 +328,7 @@ export function pruneOverrides(o: Overrides): void {
     if (c.biome && allZero(c.biome)) c.biome = null;
     if (c.treeDensity && allZero(c.treeDensity)) c.treeDensity = null;
     if (c.rockDensity && allZero(c.rockDensity)) c.rockDensity = null;
-    if (c.grassDensity && allZero(c.grassDensity)) c.grassDensity = null;
-    if (!c.height && !c.biome && !c.treeDensity && !c.rockDensity && !c.grassDensity) {
+    if (!c.height && !c.biome && !c.treeDensity && !c.rockDensity) {
       o.chunks.delete(key);
     }
   }
@@ -381,7 +373,6 @@ export interface SerializedChunk {
   biome?: string;
   tree?: string;
   rock?: string;
-  grass?: string;
 }
 
 export function serializeOverrides(o: Overrides): SerializedChunk[] {
@@ -392,7 +383,6 @@ export function serializeOverrides(o: Overrides): SerializedChunk[] {
     if (c.biome) s.biome = bytesToBase64(new Uint8Array(c.biome));
     if (c.treeDensity) s.tree = bytesToBase64(new Uint8Array(c.treeDensity.buffer.slice(0)));
     if (c.rockDensity) s.rock = bytesToBase64(new Uint8Array(c.rockDensity.buffer.slice(0)));
-    if (c.grassDensity) s.grass = bytesToBase64(new Uint8Array(c.grassDensity.buffer.slice(0)));
     out.push(s);
   }
   return out;
@@ -406,7 +396,6 @@ export function deserializeOverrides(size: number, list: SerializedChunk[]): Ove
     if (s.biome) c.biome = base64ToBytes(s.biome);
     if (s.tree) c.treeDensity = new Uint16Array(base64ToBytes(s.tree).buffer);
     if (s.rock) c.rockDensity = new Uint16Array(base64ToBytes(s.rock).buffer);
-    if (s.grass) c.grassDensity = new Uint16Array(base64ToBytes(s.grass).buffer);
   }
   return o;
 }

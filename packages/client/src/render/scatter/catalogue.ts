@@ -7,9 +7,10 @@ import type { ScatterKind } from "@blico/shared";
  * were tuned for its 10 000-pixel maps where a "unit" meant nothing in particular;
  * carried over literally they would put five-storey boulders on the map.
  *
- * Each kind also carries its own draw distance. A single global one does not work:
- * grass at ~4.5 m spacing over the visible part of a 16 km map would be millions
- * of instances, while trees at 13 m spacing are affordable to the horizon.
+ * Grass tufts were a third kind and were removed: at the few metres of spacing that
+ * reads as ground cover they cost hundreds of thousands of instances for detail only
+ * visible from a few metres away, and the biome colour already carries the meadow.
+ * Dropping them is also what freed the budget to draw trees much further out.
  */
 
 export interface VariantDef {
@@ -73,24 +74,9 @@ export const CATALOGUE: Record<ScatterKind, KindDef> = {
     shadows: true,
   },
 
-  grass: {
-    variants: [
-      v("pasture", "green", 1.3),
-      v("pasture", "yellow", 1.2),
-      v("pasture", "mix", 1.4),
-    ],
-    groundOffset: -0.1,
-    // Squashed to read as ground cover rather than as shrubs.
-    heightSquash: 0.6,
-    // The tight one. Grass is a near-field detail; drawing it to the horizon
-    // costs millions of instances and buys nothing visible.
-    maxDistance: 350,
-    // Shadow-casting grass is invisible and doubles the shadow pass cost.
-    shadows: false,
-  },
 };
 
-export const SCATTER_KINDS: ScatterKind[] = ["tree", "rock", "grass"];
+export const SCATTER_KINDS: ScatterKind[] = ["tree", "rock"];
 
 /** Every model URL in the catalogue, for preloading. */
 export const ALL_MODEL_URLS: string[] = SCATTER_KINDS.flatMap((k) =>
