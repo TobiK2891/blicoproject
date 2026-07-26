@@ -17,10 +17,30 @@ had edited.
 **Biomes are classified from the terrain, and individual instances are generated on
 demand from a density field.** Nothing per-instance is stored.
 
-Biome is `f(elevation, moisture, slope)` over seven classes — water, beach, grass,
-forest, rock, snow, marsh. Rule order encodes real behaviour: snow only settles
-where the ground is not too steep to hold it, and anything steeper than `rockSlope`
-is bare rock at any altitude, which is what keeps cliff faces from sprouting forest.
+Biome is `f(elevation, moisture, slope)` over eight classes — water, beach, grass
+(steppe), forest, rock, snow, marsh, desert. Rule order encodes real behaviour: snow
+only settles where the ground is not too steep to hold it, and anything steeper than
+`rockSlope` is bare rock at any altitude, which is what keeps cliff faces from
+sprouting forest.
+
+Two of those classes are not thresholds on local values, and that distinction cost
+two attempts to learn:
+
+- **Marsh is a MASK**, computed by the hydrology (`buildMarshMask`). A wetland is
+  defined by poor DRAINAGE — the floodplain of a river or lake — and no combination
+  of local height, moisture and slope expresses that. The original threshold
+  (`moisture > 0.82`) was also simply unreachable: a land cell's moisture cannot
+  exceed about 0.60, so the biome was dead code from the start. Which water bodies
+  grow a floodplain is a seeded per-body choice (~20 % by default), because not every
+  river has one; the terrain then decides where along it a marsh fits, which is why
+  they settle onto the low-gradient reaches by themselves. A second source — shallow
+  filled basins — was tried and removed: physically defensible, but those pits are
+  scattered across the whole map and hold no visible water, so the marshes reading
+  off them looked sprinkled at random.
+- **Forest, steppe and desert are one moisture gradient.** Because proximity to
+  water contributes 0.45 of the moisture value on its own, a desert threshold below
+  that can only be met well away from water — so "desert" means "arid because there
+  is nothing to drink within reach", by construction rather than by extra rules.
 
 Each biome yields three density fields matching the three asset families we
 actually have: **tree**, **rock**, **grass**. Growth is suppressed by slope and by

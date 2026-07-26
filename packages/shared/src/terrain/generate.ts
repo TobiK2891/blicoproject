@@ -193,6 +193,9 @@ export function analyse(
     field,
     hydrology.moisture,
     hydrology.isWater,
+    hydrology.isMarsh,
+    // Reuses the slope field hydrology already built for the marsh mask.
+    hydrology.slope,
     params.biome,
   );
   applyBiomeOverrides(biomeField, overrides, field.size);

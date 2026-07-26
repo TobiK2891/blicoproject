@@ -25,10 +25,10 @@
  */
 
 import { chamferDistance } from "./distance";
-import type { Heightfield } from "./field";
+import { buildSlopeField, type Heightfield } from "./field";
 import { fbmValue2D, smoothRamp } from "./noise";
 import type { HydrologyParams } from "./params";
-import { SALT_HUMIDITY, streamSeed } from "./rng";
+import { SALT_HUMIDITY, SALT_MARSH, streamRng, streamSeed } from "./rng";
 
 const SQRT2 = 1.4142135623730951;
 
@@ -528,6 +528,123 @@ export function extractLakes(
   return { lakes, lakeCellOf };
 }
 
+/* ---------------------------------------------------------------------- marsh */
+
+/**
+ * Wetlands, as a per-cell mask.
+ *
+ * A marsh is a FLOODPLAIN: the band of land beside a river or a lake that lies
+ * within flood height of that body's water surface, on ground flat enough to hold
+ * standing water. Nothing else produces one, so a marsh is always visibly attached
+ * to visible water.
+ *
+ * Two earlier attempts were wrong, in instructive ways:
+ *
+ *  1. A moisture threshold, which never fired once — a land cell's moisture cannot
+ *     exceed about 0.60 (proximity 0.45 + regional ~0.18 + a negligible upstream
+ *     term), so a threshold of 0.82 was unreachable. The deeper mistake was
+ *     conceptual: "wet" is not what makes a marsh. Poor DRAINAGE is.
+ *
+ *  2. Adding shallow filled basins as a second source — every pit the fill raised
+ *     but that was too small to be a lake. Physically defensible, visually wrong:
+ *     those pits are scattered across the whole map and hold no water you can see,
+ *     so the marshes reading off them looked sprinkled at random rather than like
+ *     wetland. Removed.
+ *
+ * Which bodies qualify is a seeded per-body choice (`marshChance`), because not
+ * every river has a floodplain. The terrain then decides where along that body a
+ * marsh actually fits, which is why they settle onto the low-gradient reaches by
+ * themselves.
+ *
+ * Deterministic: seeds are visited in row-major order and the frontier is FIFO.
+ */
+export function buildMarshMask(
+  field: Heightfield,
+  slope: Float32Array,
+  rivers: readonly River[],
+  lakes: readonly Lake[],
+  lakeCellOf: Int32Array,
+  seed: number,
+  p: HydrologyParams,
+): Uint8Array {
+  const { size, cellSize, data } = field;
+  const n = size * size;
+  const mask = new Uint8Array(n);
+  const reachCells = Math.max(1, Math.round(p.marshReach / cellSize));
+
+  // Frontier entries are (cell, water surface, steps remaining). Parallel arrays
+  // rather than objects: the frontier can hold thousands of cells.
+  const queueCell = new Int32Array(n);
+  const queueSurface = new Float32Array(n);
+  const queueSteps = new Int32Array(n);
+  let head = 0;
+  let tail = 0;
+  const seen = new Uint8Array(n);
+
+  const push = (cell: number, surface: number, steps: number): void => {
+    if (tail >= n) return; // cannot happen: each cell is pushed at most once
+    queueCell[tail] = cell;
+    queueSurface[tail] = surface;
+    queueSteps[tail] = steps;
+    tail++;
+  };
+
+  // ---- seed from the selected water bodies ----
+  for (let r = 0; r < rivers.length; r++) {
+    if (streamRng(seed, SALT_MARSH, r, 0)() >= p.marshChance) continue;
+    for (const point of rivers[r]!.points) {
+      const i = Math.round(point.x / cellSize);
+      const j = Math.round(point.z / cellSize);
+      if (i < 0 || j < 0 || i >= size || j >= size) continue;
+      const cell = j * size + i;
+      if (seen[cell] === 1) continue;
+      seen[cell] = 1;
+      push(cell, point.y, reachCells);
+    }
+  }
+  for (let l = 0; l < lakes.length; l++) {
+    if (streamRng(seed, SALT_MARSH, l, 1)() >= p.marshChance) continue;
+    const lake = lakes[l]!;
+    for (const cell of lake.cells) {
+      if (seen[cell] === 1) continue;
+      seen[cell] = 1;
+      push(cell, lake.level, reachCells);
+    }
+  }
+
+  // ---- grow outward from the water ----
+  while (head < tail) {
+    const cell = queueCell[head]!;
+    const surface = queueSurface[head]!;
+    const steps = queueSteps[head]!;
+    head++;
+    if (steps <= 0) continue;
+
+    const ci = cell % size;
+    const cj = (cell - ci) / size;
+    for (let d = 0; d < 8; d++) {
+      const ni = ci + NX[d]!;
+      const nj = cj + NY[d]!;
+      if (ni < 0 || nj < 0 || ni >= size || nj >= size) continue;
+      const nk = nj * size + ni;
+      if (seen[nk] === 1) continue;
+      seen[nk] = 1;
+      // Land only, at the water's level, on ground that drains poorly.
+      if (data[nk]! <= 0) continue;
+      if (data[nk]! > surface + p.marshFloodRise) continue;
+      if (slope[nk]! > p.marshMaxSlope) continue;
+      mask[nk] = 1;
+      push(nk, surface, steps - 1);
+    }
+  }
+
+  // Water bodies themselves are water, not marsh.
+  for (let k = 0; k < n; k++) {
+    if (data[k]! <= 0 || lakeCellOf[k]! >= 0) mask[k] = 0;
+  }
+  return mask;
+}
+
 /* -------------------------------------------------------------------- moisture */
 
 /**
@@ -595,7 +712,14 @@ export interface HydrologyResult {
   lakeCellOf: Int32Array;
   /** 1 where the cell is sea, lake or river channel. */
   isWater: Uint8Array;
+  /** 1 where the cell is a wetland — see `buildMarshMask`. */
+  isMarsh: Uint8Array;
   moisture: Float32Array;
+  /**
+   * Per-vertex slope (rise/run). Computed here because the marsh mask needs it,
+   * and passed on to the biome pass so it is not built twice.
+   */
+  slope: Float32Array;
   /** Highest land elevation, needed by biome thresholds and the editor readout. */
   maxLandHeight: number;
 }
@@ -626,6 +750,8 @@ export function computeHydrology(
   onProgress?.("extract", 0);
   const { lakes, lakeCellOf } = extractLakes(field, filled, depth, p);
   const rivers = extractRivers(field, filled, dir, acc, lakeCellOf, p);
+  const slope = buildSlopeField(field);
+  const isMarsh = buildMarshMask(field, slope, rivers, lakes, lakeCellOf, seed, p);
   onProgress?.("extract", 1);
 
   // Water mask: sea, lake surfaces, and the cells the traced rivers occupy.
@@ -661,7 +787,9 @@ export function computeHydrology(
     lakes,
     lakeCellOf,
     isWater,
+    isMarsh,
     moisture,
+    slope,
     maxLandHeight,
   };
 }

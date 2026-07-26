@@ -61,6 +61,10 @@ const HydrologySchema = z.object({
   riverWidthGrowth: ranged(HYDROLOGY_RANGES.riverWidthGrowth),
   minLakeDepth: ranged(HYDROLOGY_RANGES.minLakeDepth),
   minLakeCells: ranged(HYDROLOGY_RANGES.minLakeCells),
+  marshChance: ranged(HYDROLOGY_RANGES.marshChance),
+  marshReach: ranged(HYDROLOGY_RANGES.marshReach),
+  marshFloodRise: ranged(HYDROLOGY_RANGES.marshFloodRise),
+  marshMaxSlope: ranged(HYDROLOGY_RANGES.marshMaxSlope),
   moistureReach: ranged(HYDROLOGY_RANGES.moistureReach),
   altitudeDrying: ranged(HYDROLOGY_RANGES.altitudeDrying),
 });
@@ -70,8 +74,7 @@ const BiomeSchema = z.object({
   rockSlope: ranged(BIOME_RANGES.rockSlope),
   snowLine: ranged(BIOME_RANGES.snowLine),
   forestMoisture: ranged(BIOME_RANGES.forestMoisture),
-  marshMoisture: ranged(BIOME_RANGES.marshMoisture),
-  marshMaxSlope: ranged(BIOME_RANGES.marshMaxSlope),
+  desertMoisture: ranged(BIOME_RANGES.desertMoisture),
   vegetationDensity: ranged(BIOME_RANGES.vegetationDensity),
   rockDensity: ranged(BIOME_RANGES.rockDensity),
 });

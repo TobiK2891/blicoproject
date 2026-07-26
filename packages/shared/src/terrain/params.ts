@@ -141,6 +141,26 @@ export interface HydrologyParams {
   /** Minimum lake area in cells; smaller filled pits are treated as noise. */
   minLakeCells: number;
   /**
+   * 0..1 — the share of rivers and lakes that grow a wetland along them.
+   *
+   * Not every river has a floodplain marsh, so this is a per-water-body coin flip
+   * seeded from the map, not a global threshold. The terrain then decides where
+   * along that body a marsh actually fits.
+   */
+  marshChance: number;
+  /**
+   * Metres a wetland may spread outward from its water body. Deliberately small:
+   * a marsh should read as a band hugging the water, not as a region.
+   */
+  marshReach: number;
+  /**
+   * Metres above the local water surface that still counts as floodplain. This is
+   * what keeps a marsh at the water's level instead of creeping up the hillside.
+   */
+  marshFloodRise: number;
+  /** Slope (rise/run) above which ground drains too well to hold a wetland. */
+  marshMaxSlope: number;
+  /**
    * Metres. How far inland from open water the moisture bonus reaches. Drives
    * the wet-coast / dry-interior gradient that separates forest from steppe.
    */
@@ -155,6 +175,10 @@ export const HYDROLOGY_RANGES: Record<keyof HydrologyParams, Range> = {
   riverWidthGrowth: { min: 0, max: 1, step: 0.01 },
   minLakeDepth: { min: 1, max: 40, step: 1 },
   minLakeCells: { min: 4, max: 400, step: 4 },
+  marshChance: { min: 0, max: 1, step: 0.05 },
+  marshReach: { min: 16, max: 300, step: 8 },
+  marshFloodRise: { min: 0.5, max: 12, step: 0.5 },
+  marshMaxSlope: { min: 0.01, max: 0.4, step: 0.01 },
   moistureReach: { min: 200, max: 4000, step: 50 },
   altitudeDrying: { min: 0, max: 1, step: 0.01 },
 };
@@ -168,6 +192,13 @@ export const HYDROLOGY_DEFAULTS: HydrologyParams = {
   // almost no standing water at all.
   minLakeDepth: 2.5,
   minLakeCells: 12,
+  marshChance: 0.2,
+  // About four cells: a riparian band, not a landscape.
+  marshReach: 64,
+  marshFloodRise: 2,
+  // 0.12 rather than the old 0.05: a floodplain is flat, but a 16 m raster after
+  // erosion carries enough noise that 0.05 (under 3°) excluded almost every cell.
+  marshMaxSlope: 0.12,
   moistureReach: 1200,
   altitudeDrying: 0.45,
 };
@@ -182,10 +213,14 @@ export interface BiomeParams {
   snowLine: number;
   /** 0..1 moisture needed for closed forest. */
   forestMoisture: number;
-  /** 0..1 moisture above which flat ground turns to marsh. */
-  marshMoisture: number;
-  /** Slope below which marsh can form. */
-  marshMaxSlope: number;
+  /**
+   * 0..1 moisture below which open ground becomes DESERT rather than steppe.
+   *
+   * Because proximity to water contributes 0.45 of the moisture value on its own,
+   * any threshold below 0.45 can only be met well away from water — so this reads
+   * as "arid because there is no water within reach", which is what a desert is.
+   */
+  desertMoisture: number;
   /** 0..1 — global multiplier on tree density. */
   vegetationDensity: number;
   /** 0..1 — global multiplier on loose-rock density. */
@@ -197,8 +232,8 @@ export const BIOME_RANGES: Record<keyof BiomeParams, Range> = {
   rockSlope: { min: 0.2, max: 1.5, step: 0.05 },
   snowLine: { min: 100, max: 1600, step: 10 },
   forestMoisture: { min: 0, max: 1, step: 0.01 },
-  marshMoisture: { min: 0.5, max: 1, step: 0.01 },
-  marshMaxSlope: { min: 0.01, max: 0.2, step: 0.01 },
+  // Capped below 0.45 by design: above it, cells adjacent to water would qualify.
+  desertMoisture: { min: 0, max: 0.44, step: 0.01 },
   vegetationDensity: { min: 0, max: 1, step: 0.01 },
   rockDensity: { min: 0, max: 1, step: 0.01 },
 };
@@ -215,8 +250,10 @@ export const BIOME_DEFAULTS: BiomeParams = {
   // At 0.42 nearly every land cell cleared the bar and the maps came out as
   // wall-to-wall forest with ~1 % open ground.
   forestMoisture: 0.52,
-  marshMoisture: 0.82,
-  marshMaxSlope: 0.05,
+  // Measured across the three footprints: 0.32 left desert at 1–4 % of land, too
+  // subtle to read as a feature; 0.42 started eating the steppe (down to 11–13 %).
+  // 0.38 gives desert 3–7 % and keeps steppe at 13–17 %, with forest unchanged.
+  desertMoisture: 0.38,
   vegetationDensity: 0.6,
   rockDensity: 0.4,
 };

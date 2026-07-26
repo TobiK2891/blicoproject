@@ -14,7 +14,6 @@
  */
 
 import type { Heightfield } from "./field";
-import { buildSlopeField } from "./field";
 import { smoothRamp } from "./noise";
 import type { BiomeParams } from "./params";
 
@@ -26,14 +25,24 @@ export const Biome = {
   Rock: 4,
   Snow: 5,
   Marsh: 6,
+  Desert: 7,
 } as const;
 
 export type BiomeId = (typeof Biome)[keyof typeof Biome];
 
-export const BIOME_COUNT = 7;
+export const BIOME_COUNT = 8;
 
 /** Stable order for UI lists and i18n keys (`editor.biome.<key>`). */
-export const BIOME_KEYS = ["water", "beach", "grass", "forest", "rock", "snow", "marsh"] as const;
+export const BIOME_KEYS = [
+  "water",
+  "beach",
+  "grass",
+  "forest",
+  "rock",
+  "snow",
+  "marsh",
+  "desert",
+] as const;
 
 /** Biomes a brush may paint. Water is excluded — that is the sea level's job. */
 export const PAINTABLE_BIOMES: BiomeId[] = [
@@ -43,30 +52,44 @@ export const PAINTABLE_BIOMES: BiomeId[] = [
   Biome.Rock,
   Biome.Snow,
   Biome.Marsh,
+  Biome.Desert,
 ];
 
 /**
  * Classify one cell.
  *
- * Rule order matters and encodes real behaviour: snow only settles where the
- * ground is not too steep to hold it, and anything steeper than `rockSlope` is
- * bare rock at any altitude — that is what keeps cliff faces from sprouting
- * forest.
+ * Rule order matters and encodes real behaviour: snow only settles where the ground
+ * is not too steep to hold it, and anything steeper than `rockSlope` is bare rock at
+ * any altitude — that is what keeps cliff faces from sprouting forest.
+ *
+ * Marsh arrives as a MASK rather than a threshold. A wetland is defined by poor
+ * drainage — a floodplain or a filled basin — which no combination of local
+ * moisture, height and slope can express; `buildMarshMask` works it out from the
+ * hydrology. It is tested before beach so a river delta reads as wetland rather
+ * than sand, which is what a delta is.
+ *
+ * The three open-ground classes are one moisture gradient: forest where it is wet,
+ * steppe in the middle, desert where it is dry. Since proximity to water alone
+ * contributes 0.45 of the moisture value, nothing within reach of water can fall
+ * below `desertMoisture` — so a desert is by construction ground with no water near
+ * it.
  */
 export function classifyCell(
   height: number,
   moisture: number,
   slope: number,
   isWater: boolean,
+  isMarsh: boolean,
   p: BiomeParams,
 ): BiomeId {
   if (isWater || height <= 0) return Biome.Water;
   if (height > p.snowLine && slope < p.rockSlope * 1.5) return Biome.Snow;
   if (slope > p.rockSlope) return Biome.Rock;
+  if (isMarsh) return Biome.Marsh;
   if (height <= p.beachHeight) return Biome.Beach;
-  if (moisture > p.marshMoisture && slope < p.marshMaxSlope) return Biome.Marsh;
   if (moisture > p.forestMoisture) return Biome.Forest;
-  return Biome.Grass;
+  if (moisture > p.desertMoisture) return Biome.Grass;
+  return Biome.Desert;
 }
 
 export interface BiomeField {
@@ -96,11 +119,12 @@ export function buildBiomeField(
   field: Heightfield,
   moisture: Float32Array,
   isWater: Uint8Array,
+  isMarsh: Uint8Array,
+  slope: Float32Array,
   p: BiomeParams,
 ): BiomeField {
   const { size, data } = field;
   const n = size * size;
-  const slope = buildSlopeField(field);
   const biome = new Uint8Array(n);
   const treeDensity = new Uint8Array(n);
   const rockDensity = new Uint8Array(n);
@@ -112,7 +136,7 @@ export function buildBiomeField(
     const h = data[k]!;
     const m = moisture[k]!;
     const s = slope[k]!;
-    const b = classifyCell(h, m, s, isWater[k] === 1, p);
+    const b = classifyCell(h, m, s, isWater[k] === 1, isMarsh[k] === 1, p);
     biome[k] = b;
 
     if (b === Biome.Water) continue;
@@ -136,10 +160,16 @@ export function buildBiomeField(
         rock = 0.06;
         break;
       case Biome.Marsh:
+        // Scattered alder and willow, never closed canopy.
         tree = 0.14;
         break;
       case Biome.Beach:
         rock = 0.05;
+        break;
+      case Biome.Desert:
+        // Effectively bare. A handful of trees would read as an oasis, which needs
+        // water to justify it — and by definition there is none nearby.
+        rock = 0.08;
         break;
       case Biome.Rock:
         rock = 0.9;

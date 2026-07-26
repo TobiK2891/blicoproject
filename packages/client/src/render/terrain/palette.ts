@@ -17,7 +17,11 @@ export const BIOME_COLORS: Record<number, number> = {
   [Biome.Forest]: 0x43703c,
   [Biome.Rock]: 0x8a857c,
   [Biome.Snow]: 0xf2f4f7,
-  [Biome.Marsh]: 0x5f7346,
+  // Dark, desaturated and slightly blue-shifted: standing water over peat.
+  [Biome.Marsh]: 0x4d6350,
+  // Warm sand, distinctly lighter and yellower than the beach so the two do not
+  // read as the same thing meeting the coast.
+  [Biome.Desert]: 0xd9bd7f,
 };
 
 /** Shallow seabed, and the abyssal colour it fades into with depth. */

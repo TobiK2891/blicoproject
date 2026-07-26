@@ -72,3 +72,4 @@ export const SALT_HUMIDITY = 0x5e6f7081;
 export const SALT_EROSION = 0x6f708192;
 export const SALT_SCATTER = 0x708192a3;
 export const SALT_SPAWN = 0x8192a3b4;
+export const SALT_MARSH = 0x92a3b4c5;

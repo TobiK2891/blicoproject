@@ -295,6 +295,13 @@ export function MapEditor() {
             (v) => editor.patchParams("hydrology", { moistureReach: v }),
             metres,
           )}
+          {slider(
+            t("editor.marshChance"),
+            HYDROLOGY_RANGES.marshChance,
+            () => editor.params().hydrology.marshChance,
+            (v) => editor.patchParams("hydrology", { marshChance: v }),
+            (v) => pct(v),
+          )}
 
           <h3>{t("editor.biomes")}</h3>
           {slider(
@@ -302,6 +309,12 @@ export function MapEditor() {
             BIOME_RANGES.forestMoisture,
             () => editor.params().biome.forestMoisture,
             (v) => editor.patchParams("biome", { forestMoisture: v }),
+          )}
+          {slider(
+            t("editor.desertMoisture"),
+            BIOME_RANGES.desertMoisture,
+            () => editor.params().biome.desertMoisture,
+            (v) => editor.patchParams("biome", { desertMoisture: v }),
           )}
           {slider(
             t("editor.snowLine"),

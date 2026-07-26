@@ -98,6 +98,8 @@ export const de: Dictionary = {
 
     biomes: "Biome",
     forestMoisture: "Wald-Schwelle",
+    desertMoisture: "Wüsten-Schwelle",
+    marshChance: "Sumpf-Anteil",
     snowLine: "Schneegrenze",
     vegetationDensity: "Vegetationsdichte",
 
@@ -134,6 +136,7 @@ export const de: Dictionary = {
       rock: "Fels",
       snow: "Schnee",
       marsh: "Sumpf",
+      desert: "Wüste",
     },
     density: {
       treeDensity: "Bäume",

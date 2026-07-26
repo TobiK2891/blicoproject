@@ -1,5 +1,4 @@
 import {
-  Biome,
   OVERRIDE_CHUNK,
   StrokeRecorder,
   addHeightDelta,
@@ -281,15 +280,14 @@ export function applyDensityBrush(
   return rect;
 }
 
-/** Biomes a brush may paint, in the order the palette shows them. */
-export const PAINTABLE: BiomeId[] = [
-  Biome.Grass,
-  Biome.Forest,
-  Biome.Rock,
-  Biome.Beach,
-  Biome.Snow,
-  Biome.Marsh,
-];
+/**
+ * Biomes a brush may paint.
+ *
+ * Re-exported from `shared` rather than listed again here. This file used to keep
+ * its own copy, and adding the desert biome silently left it out of the palette —
+ * a duplicated list is a list that will drift.
+ */
+export { PAINTABLE_BIOMES as PAINTABLE } from "@blico/shared";
 
 /** Re-export for callers that only import this module. */
 export { StrokeRecorder, sampleHeight, setHeightDelta };

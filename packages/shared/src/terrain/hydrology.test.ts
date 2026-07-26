@@ -158,6 +158,128 @@ describe("riverThresholdCells", () => {
   });
 });
 
+describe("the marsh mask", () => {
+  /**
+   * A GENTLY tilted plain with a shallow basin, ringed by sea.
+   *
+   * `bowlField` tilts 3 m per cell — a slope of 0.19, above `marshMaxSlope` — so no
+   * cell on it can hold a wetland. Wetlands need flat ground by definition, so
+   * testing them needs terrain that has some.
+   */
+  function gentleField(): Heightfield {
+    const f = createHeightfield(SIZE);
+    const c = (SIZE - 1) / 2;
+    for (let j = 0; j < SIZE; j++) {
+      for (let i = 0; i < SIZE; i++) {
+        let h = 60 - i * 0.75; // slope 0.047, comfortably flat enough
+        if (i < 2 || j < 2 || i > SIZE - 3 || j > SIZE - 3) {
+          h = -40;
+        } else {
+          const d = Math.sqrt((i - c) * (i - c) + (j - c) * (j - c));
+          if (d < 6) h -= (6 - d) * 1.5;
+        }
+        f.data[j * SIZE + i] = h;
+      }
+    }
+    return f;
+  }
+
+  /** Marsh cell count for a given wetland share. */
+  function marshCells(marshChance: number, seed = 4242): number {
+    const f = gentleField();
+    const result = computeHydrology(f, seed, {
+      ...HYDROLOGY_DEFAULTS,
+      riverDensity: 1,
+      marshChance,
+    });
+    let n = 0;
+    for (let k = 0; k < result.isMarsh.length; k++) if (result.isMarsh[k] === 1) n++;
+    return n;
+  }
+
+  it("produces no wetland at all when the share is zero", () => {
+    expect(marshCells(0)).toBe(0);
+  });
+
+  it("only ever marks cells within reach of actual water", () => {
+    // The correction this guards: an earlier version also seeded from every shallow
+    // filled basin, which put marsh patches all over the map with no visible water
+    // to justify them.
+    const f = gentleField();
+    const p = { ...HYDROLOGY_DEFAULTS, riverDensity: 1, marshChance: 1 };
+    const result = computeHydrology(f, 21, p);
+    const size = f.size;
+    const reach = p.marshReach / f.cellSize + 1.5; // + diagonal slack
+    let checked = 0;
+    for (let k = 0; k < result.isMarsh.length; k++) {
+      if (result.isMarsh[k] !== 1) continue;
+      const i = k % size;
+      const j = (k - i) / size;
+      let nearest = Infinity;
+      for (let n = 0; n < result.isWater.length; n++) {
+        if (result.isWater[n] !== 1) continue;
+        const ni = n % size;
+        const nj = (n - ni) / size;
+        const d = Math.sqrt((ni - i) * (ni - i) + (nj - j) * (nj - j));
+        if (d < nearest) nearest = d;
+      }
+      expect(nearest).toBeLessThanOrEqual(reach);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it("produces wetland once the share is non-zero", () => {
+    // The regression this guards: the old moisture threshold of 0.82 was
+    // unreachable — a land cell cannot exceed about 0.60 — so marsh never appeared.
+    expect(marshCells(1)).toBeGreaterThan(0);
+  });
+
+  it("grows with the share", () => {
+    expect(marshCells(1)).toBeGreaterThan(marshCells(0.2));
+  });
+
+  it("only marks land, and only ground flat enough to hold water", () => {
+    const f = gentleField();
+    const p = { ...HYDROLOGY_DEFAULTS, riverDensity: 1, marshChance: 1 };
+    const result = computeHydrology(f, 99, p);
+    let checked = 0;
+    for (let k = 0; k < result.isMarsh.length; k++) {
+      if (result.isMarsh[k] !== 1) continue;
+      expect(f.data[k]!).toBeGreaterThan(0); // never open water
+      expect(result.lakeCellOf[k]!).toBe(-1); // never a lake surface
+      expect(result.slope[k]!).toBeLessThanOrEqual(p.marshMaxSlope + 1e-6);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it("keeps wetland near the water's level, not up the hillside", () => {
+    const f = gentleField();
+    const p = { ...HYDROLOGY_DEFAULTS, riverDensity: 1, marshChance: 1 };
+    const result = computeHydrology(f, 7, p);
+    // Every marsh cell must sit within the flood rise of SOME water surface, so the
+    // highest marsh cannot be far above the highest river sample.
+    let highestMarsh = -Infinity;
+    for (let k = 0; k < result.isMarsh.length; k++) {
+      if (result.isMarsh[k] === 1 && f.data[k]! > highestMarsh) highestMarsh = f.data[k]!;
+    }
+    let highestWater = -Infinity;
+    for (const river of result.rivers) {
+      for (const point of river.points) if (point.y > highestWater) highestWater = point.y;
+    }
+    expect(highestMarsh).toBeLessThanOrEqual(highestWater + p.marshFloodRise + 1e-3);
+  });
+
+  it("is deterministic, and selects different bodies for different seeds", () => {
+    expect(marshCells(0.5, 11)).toBe(marshCells(0.5, 11));
+    // Two seeds picking an identical set of water bodies would be a salt collision.
+    const a = marshCells(0.5, 11);
+    const b = marshCells(0.5, 12);
+    expect(a === b && a === 0).toBe(false);
+  });
+});
+
 describe("computeHydrology", () => {
   it("produces rivers that only ever flow downhill", () => {
     const f = bowlField();

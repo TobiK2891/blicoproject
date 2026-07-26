@@ -38,6 +38,10 @@ Water is computed from the heightfield and **nothing is carved into it**.
    fill level.
 6. **Moisture** combines regional humidity noise, proximity to water (a two-pass
    chamfer distance transform) and upstream flow, dried out by altitude.
+7. **Wetlands** are the floodplains of a seeded ~20 % of the water bodies: land
+   within a flood height of that body's surface, on ground flat enough to hold
+   standing water. Computed here rather than in the biome pass because "marsh" is a
+   drainage property, not a local one — see [ADR 0015](0015-procedural-scatter.md).
 
 **Why nothing is carved:** this module must be a pure function of the baked
 heightfield. If rivers carved the terrain, re-deriving from the carved result would

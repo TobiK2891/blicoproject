@@ -185,3 +185,52 @@ describe("default parameters produce a playable map", () => {
     });
   }
 });
+
+/**
+ * Guards against the failure mode that hit marsh twice: a biome whose spawn
+ * condition is unreachable, so it silently never appears and nobody notices
+ * because the map still looks fine.
+ */
+describe("biomes that can be reached at all", () => {
+  function shares(mutate: (p: ReturnType<typeof defaultGeneratorParams>) => void) {
+    const params = defaultGeneratorParams(20260726, "medium");
+    params.erosion.intensity = TEST_INTENSITY;
+    mutate(params);
+    const size = MAP_SIZES.medium.size;
+    const { analysis } = generateMap(params, createOverrides(size));
+    const counts = new Array(BIOME_KEYS.length).fill(0) as number[];
+    let land = 0;
+    for (let k = 0; k < analysis.field.data.length; k++) {
+      if (analysis.field.data[k]! <= 0) continue;
+      land++;
+      counts[analysis.biomeField.biome[k]!]!++;
+    }
+    return { counts, land, rivers: analysis.hydrology.rivers.length };
+  }
+
+  it("grows wetland beside rivers when every river is selected", () => {
+    // The original bug: marsh needed moisture > 0.82, which a land cell cannot
+    // reach (its ceiling is about 0.60), so the biome was dead code.
+    const { counts, land, rivers } = shares((p) => {
+      p.hydrology.marshChance = 1;
+    });
+    expect(rivers).toBeGreaterThan(0);
+    expect(counts[Biome.Marsh]!).toBeGreaterThan(0);
+    // A riparian band, not a region — it must not swallow the map.
+    expect(counts[Biome.Marsh]! / land).toBeLessThan(0.15);
+  });
+
+  it("grows no wetland at all when the share is zero", () => {
+    expect(shares((p) => (p.hydrology.marshChance = 0)).counts[Biome.Marsh]!).toBe(0);
+  });
+
+  it("grows desert on land that has no water in reach", () => {
+    const { counts } = shares(() => {});
+    expect(counts[Biome.Desert]!).toBeGreaterThan(0);
+  });
+
+  it("keeps steppe as the dominant open ground, not desert", () => {
+    const { counts } = shares(() => {});
+    expect(counts[Biome.Grass]!).toBeGreaterThan(counts[Biome.Desert]!);
+  });
+});

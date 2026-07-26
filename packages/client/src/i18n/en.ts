@@ -104,6 +104,8 @@ export const en = {
 
     biomes: "Biomes",
     forestMoisture: "Forest threshold",
+    desertMoisture: "Desert threshold",
+    marshChance: "Wetland share",
     snowLine: "Snow line",
     vegetationDensity: "Vegetation density",
 
@@ -140,6 +142,7 @@ export const en = {
       rock: "Rock",
       snow: "Snow",
       marsh: "Marsh",
+      desert: "Desert",
     },
     density: {
       treeDensity: "Trees",
