@@ -28,6 +28,7 @@
  */
 
 import type { BuildPad } from "../terrain/pads";
+import type { ExploredMask } from "../terrain/visibility";
 
 /** A waypoint in world metres. */
 export interface PathPoint {
@@ -78,6 +79,14 @@ export interface PlayerState {
   control: ControlId;
   /** Settlements founded, capped so the command cannot be spammed into unbounded work. */
   padCount: number;
+  /**
+   * Everything this player has ever seen. Monotone, and the one part of fog that IS state.
+   *
+   * It has to be: path-dependent over the whole match, so a peer joining at tick 40 000 cannot
+   * recompute it without replaying every tick. Current visibility, by contrast, is a pure function
+   * of positions already in the checksum and is deliberately kept out (invariant 5).
+   */
+  explored: ExploredMask;
   /**
    * Tick at which this player last STARTED a pause, for the cooldown.
    *
@@ -170,4 +179,14 @@ export interface UnitStats {
 export interface GameConfig {
   tickRate: number;
   stats: Record<UnitKindId, UnitStats>;
+  /**
+   * Ignore terrain when computing vision.
+   *
+   * The one exception to "nothing here is host-tunable", and it is safe for a specific reason:
+   * current visibility is not state and never enters the checksum, so two peers computing it
+   * differently cannot desync — they would merely SEE differently, which is a bug but not a
+   * divergence. Kept as a config flag so a low-end machine could fall back without a
+   * `SIM_VERSION` bump.
+   */
+  flatVision?: boolean;
 }

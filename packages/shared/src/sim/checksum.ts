@@ -106,6 +106,10 @@ export function checksumState(state: GameState, ctx: SimContext, simVersion: num
     f.int(player.control);
     f.int(player.lastPauseTick);
     f.int(player.padCount);
+    // The running XOR fold, not the 131 KB bitset. XOR of a per-index mix is order-independent
+    // and exact, so it cannot disagree between peers because of the order cells were revealed in
+    // — and it means the checksum stays a few hundred mixes instead of a megabyte a scan.
+    f.int(player.explored.fold);
   }
 
   // Settlements, in founding order. Every pad field is already an exact multiple of

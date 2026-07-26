@@ -18,6 +18,7 @@ import type { Command } from "../commands/types";
 import { syncTerrain, type SimRuntime } from "../runtime";
 import { Phase, UnitKind, type GameConfig, type GameState } from "../types";
 import { advanceAlongPath, separateUnits } from "./movement";
+import { stampVision } from "../fog";
 
 /**
  * A rejected or notable event. Write-only: the resulting state and its checksum are
@@ -106,6 +107,7 @@ export function step(
   // one tick and every desync investigation starts a tick behind the actual divergence.
   advanceAlongPath(next, config);
   separateUnits(next, config);
+  stampVision(next, runtime, config);
 
   return next;
 }

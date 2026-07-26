@@ -15,9 +15,16 @@
 
 import { describe, expect, it } from "vitest";
 import { CELL_SIZE, createHeightfield, MAP_SIZES, type MapSizeKey } from "../terrain/field";
+import {
+  createExploredMask,
+  createVisionField,
+  recomputeVision,
+  STRENGTH_MAX,
+  VISIBLE_THRESHOLD,
+} from "../terrain/visibility";
 import { SIM_VERSION } from "../version";
 import { checksumState } from "./checksum";
-import { DEFAULT_GAME_CONFIG } from "./config";
+import { DEFAULT_GAME_CONFIG, SETTLER_SIGHT } from "./config";
 import { buildSimContext, type SimContext } from "./context";
 import { runtimeFor } from "./runtime";
 import { createPathScratchFor, findPath, pathBudgetFor } from "./path/astar";
@@ -143,6 +150,9 @@ interface Measured {
   stepMsPer1000: number;
   checksumMs: number;
   snapshotBytes: number;
+  visionMs: number;
+  visibleCells: number;
+  exploredRleBytes: number;
 }
 
 /** A timed query between two world points. */
@@ -231,6 +241,30 @@ function measure(sizeKey: MapSizeKey): Measured {
   for (let k = 0; k < 100; k++) checksumState(state, ctx, SIM_VERSION);
   const checksumMs = (performance.now() - t3) / 100;
 
+  // Fog: the cost of a full restamp for one source, which is what a tick pays per moving unit.
+  // Measured directly rather than inferred from the step loop, because `fog.ts` skips entirely when
+  // nothing crossed a cell boundary — so a tick average would report almost zero and hide the real
+  // per-move cost.
+  const vision = createVisionField(size);
+  const explored = createExploredMask(size);
+  const centre = ctx.extent / 2;
+  const t4 = performance.now();
+  const RESTAMPS = 20;
+  for (let k = 0; k < RESTAMPS; k++) {
+    // Move the source each time so the change detector cannot short-circuit and so the clear path
+    // is exercised too.
+    recomputeVision(vision, explored, ctx.field, [
+      { x: centre + k * CELL_SIZE, z: centre, radius: SETTLER_SIGHT },
+    ]);
+  }
+  const visionMs = (performance.now() - t4) / RESTAMPS;
+  // Cells seen WELL ENOUGH to count, not a sum of strengths — visibility is graded now, so a plain
+  // reduce would report ~457 000 and mean nothing.
+  const seenByte = VISIBLE_THRESHOLD * STRENGTH_MAX;
+  let visibleCells = 0;
+  for (const strength of vision.cells) if (strength >= seenByte) visibleCells++;
+  const exploredRleBytes = JSON.stringify(toSnapshot(state).players[0]?.ex ?? []).length;
+
   const snapshotBytes = JSON.stringify(toSnapshot(state)).length;
 
   return {
@@ -243,6 +277,9 @@ function measure(sizeKey: MapSizeKey): Measured {
     stepMsPer1000,
     checksumMs,
     snapshotBytes,
+    visionMs,
+    visibleCells,
+    exploredRleBytes,
   };
 }
 
@@ -266,6 +303,8 @@ describe("simulation budgets", () => {
           `1000 ticks ${m.stepMsPer1000.toFixed(1)} ms`,
           `checksum ${m.checksumMs.toFixed(3)} ms`,
           `snapshot ${m.snapshotBytes} B`,
+          `\n         vision ${m.visionMs.toFixed(2)} ms/restamp → ${m.visibleCells} cells`,
+          `explored RLE ${m.exploredRleBytes} B`,
         ].join(" | "),
       );
 
@@ -324,6 +363,26 @@ describe("simulation budgets", () => {
       it("keeps a snapshot small enough to persist every ten seconds", () => {
         // The predecessor wrote 5.2 MB per match file, >99.9 % of it map data.
         expect(m.snapshotBytes).toBeLessThan(64 * 1024);
+      });
+
+      it("restamps vision fast enough for eight moving units per tick", () => {
+        // A tick is 50 ms and eight players could all be moving, so one restamp has to be a small
+        // fraction of that. This is the number that condemned the first implementation's successor
+        // — a naive per-cell march with `sampleHeight` — and vindicated the integer-lookup version.
+        expect(m.visionMs).toBeLessThan(6);
+      });
+
+      it("reveals a full disc rather than a sample of one", () => {
+        // ~1 800 cells at a 384 m radius on a 16 m raster. A materially smaller number means the
+        // coverage is incomplete, which is what the perimeter-ray version got wrong: it revealed
+        // 141 cells and produced a speckled fog.
+        expect(m.visibleCells).toBeGreaterThan(1500);
+      });
+
+      it("keeps the explored set cheap to persist", () => {
+        // RLE over set-bit runs. Early in a match the explored region is a couple of discs, so this
+        // is hundreds of bytes against 131 KB for the raw bitset on the largest map.
+        expect(m.exploredRleBytes).toBeLessThan(8 * 1024);
       });
     });
   }

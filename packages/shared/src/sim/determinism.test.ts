@@ -244,7 +244,7 @@ describe("the golden run", () => {
  * generated map would break whenever the generator changed, which ADR 0004 explicitly
  * permits, and the signal would be worthless.
  */
-const GOLDEN_CHECKSUM = "601ea45f";
+const GOLDEN_CHECKSUM = "fcdc6c59";
 
 describe("pause rules", () => {
   const ctx = fixtureContext();

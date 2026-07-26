@@ -26,5 +26,6 @@ export * from "./bake.schema";
 // `analyseBake` is the match's (bake → map). See the header of each.
 export * from "./generate";
 export * from "./analyseBake";
+export * from "./visibility";
 export * from "./raycast";
 export * from "./distance";

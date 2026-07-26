@@ -13,6 +13,7 @@
  */
 
 import { buildSimContext, type SimContext, type SimTerrain } from "./context";
+import type { PlayerFog } from "./fog";
 import { createPathScratchFor, type PathScratch } from "./path/astar";
 import { deriveTerrainState, type TerrainState } from "./terrainState";
 import type { GameState } from "./types";
@@ -22,6 +23,14 @@ export interface SimRuntime {
   /** Effective walkability and search graph, kept in step with `state.settlements`. */
   terrain: TerrainState;
   readonly scratch: PathScratch;
+  /**
+   * Per-player live visibility, keyed by slot. Derived, never serialized.
+   *
+   * Lives on the runtime rather than in the state for the same reason the terrain does: it is a
+   * pure function of things already checksummed, and keeping it out is what lets the vision
+   * algorithm change without a snapshot migration.
+   */
+  readonly fog: Map<number, PlayerFog>;
 }
 
 /** Build a runtime for a match. `scratch` may be shared across matches in one process. */
@@ -35,6 +44,7 @@ export function createRuntime(
     ctx,
     terrain: deriveTerrainState(ctx, []),
     scratch: scratch ?? createPathScratchFor(terrain.size),
+    fog: new Map(),
   };
 }
 
@@ -44,6 +54,7 @@ export function runtimeFor(ctx: SimContext, scratch?: PathScratch): SimRuntime {
     ctx,
     terrain: deriveTerrainState(ctx, []),
     scratch: scratch ?? createPathScratchFor(ctx.size),
+    fog: new Map(),
   };
 }
 

@@ -12,6 +12,7 @@ export * from "./context";
 export * from "./terrainState";
 export * from "./runtime";
 export * from "./height";
+export * from "./fog";
 export * from "./checksum";
 export * from "./snapshot";
 export * from "./path/grid";

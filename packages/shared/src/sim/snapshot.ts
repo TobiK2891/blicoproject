@@ -20,6 +20,12 @@
  */
 
 import { PAD_STEP } from "../terrain/pads";
+import {
+  createExploredMask,
+  isExploredIndex,
+  setExplored,
+  type ExploredMask,
+} from "../terrain/visibility";
 import { CHECKSUM_STEP } from "./checksum";
 import {
   Control,
@@ -45,6 +51,43 @@ function unq(value: number): number {
   return value * CHECKSUM_STEP;
 }
 
+/** Run-length encode the set bits of an explored mask. */
+function encodeExplored(mask: ExploredMask): number[] {
+  const total = mask.size * mask.size;
+  const runs: number[] = [];
+  let start = -1;
+  for (let k = 0; k < total; k++) {
+    const set = isExploredIndex(mask, k);
+    if (set && start < 0) start = k;
+    else if (!set && start >= 0) {
+      runs.push(start, k - start);
+      start = -1;
+    }
+  }
+  if (start >= 0) runs.push(start, total - start);
+  return runs;
+}
+
+/**
+ * Rebuild an explored mask from run-length pairs.
+ *
+ * Goes through `setExplored` per bit rather than writing bytes directly, so the running fold is
+ * reconstructed by the same code that maintains it. Writing the bytes and recomputing the fold
+ * separately would be two implementations of one thing, and the one that drifted would produce a
+ * checksum mismatch on rejoin — the hardest kind of bug to attribute.
+ */
+function decodeExplored(runs: readonly number[], size: number): ExploredMask {
+  const mask = createExploredMask(size);
+  const total = size * size;
+  for (let r = 0; r + 1 < runs.length; r += 2) {
+    const start = runs[r]!;
+    const length = runs[r + 1]!;
+    const end = Math.min(total, start + length);
+    for (let k = Math.max(0, start); k < end; k++) setExplored(mask, k);
+  }
+  return mask;
+}
+
 /**
  * Wire form. Deliberately terse field names and flat arrays: a large-map snapshot is written
  * every ten seconds per active match, and the fog bitsets to come will dominate it.
@@ -66,6 +109,16 @@ export interface SnapshotPlayer {
   c: number;
   lp: number;
   pc: number;
+  /**
+   * Explored set as run-length pairs `[start, length, start, length, …]` over set bits.
+   *
+   * RLE rather than base64 of the raw bitset, because the shape of the data is runs: a player's
+   * explored region is a handful of overlapping discs, so early in a match this is a few hundred
+   * bytes against 131 KB raw on the largest map. Late in a match, when most of the map is known,
+   * it converges to a few long runs — the worst case for RLE here is a chequerboard, which vision
+   * cannot produce.
+   */
+  ex: number[];
 }
 
 /**
@@ -87,6 +140,14 @@ export type SnapshotSettlement = [
 
 export interface Snapshot {
   v: number;
+  /**
+   * Raster size the explored masks were built against.
+   *
+   * Carried so a snapshot restored against the wrong map fails immediately rather than producing
+   * masks whose bit `k` means a different cell than everyone else's. That is a desync that would
+   * look like a fog bug for hours.
+   */
+  size: number;
   tick: number;
   seed: number;
   phase: number;
@@ -102,6 +163,8 @@ export interface Snapshot {
 export function toSnapshot(state: GameState): Snapshot {
   return {
     v: SNAPSHOT_FORMAT_VERSION,
+    // Taken from the masks themselves rather than passed in, so it cannot disagree with them.
+    size: state.players[0]?.explored.size ?? 0,
     tick: state.tick,
     seed: state.seed,
     phase: state.phase,
@@ -113,6 +176,7 @@ export function toSnapshot(state: GameState): Snapshot {
       c: p.control,
       lp: p.lastPauseTick,
       pc: p.padCount,
+      ex: encodeExplored(p.explored),
     })),
     settlements: state.settlements.map((s) => [
       s.id,
@@ -141,16 +205,23 @@ export function toSnapshot(state: GameState): Snapshot {
  * schema at the socket boundary, and one read from disk by the persistence layer's. Doing it
  * a third time here would mean three places to keep in step.
  */
-export function fromSnapshot(snapshot: Snapshot): GameState {
+export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameState {
   if (snapshot.v !== SNAPSHOT_FORMAT_VERSION) {
     throw new Error(`snapshot: unsupported version ${snapshot.v}`);
   }
+  if (expectedSize !== undefined && snapshot.size !== expectedSize) {
+    // Restoring against a different map would give masks whose bit k means a different cell than
+    // everyone else's — a desync that presents as a fog bug.
+    throw new Error(`snapshot: built for a ${snapshot.size}² map, this one is ${expectedSize}²`);
+  }
+  const size = snapshot.size;
 
   const players: PlayerState[] = snapshot.players.map((p) => ({
     slot: p.s,
     control: p.c === 1 ? Control.Away : Control.Human,
     lastPauseTick: p.lp,
     padCount: p.pc,
+    explored: decodeExplored(p.ex, size),
   }));
 
   const settlements: Settlement[] = snapshot.settlements.map((s) => ({
@@ -222,7 +293,7 @@ export const SNAPSHOT_KEYS = {
     "tick",
     "units",
   ],
-  player: ["control", "lastPauseTick", "padCount", "slot"],
+  player: ["control", "explored", "lastPauseTick", "padCount", "slot"],
   unit: ["id", "kind", "owner", "path", "pathSeg", "x", "z"],
   settlement: ["id", "owner", "pad"],
 } as const;

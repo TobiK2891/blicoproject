@@ -126,6 +126,8 @@ export function MatchCanvas() {
       view = new MatchView({
         host,
         world: sandbox.world,
+        size: sandbox.analysis.size,
+        extent,
         seed: sandbox.params.seed,
         riverDensity: sandbox.params.hydrology.riverDensity,
         rockSlope: sandbox.params.biome.rockSlope,
@@ -260,6 +262,7 @@ export function MatchCanvas() {
       const started = performance.now();
       let last = started;
       let seenTerrainVersion = -1;
+      let fogPrimed = false;
       const unitViews: UnitView[] = [];
       const loop = () => {
         raf = requestAnimationFrame(loop);
@@ -269,6 +272,21 @@ export function MatchCanvas() {
 
         drive.update(dt, camera, activeControls);
         activeControls.update();
+
+        // Push the simulation's fog into the mask texture. Rate-limited to the tick, never per
+        // frame: we render at up to 144 Hz and a 51×51-cell dirty rect is ~10 KB of upload.
+        const fogState = match.runtime.fog.get(localSlot);
+        const localPlayer = match.state.players.find((p) => p.slot === localSlot);
+        if (fogState && localPlayer) {
+          if (!fogPrimed) {
+            // Once, at the start: the whole map, so unexplored terrain is washed out from the first
+            // frame rather than appearing and then being hidden.
+            activeView.fog.applyAll(localPlayer.explored, fogState.vision);
+            fogPrimed = true;
+          } else if (fogState.dirty) {
+            activeView.fog.apply(localPlayer.explored, fogState.vision, fogState.dirty);
+          }
+        }
 
         // A settlement changed the terrain. Polled from a counter rather than driven by an event,
         // so a frame that happens to fall between the tick and the event cannot render a levelled
@@ -287,11 +305,23 @@ export function MatchCanvas() {
           );
         }
 
-        // Pair each unit with where it was one tick ago. One reused array, because this runs
-        // up to 144 times a second.
+        // Pair each unit with where it was one tick ago, and filter by visibility HERE — once per
+        // frame, into one flat array. No layer below this reads the fog: a hidden unit is simply
+        // absent, never tinted, because a fog-coloured silhouette is still an intel leak. Doing it
+        // in one pass is also what avoids the predecessor's `O(entities × stamps)` cost, where six
+        // render memos each linearly scanned a list of reveal circles.
         unitViews.length = 0;
         const prev = match.prevState;
+        const cell = sandbox.world.field.cellSize;
         for (const unit of match.state.units) {
+          if (unit.owner !== localSlot) {
+            const i = Math.round(unit.x / cell);
+            const j = Math.round(unit.z / cell);
+            // Enemies are drawn only where the local player can see RIGHT NOW. Remembered ground
+            // does not remember who was standing on it — that would be a "last known position",
+            // which is per-player path-dependent state and is deliberately not in this scope.
+            if (!activeView.fog.isVisible(i, j)) continue;
+          }
           const before = prev.units.find((u) => u.id === unit.id);
           unitViews.push({
             id: unit.id,

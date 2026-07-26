@@ -8,6 +8,7 @@
  * cannot disagree about who starts where even if one of them mis-orders its player list.
  */
 
+import { createExploredMask } from "../../terrain/visibility";
 import { PAUSE_COOLDOWN_TICKS } from "../config";
 import { Control, EMPTY_PATH, Phase, UnitKind, type GameState, type Unit } from "../types";
 import type { SimContext } from "../context";
@@ -75,6 +76,7 @@ export function createInitialState(
       // pausing for the first minute, which reads as a bug rather than as a rule.
       lastPauseTick: -PAUSE_COOLDOWN_TICKS,
       padCount: 0,
+      explored: createExploredMask(ctx.size),
     })),
     units,
     settlements: [],

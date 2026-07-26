@@ -4,6 +4,8 @@ import { TerrainView, type TerrainViewOpts } from "./TerrainView";
 import type { GroundSampler } from "./core/models";
 import { UnitLayer, type UnitView } from "./units/unitLayer";
 import { SettlementLayer, type SettlementView } from "./units/settlementLayer";
+import { FogMask, FOG_DIM, FOG_MASK_COLOUR } from "./fog/fogMask";
+import { patchFogMaterial } from "./fog/fogShader";
 import {
   OrderMarkers,
   SelectionRings,
@@ -25,17 +27,23 @@ import {
  * `terrainHeightAt(field, pads, x, z)` and that is a one-line change — which is the whole
  * reason `pads.ts` was written to take the pad list as an argument rather than to own it.
  */
-export interface MatchViewOpts extends TerrainViewOpts {
+export interface MatchViewOpts extends Omit<TerrainViewOpts, "patchWorldMaterial"> {
   /** Player slot to hex colour. */
   colours: ReadonlyMap<number, number>;
   /** Colour for selection rings and order markers. */
   selectionColour: number;
   /** Selection ring radius in metres. */
   selectionRadius: number;
+  /** Raster size, for the fog mask. Must equal the heightfield's. */
+  size: number;
+  /** Map extent in metres. */
+  extent: number;
 }
 
 export class MatchView {
   readonly terrain: TerrainView;
+  /** The fog mask, exposed so the minimap can composite the very same overlay. */
+  readonly fog: FogMask;
   private readonly units: UnitLayer;
   private readonly settlements: SettlementLayer;
   private readonly rings: SelectionRings;
@@ -51,7 +59,19 @@ export class MatchView {
   private pads: readonly BuildPad[] = [];
 
   constructor(opts: MatchViewOpts) {
-    this.terrain = new TerrainView(opts);
+    this.fog = new FogMask({
+      size: opts.size,
+      extent: opts.extent,
+      colour: FOG_MASK_COLOUR,
+      dim: FOG_DIM,
+    });
+    // The single funnel: `TerrainView` calls this for the terrain material, both water instances
+    // and every scatter proto material. The predecessor let each layer opt in individually and
+    // three of them silently never did.
+    this.terrain = new TerrainView({
+      ...opts,
+      patchWorldMaterial: (material, role) => patchFogMaterial(material, this.fog, role),
+    });
     const field = opts.world.field;
     this.groundAt = (x, z) => terrainHeightAt(field, this.pads, x, z);
 
@@ -171,6 +191,7 @@ export class MatchView {
     this.rings.dispose();
     this.settlements.dispose();
     this.units.dispose();
+    this.fog.dispose();
     this.terrain.dispose();
   }
 }
