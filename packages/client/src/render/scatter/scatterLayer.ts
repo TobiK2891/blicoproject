@@ -7,7 +7,12 @@ import {
   type Heightfield,
   type ScatterKind,
 } from "@blico/shared";
-import { buildInstances, type ModelProto, type Placement } from "../core/models";
+import {
+  buildInstances,
+  type GroundSampler,
+  type ModelProto,
+  type Placement,
+} from "../core/models";
 import { CATALOGUE, SCATTER_KINDS, variantOf } from "./catalogue";
 import type { QualityPreset } from "../core/quality";
 
@@ -66,6 +71,19 @@ export interface ScatterLayerOpts {
   seed: number;
   protos: Map<string, ModelProto>;
   preset: QualityPreset;
+  /**
+   * Ground height for placing an instance. Defaults to the plain heightfield sample; a match
+   * passes one that also applies build pads, so trees at the edge of a levelled site sit on the
+   * ramp rather than sinking into it.
+   */
+  ground?: GroundSampler;
+  /**
+   * Returns true where nothing should grow — a settlement's footprint.
+   *
+   * A callback rather than a pad list, so this module needs no knowledge of the simulation at
+   * all. It is consulted per candidate while a chunk builds.
+   */
+  excludes?: (x: number, z: number) => boolean;
 }
 
 export class ScatterLayer {
@@ -84,6 +102,8 @@ export class ScatterLayer {
   private readonly chunkExtent: number;
   /** Per kind, the chunks currently built. */
   private readonly loaded = new Map<ScatterKind, Map<number, LoadedChunk>>();
+  private ground: GroundSampler;
+  private excludes: ((x: number, z: number) => boolean) | undefined;
 
   constructor(opts: ScatterLayerOpts) {
     this.field = opts.field;
@@ -91,6 +111,8 @@ export class ScatterLayer {
     this.seed = opts.seed;
     this.protos = opts.protos;
     this.preset = opts.preset;
+    this.ground = opts.ground ?? ((x, z) => sampleHeight(opts.field, x, z));
+    this.excludes = opts.excludes;
     this.chunksPerAxis = (opts.field.size - 1) / CHUNK_CELLS;
     this.chunkExtent = CHUNK_CELLS * opts.field.cellSize;
     for (const kind of SCATTER_KINDS) this.loaded.set(kind, new Map());
@@ -106,6 +128,19 @@ export class ScatterLayer {
     this.field = field;
     this.biomeField = biomeField;
     this.seed = seed;
+    this.clear();
+  }
+
+  /**
+   * Replace the ground sampler and the clearance test, then rebuild lazily.
+   *
+   * Called when a settlement changes the terrain. Both together, because a pad changes where the
+   * ground IS and where nothing may grow, and applying one without the other would leave trees
+   * hovering over a ramp or standing inside a building.
+   */
+  setGround(ground: GroundSampler, excludes?: (x: number, z: number) => boolean): void {
+    this.ground = ground;
+    this.excludes = excludes;
     this.clear();
   }
 
@@ -218,6 +253,16 @@ export class ScatterLayer {
       // Group by variant: one InstancedMesh per model, not per instance.
       const byVariant = new Map<number, Placement[]>();
       for (const inst of instances) {
+        // Clearance. ADR 0015 lists "no notion of clearance around buildings" as a known
+        // limitation; a settlement's levelled pad is what makes it acute — trees standing on a
+        // building site read as a bug immediately.
+        //
+        // Filtered here rather than in `scatter.ts` on purpose: every random value in a scatter
+        // chunk is drawn UNCONDITIONALLY before any rejection, so that changing a density does
+        // not shift the stream and move every tree downstream. Rejecting a candidate after the
+        // fact preserves that, and clearance stays a rendering concern rather than becoming part
+        // of the generator's contract.
+        if (this.excludes?.(inst.x, inst.z)) continue;
         const list = byVariant.get(inst.variant);
         const placement: Placement = {
           x: inst.x,
@@ -229,7 +274,7 @@ export class ScatterLayer {
         else byVariant.set(inst.variant, [placement]);
       }
 
-      const ground = (x: number, z: number) => sampleHeight(this.field, x, z);
+      const ground = this.ground;
       for (const [variantIndex, placements] of byVariant) {
         const variant = variantOf(kind, variantIndex);
         const proto = this.protos.get(variant.url);

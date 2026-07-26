@@ -78,6 +78,14 @@ export function MatchCanvas() {
   const [paused, setPaused] = createSignal<{ by: number; freeIn: number; mine: boolean } | null>(
     null,
   );
+  /**
+   * Submits `foundSettlement`, wired once the match exists.
+   *
+   * A callback rather than reaching into the match from the markup: the HUD is rebuilt by Solid
+   * whenever a signal changes, and it must not close over objects that only exist after the async
+   * setup has finished.
+   */
+  let foundSettlement: (() => void) | null = null;
 
   onMount(() => {
     let disposed = false;
@@ -153,6 +161,14 @@ export function MatchCanvas() {
         activeControls.target.set(own.x, 0, own.z);
         activeControls.update();
       }
+
+      foundSettlement = () => {
+        const own = match.state.units.filter(
+          (u) => u.owner === localSlot && selection.has(u.id),
+        );
+        if (own.length === 0) return;
+        match.submit({ type: "foundSettlement", owner: localSlot, unitId: own[0]!.id });
+      };
 
       const syncSelection = () => {
         setSelectedCount(selection.size);
@@ -243,6 +259,7 @@ export function MatchCanvas() {
 
       const started = performance.now();
       let last = started;
+      let seenTerrainVersion = -1;
       const unitViews: UnitView[] = [];
       const loop = () => {
         raf = requestAnimationFrame(loop);
@@ -252,6 +269,23 @@ export function MatchCanvas() {
 
         drive.update(dt, camera, activeControls);
         activeControls.update();
+
+        // A settlement changed the terrain. Polled from a counter rather than driven by an event,
+        // so a frame that happens to fall between the tick and the event cannot render a levelled
+        // pad with the old ground under it.
+        if (match.terrainVersion !== seenTerrainVersion) {
+          seenTerrainVersion = match.terrainVersion;
+          activeView.setPads(
+            match.runtime.terrain.pads,
+            match.state.settlements.map((s) => ({
+              id: s.id,
+              owner: s.owner,
+              x: s.pad.x,
+              z: s.pad.z,
+              level: s.pad.level,
+            })),
+          );
+        }
 
         // Pair each unit with where it was one tick ago. One reused array, because this runs
         // up to 144 times a second.
@@ -396,6 +430,22 @@ export function MatchCanvas() {
                   <div>
                     {t("match.unit.settlers", { count: selectedCount() })} ·{" "}
                     <span class="hud-dim">{t(`match.selection.order.${orderState()}`)}</span>
+                  </div>
+                  <div class="hud-actions">
+                    {/*
+                      Enabled whenever something is selected and idle. The full rule set — clear of
+                      other settlements, suitable ground, one per tick — lives in the simulation,
+                      and mirroring it here would be a second set of rules that could disagree with
+                      the first. A refused attempt surfaces as a toast that says why.
+                    */}
+                    <button
+                      type="button"
+                      class="hud-button"
+                      disabled={orderState() === "moving"}
+                      onClick={() => foundSettlement?.()}
+                    >
+                      {t("match.selection.found")}
+                    </button>
                   </div>
                 </Show>
               </div>

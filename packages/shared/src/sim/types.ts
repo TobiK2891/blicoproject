@@ -27,6 +27,8 @@
  * the invariant means. The price is that it enters both checksum and snapshot.
  */
 
+import type { BuildPad } from "../terrain/pads";
+
 /** A waypoint in world metres. */
 export interface PathPoint {
   x: number;
@@ -74,6 +76,8 @@ export type ControlId = (typeof Control)[keyof typeof Control];
 export interface PlayerState {
   slot: number;
   control: ControlId;
+  /** Settlements founded, capped so the command cannot be spammed into unbounded work. */
+  padCount: number;
   /**
    * Tick at which this player last STARTED a pause, for the cooldown.
    *
@@ -122,7 +126,28 @@ export interface GameState {
   players: PlayerState[];
   /** Ascending by id — the order commands and the checksum both rely on. */
   units: Unit[];
+  /**
+   * Settlements, in the order they were founded.
+   *
+   * The ONLY runtime change to terrain elevation (ADR 0010). Every field is quantized to
+   * 0.25 m by `makeBuildPad` precisely so pads can live here and feed the checksum — this is
+   * the first caller of a module written for exactly this purpose.
+   */
+  settlements: Settlement[];
   nextUnitId: number;
+  nextSettlementId: number;
+}
+
+/**
+ * A founded settlement: a levelled pad plus who owns it.
+ *
+ * The pad and the ownership are stored together rather than in parallel arrays, so a
+ * settlement cannot end up with someone else's pad after a snapshot round trip.
+ */
+export interface Settlement {
+  id: number;
+  owner: number;
+  pad: BuildPad;
 }
 
 /** Per-kind movement and vision stats. Code constants, never host-tunable. */

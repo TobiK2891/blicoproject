@@ -6,6 +6,8 @@
  * Zod. A compile-time assertion test keeps the two from drifting.
  */
 
+import type { BuildPad } from "../../terrain/pads";
+
 /**
  * Owner value for commands the RELAY injects rather than a player sending them.
  *
@@ -28,6 +30,7 @@ export type Command =
       queue: boolean;
     }
   | { type: "stopUnits"; owner: number; unitIds: number[] }
+  | { type: "foundSettlement"; owner: number; unitId: number }
   | { type: "pauseMatch"; owner: number }
   | { type: "resumeMatch"; owner: number }
   | { type: "setControl"; owner: typeof SYSTEM_SLOT; slot: number; control: 0 | 1 };
@@ -58,7 +61,12 @@ export type RejectReason =
   | "not-paused"
   | "already-paused"
   | "pause-cooldown"
-  | "pause-too-recent";
+  | "pause-too-recent"
+  | "must-stand-still"
+  | "too-close-to-settlement"
+  | "settlement-limit"
+  | "settlement-budget"
+  | "unsuitable-ground";
 
 /**
  * A validated command plus everything expensive that validation already worked out.
@@ -80,5 +88,7 @@ export type Plan =
       path?: readonly { x: number; z: number }[];
       /** False when the route only gets as close to the target as it can. */
       complete?: boolean;
+      /** For `foundSettlement`: the quantized pad, already validated and levelled. */
+      pad?: BuildPad;
     }
   | { ok: false; reason: RejectReason; command: Command };

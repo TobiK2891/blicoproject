@@ -24,6 +24,7 @@
  * for the same reason.
  */
 
+import { PAD_STEP } from "../terrain/pads";
 import type { SimContext } from "./context";
 import type { GameState } from "./types";
 
@@ -104,6 +105,24 @@ export function checksumState(state: GameState, ctx: SimContext, simVersion: num
     f.int(player.slot);
     f.int(player.control);
     f.int(player.lastPauseTick);
+    f.int(player.padCount);
+  }
+
+  // Settlements, in founding order. Every pad field is already an exact multiple of
+  // `PAD_STEP` — `pads.ts` quantizes on creation for precisely this reason — so hashing them
+  // as integers is lossless rather than approximate.
+  f.int(state.nextSettlementId);
+  f.int(state.settlements.length);
+  for (const settlement of state.settlements) {
+    f.int(settlement.id);
+    f.int(settlement.owner);
+    const pad = settlement.pad;
+    f.int(Math.round(pad.x / PAD_STEP));
+    f.int(Math.round(pad.z / PAD_STEP));
+    f.int(Math.round(pad.halfX / PAD_STEP));
+    f.int(Math.round(pad.halfZ / PAD_STEP));
+    f.int(Math.round(pad.level / PAD_STEP));
+    f.int(Math.round(pad.blend / PAD_STEP));
   }
 
   f.int(state.units.length);

@@ -77,6 +77,21 @@ export function applyCommand(
       return;
     }
 
+    case "foundSettlement": {
+      // `validate` already levelled and quantized the pad; this only records it.
+      state.settlements = [
+        ...state.settlements,
+        { id: state.nextSettlementId, owner: command.owner, pad: plan.pad! },
+      ];
+      state.nextSettlementId++;
+      for (let k = 0; k < state.players.length; k++) {
+        const player = state.players[k]!;
+        if (player.slot !== command.owner) continue;
+        state.players[k] = { ...player, padCount: player.padCount + 1 };
+      }
+      return;
+    }
+
     case "setControl": {
       for (let k = 0; k < state.players.length; k++) {
         const player = state.players[k]!;

@@ -1,20 +1,31 @@
 /**
  * Command validation — read-only, and the only place a game rule is decided.
  *
- * Checks run cheapest-first, so the common rejection (a click in the sea) never reaches
- * the pathfinder. The expensive result is carried forward in the `Plan` rather than
- * recomputed by `apply`.
+ * Checks run cheapest-first, so the common rejection (a click in the sea) never reaches the
+ * pathfinder. Anything expensive that validation works out is carried forward in the `Plan`
+ * rather than recomputed by `apply`.
+ *
+ * Everything here reads `runtime.terrain`, never `runtime.ctx.walkable`. The context holds the
+ * BAKE's walkability; the runtime holds the effective one once settlements have levelled parts
+ * of the map. Reading the wrong one would let a unit be refused a route across ground that has
+ * been flat for the last ten minutes.
  */
 
 import {
+  MAX_SETTLEMENTS_PER_PLAYER,
   PATH_MIN_QUERY_CHARGE,
   PAUSE_COOLDOWN_TICKS,
   PAUSE_FREE_RESUME_TICKS,
+  SETTLEMENT_BLEND,
+  SETTLEMENT_HALF_EXTENT,
+  SETTLEMENT_MIN_SEPARATION,
 } from "../config";
+import { makeBuildPad } from "../../terrain/pads";
 import { Control, type GameState, type PlayerState, type Unit } from "../types";
-import type { SimContext } from "../context";
-import { findPath, pathBudgetFor, type PathScratch } from "../path/astar";
+import type { SimRuntime } from "../runtime";
+import { findPath, pathBudgetFor } from "../path/astar";
 import { sameRegion, snapToWalkable } from "../path/grid";
+import { walkableAt } from "../path/los";
 import { PAUSED_COMMANDS, SYSTEM_SLOT, type Command, type Plan } from "./types";
 
 /** Largest selection a single command may address. */
@@ -24,22 +35,23 @@ export const MAX_SELECTION = 64;
 const SNAP_RINGS = 3;
 
 /**
- * Per-tick pathfinding budget, mutated in place as commands consume it.
+ * Per-tick budgets, mutated in place as commands consume them.
  *
- * Counts EXPANSIONS, not queries. Counting queries bounds the wrong thing: sixteen cheap
- * orders cost almost nothing while sixteen pathological ones cost sixteen times the worst
- * single query, and `sim/budget.test.ts` measured that worst query at 48 ms — a whole tick.
- * Expansions are what the time is actually spent on.
+ * `expansions` counts pathfinding work rather than queries: counting queries bounds the wrong
+ * thing, since sixteen cheap orders cost almost nothing while sixteen pathological ones cost
+ * sixteen times the worst single query — measured at 48 ms before the cap became a constant.
  */
 export interface TickBudget {
   expansions: number;
+  /** Settlements still allowed this tick. Each one rebuilds the whole search graph. */
+  settlements: number;
 }
 
 /**
  * Resolve unit ids to ascending indices, rejecting anything not owned by the sender.
  *
- * Ascending order is part of the determinism contract: `apply` writes in this order, and
- * the formation offset a unit receives depends on its position in the list.
+ * Ascending order is part of the determinism contract: `apply` writes in this order, and the
+ * formation offset a unit receives depends on its position in the list.
  */
 function resolveUnits(
   state: GameState,
@@ -48,8 +60,8 @@ function resolveUnits(
 ): { indices: number[] } | { reason: "no-such-unit" | "not-owner" | "empty-selection" } {
   if (unitIds.length === 0) return { reason: "empty-selection" };
   const indices: number[] = [];
-  // `state.units` is ascending by id, so a linear scan yields ascending indices without
-  // a sort — and a sort would need a comparator, which is another thing to get wrong.
+  // `state.units` is ascending by id, so a linear scan yields ascending indices without a
+  // sort — and a sort would need a comparator, which is another thing to get wrong.
   const wanted = new Set(unitIds);
   for (let k = 0; k < state.units.length; k++) {
     const unit = state.units[k]!;
@@ -70,21 +82,24 @@ function playerOf(state: GameState, slot: number): PlayerState | undefined {
 export function validateCommand(
   state: GameState,
   command: Command,
-  ctx: SimContext,
+  runtime: SimRuntime,
   budget: TickBudget,
-  scratch: PathScratch,
 ): Plan {
-  // Nothing but pause control and system commands survives a pause. Checked once here
-  // rather than per case, so a command added later cannot forget the rule.
+  const ctx = runtime.ctx;
+  const grid = runtime.terrain.pathGrid;
+  const nav = { size: ctx.size, walkable: runtime.terrain.walkable };
+
+  // Nothing but pause control and system commands survives a pause. Checked once here rather
+  // than per case, so a command added later cannot forget the rule.
   if (state.pause && !PAUSED_COMMANDS.includes(command.type)) {
     return { ok: false, reason: "paused", command };
   }
 
   switch (command.type) {
     case "pauseMatch": {
-      if (!playerOf(state, command.owner)) return { ok: false, reason: "not-owner", command };
+      const player = playerOf(state, command.owner);
+      if (!player) return { ok: false, reason: "not-owner", command };
       if (state.pause) return { ok: false, reason: "already-paused", command };
-      const player = playerOf(state, command.owner)!;
       if (state.tick - player.lastPauseTick < PAUSE_COOLDOWN_TICKS) {
         return { ok: false, reason: "pause-cooldown", command };
       }
@@ -94,11 +109,10 @@ export function validateCommand(
     case "resumeMatch": {
       if (!playerOf(state, command.owner)) return { ok: false, reason: "not-owner", command };
       if (!state.pause) return { ok: false, reason: "not-paused", command };
-      // The pauser may lift it at once; everyone else waits out the free-resume window.
-      // That window is what keeps a pause from outliving the player who called it.
+      // The pauser may lift it at once; everyone else waits out the free-resume window. That
+      // window is what keeps a pause from outliving the player who called it.
       const own = state.pause.by === command.owner;
-      const elapsed = state.tick - state.pause.sinceTick;
-      if (!own && elapsed < PAUSE_FREE_RESUME_TICKS) {
+      if (!own && state.tick - state.pause.sinceTick < PAUSE_FREE_RESUME_TICKS) {
         return { ok: false, reason: "pause-too-recent", command };
       }
       return { ok: true, command, unitIndices: [] };
@@ -120,12 +134,59 @@ export function validateCommand(
       return { ok: true, command, unitIndices: resolved.indices };
     }
 
+    case "foundSettlement": {
+      const player = playerOf(state, command.owner);
+      if (!player || player.control !== Control.Human) {
+        return { ok: false, reason: "not-controlled", command };
+      }
+      if (player.padCount >= MAX_SETTLEMENTS_PER_PLAYER) {
+        return { ok: false, reason: "settlement-limit", command };
+      }
+      const resolved = resolveUnits(state, command.owner, [command.unitId]);
+      if ("reason" in resolved) return { ok: false, reason: resolved.reason, command };
+      const unit = state.units[resolved.indices[0]!]!;
+      // Founding while walking would make the site ambiguous — by the time the command is
+      // applied the unit has moved, so the player would not get the spot they clicked.
+      if (unit.path.length > unit.pathSeg) {
+        return { ok: false, reason: "must-stand-still", command };
+      }
+      for (const settlement of state.settlements) {
+        const dx = settlement.pad.x - unit.x;
+        const dz = settlement.pad.z - unit.z;
+        if (dx * dx + dz * dz < SETTLEMENT_MIN_SEPARATION * SETTLEMENT_MIN_SEPARATION) {
+          return { ok: false, reason: "too-close-to-settlement", command };
+        }
+      }
+      // The whole footprint must be standable ground, not merely its centre: a pad half over
+      // water would level a shelf out into the sea.
+      const half = SETTLEMENT_HALF_EXTENT;
+      for (const [ox, oz] of [
+        [0, 0],
+        [-half, -half],
+        [half, -half],
+        [-half, half],
+        [half, half],
+      ] as const) {
+        if (!walkableAt(nav, unit.x + ox, unit.z + oz)) {
+          return { ok: false, reason: "unsuitable-ground", command };
+        }
+      }
+      // Each founding rebuilds the entire coarse graph, so the tick allows one.
+      if (budget.settlements <= 0) return { ok: false, reason: "settlement-budget", command };
+      budget.settlements--;
+
+      // Level to the mean of the footprint, quantized — `makeBuildPad` does both, which is why
+      // pads can enter the checksum at all.
+      const pad = makeBuildPad(ctx.field, unit.x, unit.z, half, half, SETTLEMENT_BLEND);
+      return { ok: true, command, unitIndices: resolved.indices, pad };
+    }
+
     case "moveUnits": {
       if (command.unitIds.length > MAX_SELECTION) {
         return { ok: false, reason: "too-many-units", command };
       }
-      // An away slot must not act. Hardens the window between a reconnect and the
-      // `setControl` that restores the seat.
+      // An away slot must not act. Hardens the window between a reconnect and the `setControl`
+      // that restores the seat.
       const player = playerOf(state, command.owner);
       if (!player || player.control !== Control.Human) {
         return { ok: false, reason: "not-controlled", command };
@@ -143,13 +204,12 @@ export function validateCommand(
       const resolved = resolveUnits(state, command.owner, command.unitIds);
       if ("reason" in resolved) return { ok: false, reason: resolved.reason, command };
 
-      const grid = ctx.pathGrid;
       const goalNode = snapToWalkable(grid, command.x, command.z, SNAP_RINGS);
       if (goalNode < 0) return { ok: false, reason: "no-standing-room", command };
 
-      // The lowest-id selected unit leads; the others follow its route. One command is
-      // one search, so the tick budget scales with ORDERS and not with selection size —
-      // otherwise "select forty units, right-click" costs forty searches in one tick.
+      // The lowest-id selected unit leads; the others follow its route. One command is one
+      // search, so the tick budget scales with ORDERS and not with selection size — otherwise
+      // "select forty units, right-click" costs forty searches in one tick.
       const leader = state.units[resolved.indices[0]!]!;
       const startNode = snapToWalkable(grid, leader.x, leader.z, SNAP_RINGS);
       if (startNode < 0) return { ok: false, reason: "no-standing-room", command };
@@ -165,8 +225,8 @@ export function validateCommand(
 
       const result = findPath(
         grid,
-        { size: ctx.size, walkable: ctx.walkable },
-        scratch,
+        nav,
+        runtime.scratch,
         startNode,
         goalNode,
         leader.x,
@@ -182,9 +242,8 @@ export function validateCommand(
         command,
         unitIndices: resolved.indices,
         path: result.points,
-        // `sameRegion` is the authoritative answer, not whether the search happened to
-        // reach the node: a search can terminate at the goal and still have crossed no
-        // region boundary, and a caller showing "unreachable" must agree with the graph.
+        // `sameRegion` is the authoritative answer, not whether the search happened to reach
+        // the node: a caller showing "unreachable" must agree with the graph.
         complete: result.complete && sameRegion(grid, startNode, goalNode),
       };
     }

@@ -11,6 +11,7 @@
 import { describe, expect, it } from "vitest";
 import { createHeightfield, CELL_SIZE } from "../terrain/field";
 import { buildSimContext, contextFingerprint, type SimTerrain } from "./context";
+import { runtimeFor } from "./runtime";
 import {
   DEFAULT_GAME_CONFIG,
   PATH_EXPANSIONS_PER_TICK,
@@ -70,6 +71,10 @@ function contextFor(mask: Uint8Array, spawns: { x: number; z: number }[] = []) {
     seed: 1234,
     field,
     walkable: mask,
+    // No water anywhere: the blocked cells in these fixtures stand for terrain too steep to
+    // walk, not for sea. That distinction only matters for build pads, which may level steep
+    // ground but must never level water.
+    isWater: new Uint8Array(SIZE * SIZE),
     spawns,
   };
   return buildSimContext(terrain, "a".repeat(64));
@@ -297,7 +302,6 @@ describe("findPath", () => {
 });
 
 describe("commands and one tick", () => {
-  const scratch = createPathScratchFor(SIZE);
   const config = DEFAULT_GAME_CONFIG;
 
   function fresh(mask = maskFrom(OPEN)) {
@@ -305,27 +309,30 @@ describe("commands and one tick", () => {
       { x: 40, z: 40 },
       { x: 460, z: 460 },
     ]);
+    const runtime = runtimeFor(ctx);
     const state = createInitialState(ctx, [
       { slot: 0, spawnIndex: 0 },
       { slot: 1, spawnIndex: 1 },
     ]);
-    return { ctx, state };
+    return { ctx, runtime, state };
   }
 
   it("places one settler group per player, on the search graph", () => {
-    const { ctx, state } = fresh();
+    const { runtime, state } = fresh();
     expect(state.units.length).toBe(2);
     expect(state.units.map((u) => u.owner)).toEqual([0, 1]);
     expect(state.units.map((u) => u.id)).toEqual([1, 2]);
     for (const unit of state.units) {
       expect(unit.kind).toBe(UnitKind.Settlers);
       // A unit the pathfinder considers blocked could never be given an order.
-      expect(snapToWalkable(ctx.pathGrid, unit.x, unit.z, 0)).toBeGreaterThanOrEqual(0);
+      expect(
+        snapToWalkable(runtime.terrain.pathGrid, unit.x, unit.z, 0),
+      ).toBeGreaterThanOrEqual(0);
     }
   });
 
   it("moves a unit toward its order and stops on arrival", () => {
-    const { ctx, state } = fresh();
+    const { runtime, state } = fresh();
     let current: GameState = state;
     const command = {
       type: "moveUnits" as const,
@@ -335,11 +342,11 @@ describe("commands and one tick", () => {
       z: 40,
       queue: false,
     };
-    current = step(current, [command], config, ctx, scratch);
+    current = step(current, [command], config, runtime);
     expect(current.units[0]!.path.length).toBeGreaterThan(0);
 
     // 4 m/s at 20 Hz is 0.2 m per tick; 160 m therefore needs ~800 ticks.
-    for (let k = 0; k < 1200; k++) current = step(current, [], config, ctx, scratch);
+    for (let k = 0; k < 1200; k++) current = step(current, [], config, runtime);
     expect(current.units[0]!.path).toBe(EMPTY_PATH);
     expect(current.units[0]!.x).toBeCloseTo(200, 0);
     expect(current.units[0]!.z).toBeCloseTo(40, 0);
@@ -350,31 +357,29 @@ describe("commands and one tick", () => {
     // an idle tick before anything happens. Also pins the step distance: the predecessor
     // consumed at most one waypoint per tick, which silently capped speed whenever
     // smoothing left short segments behind.
-    const { ctx, state } = fresh();
+    const { runtime, state } = fresh();
     const perTick = config.stats[UnitKind.Settlers].speed / config.tickRate;
 
     const afterOrder = step(
       state,
       [{ type: "moveUnits", owner: 0, unitIds: [1], x: 400, z: 40, queue: false }],
       config,
-      ctx,
-      scratch,
+      runtime,
     );
     expect(afterOrder.units[0]!.x - 40).toBeCloseTo(perTick, 6);
 
-    const afterIdle = step(afterOrder, [], config, ctx, scratch);
+    const afterIdle = step(afterOrder, [], config, runtime);
     expect(afterIdle.units[0]!.x - 40).toBeCloseTo(perTick * 2, 6);
   });
 
   it("refuses an order for a unit the sender does not own", () => {
-    const { ctx, state } = fresh();
+    const { runtime, state } = fresh();
     const events: SimEvent[] = [];
     const after = step(
       state,
       [{ type: "moveUnits", owner: 0, unitIds: [2], x: 200, z: 200, queue: false }],
       config,
-      ctx,
-      scratch,
+      runtime,
       events,
     );
     expect(after.units[1]!.path).toBe(EMPTY_PATH);
@@ -382,7 +387,7 @@ describe("commands and one tick", () => {
   });
 
   it("refuses an order from an away slot", () => {
-    const { ctx, state } = fresh();
+    const { runtime, state } = fresh();
     const away: GameState = {
       ...state,
       players: state.players.map((p) => (p.slot === 0 ? { ...p, control: Control.Away } : p)),
@@ -392,67 +397,62 @@ describe("commands and one tick", () => {
       away,
       [{ type: "moveUnits", owner: 0, unitIds: [1], x: 200, z: 200, queue: false }],
       config,
-      ctx,
-      scratch,
+      runtime,
       events,
     );
     expect(events[0]).toMatchObject({ reason: "not-controlled" });
   });
 
   it("refuses a target outside the map", () => {
-    const { ctx, state } = fresh();
+    const { runtime, state } = fresh();
     const events: SimEvent[] = [];
     step(
       state,
       [{ type: "moveUnits", owner: 0, unitIds: [1], x: -50, z: 40, queue: false }],
       config,
-      ctx,
-      scratch,
+      runtime,
       events,
     );
     expect(events[0]).toMatchObject({ reason: "out-of-bounds" });
   });
 
   it("stops a unit where it stands, without rewinding it", () => {
-    const { ctx, state } = fresh();
+    const { runtime, state } = fresh();
     let current = step(
       state,
       [{ type: "moveUnits", owner: 0, unitIds: [1], x: 400, z: 40, queue: false }],
       config,
-      ctx,
-      scratch,
+      runtime,
     );
-    for (let k = 0; k < 50; k++) current = step(current, [], config, ctx, scratch);
+    for (let k = 0; k < 50; k++) current = step(current, [], config, runtime);
     const walked = current.units[0]!.x;
     expect(walked).toBeGreaterThan(45);
-    current = step(current, [{ type: "stopUnits", owner: 0, unitIds: [1] }], config, ctx, scratch);
+    current = step(current, [{ type: "stopUnits", owner: 0, unitIds: [1] }], config, runtime);
     expect(current.units[0]!.path).toBe(EMPTY_PATH);
     expect(current.units[0]!.x).toBe(walked);
   });
 
   it("appends to the route when the order is queued", () => {
-    const { ctx, state } = fresh();
+    const { runtime, state } = fresh();
     let current = step(
       state,
       [{ type: "moveUnits", owner: 0, unitIds: [1], x: 200, z: 40, queue: false }],
       config,
-      ctx,
-      scratch,
+      runtime,
     );
     const first = current.units[0]!.path.length;
     current = step(
       current,
       [{ type: "moveUnits", owner: 0, unitIds: [1], x: 200, z: 300, queue: true }],
       config,
-      ctx,
-      scratch,
+      runtime,
     );
     expect(current.units[0]!.path.length).toBeGreaterThan(first);
     expect(current.units[0]!.path.at(-1)).toMatchObject({ z: expect.any(Number) });
   });
 
   it("bounds pathfinding per TICK, not per query", () => {
-    const { ctx, state } = fresh();
+    const { runtime, state } = fresh();
     // Far more orders than the tick can pay for. Each costs at least the minimum charge, so
     // the number that get through is bounded even when every one of them is cheap.
     const affordable = Math.floor(PATH_EXPANSIONS_PER_TICK / PATH_MIN_QUERY_CHARGE);
@@ -465,7 +465,7 @@ describe("commands and one tick", () => {
       queue: false,
     }));
     const events: SimEvent[] = [];
-    step(state, many, config, ctx, scratch, events);
+    step(state, many, config, runtime, events);
     const rejected = events.filter(
       (e) => e.type === "commandRejected" && e.reason === "path-budget",
     ).length;
@@ -477,14 +477,13 @@ describe("commands and one tick", () => {
   });
 
   it("never mutates the state it was given", () => {
-    const { ctx, state } = fresh();
+    const { runtime, state } = fresh();
     const before = JSON.stringify(state);
     step(
       state,
       [{ type: "moveUnits", owner: 0, unitIds: [1], x: 300, z: 300, queue: false }],
       config,
-      ctx,
-      scratch,
+      runtime,
     );
     expect(JSON.stringify(state)).toBe(before);
   });
@@ -502,19 +501,19 @@ describe("commands and one tick", () => {
       z: 300,
       queue: false,
     };
-    const withEvents = step(a.state, [command], config, a.ctx, scratch, []);
-    const without = step(b.state, [command], config, b.ctx, scratch);
+    const withEvents = step(a.state, [command], config, a.runtime, []);
+    const without = step(b.state, [command], config, b.runtime);
     expect(JSON.stringify(withEvents)).toBe(JSON.stringify(without));
   });
 
   it("pushes coincident units apart deterministically", () => {
-    const { ctx, state } = fresh();
+    const { runtime, state } = fresh();
     const stacked: GameState = {
       ...state,
       units: state.units.map((u) => ({ ...u, x: 200, z: 200 })),
     };
-    const a = step(stacked, [], config, ctx, scratch);
-    const b = step(stacked, [], config, ctx, scratch);
+    const a = step(stacked, [], config, runtime);
+    const b = step(stacked, [], config, runtime);
     const dx = a.units[0]!.x - a.units[1]!.x;
     const dz = a.units[0]!.z - a.units[1]!.z;
     const gap = Math.sqrt(dx * dx + dz * dz);
@@ -523,19 +522,18 @@ describe("commands and one tick", () => {
   });
 
   it("gives a group different arrival points so they do not pile up", () => {
-    const { ctx, state } = fresh();
+    const { runtime, state } = fresh();
     // Give slot 0 a second unit so the formation offset has something to do.
     const twoUnits: GameState = {
       ...state,
       units: [state.units[0]!, { ...state.units[1]!, owner: 0 }],
     };
-    const budget: TickBudget = { paths: 4 };
+    const budget: TickBudget = { expansions: PATH_EXPANSIONS_PER_TICK, settlements: 1 };
     const plan = validateCommand(
       twoUnits,
       { type: "moveUnits", owner: 0, unitIds: [1, 2], x: 300, z: 300, queue: false },
-      ctx,
+      runtime,
       budget,
-      scratch,
     );
     expect(plan.ok).toBe(true);
     const next = { ...twoUnits, units: twoUnits.units.slice() };

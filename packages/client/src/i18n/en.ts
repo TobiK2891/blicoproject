@@ -226,6 +226,7 @@ export const en = {
     },
     selection: {
       empty: "Nothing selected",
+      found: "Found settlement",
       order: {
         idle: "holding position",
         // ONE key, not "Moving to " stitched to a coordinate at the call site: German
@@ -244,6 +245,16 @@ export const en = {
       "no-path": "No way through",
       "empty-selection": "Nothing selected",
       "too-many-units": "Too many units in one order",
+      paused: "The match is paused",
+      "not-paused": "The match is not paused",
+      "already-paused": "Already paused",
+      "pause-cooldown": "You paused recently — wait before pausing again",
+      "pause-too-recent": "Only the player who paused can resume yet",
+      "must-stand-still": "The group has to stop before it can settle",
+      "too-close-to-settlement": "Too close to another settlement",
+      "settlement-limit": "You cannot found another settlement",
+      "settlement-budget": "One settlement at a time — try again",
+      "unsuitable-ground": "The ground here will not do",
     },
     pause: {
       title: "Paused",
@@ -264,6 +275,7 @@ export const en = {
       clearSelection: "Clear selection — Esc",
       order: "Move — right click",
       queueOrder: "Queue a move — shift and right click",
+      found: "Found a settlement — B",
       pan: "Pan — W A S D, arrows, or the screen edge",
       zoom: "Zoom — mouse wheel",
       rotate: "Rotate — middle drag",

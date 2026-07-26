@@ -11,7 +11,7 @@ import { extentOf } from "@blico/shared";
 import type { AnalysisExtras, ViewAnalysis, WorldSource } from "./types";
 import { createLights, createRenderer, createSky } from "./core/renderer";
 import { disposeScene } from "./core/dispose";
-import { loadProtos, type ModelProto } from "./core/models";
+import { loadProtos, type GroundSampler, type ModelProto } from "./core/models";
 import { resolveQuality, type QualityPreset, type QualityTier, type ResolvedTier } from "./core/quality";
 import { TerrainMesh } from "./terrain/chunkMesh";
 import { makeBiomeColorFn } from "./terrain/palette";
@@ -93,6 +93,9 @@ export class TerrainView {
 
   private scatter: ScatterLayer | null = null;
   private protos: Map<string, ModelProto> | null = null;
+  /** Stored so a `setScatterGround` before `loadModels` still takes effect. */
+  private scatterGround: GroundSampler | undefined;
+  private scatterExcludes: ((x: number, z: number) => boolean) | undefined;
 
   private overlay: OverlayMode = "terrain";
   private extent: number;
@@ -138,6 +141,24 @@ export class TerrainView {
     this.rebuildWater();
   }
 
+  /** The heightfield this view renders. Read-only to callers. */
+  get field() {
+    return this.world.field;
+  }
+
+  /**
+   * Replace the scatter's ground sampler and clearance test.
+   *
+   * The seam build pads need: a match hands in a sampler that applies them and a predicate that
+   * excludes their footprints. A no-op before `loadModels` has finished, and safe to call again
+   * afterwards — the stored values are re-applied when the layer is created.
+   */
+  setScatterGround(ground: GroundSampler, excludes?: (x: number, z: number) => boolean): void {
+    this.scatterGround = ground;
+    this.scatterExcludes = excludes;
+    this.scatter?.setGround(ground, excludes);
+  }
+
   /** Load the scatter models once, then start populating chunks. */
   async loadModels(): Promise<void> {
     this.protos = await loadProtos(ALL_MODEL_URLS);
@@ -154,6 +175,8 @@ export class TerrainView {
       seed: this.seed,
       protos: this.protos,
       preset: this.preset,
+      ...(this.scatterGround ? { ground: this.scatterGround } : {}),
+      ...(this.scatterExcludes ? { excludes: this.scatterExcludes } : {}),
     });
     this.scene.add(this.scatter.group);
   }

@@ -42,6 +42,16 @@ export interface SimTerrain {
   field: Heightfield;
   /** `NavField.walkable` — one byte per heightfield vertex. */
   walkable: Uint8Array;
+  /**
+   * 1 where the cell is sea, lake or river channel.
+   *
+   * Needed because a build pad changes elevation but must never turn water into walkable
+   * ground: a blend skirt reaching over a river would raise it above sea level, and without
+   * this mask a unit could then walk on it. Hydrology is a pure function of the BAKED
+   * heightfield (ADR 0014) and is deliberately not re-run for a pad, so the water map has to
+   * be carried rather than re-derived.
+   */
+  isWater: Uint8Array;
   spawns: readonly SpawnPoint[];
 }
 
@@ -54,9 +64,15 @@ export interface SimContext {
   readonly extent: number;
   /** Elevation truth. Build pads are the only thing that changes it (ADR 0010). */
   readonly field: Heightfield;
-  /** Fine 16 m mask — what line-of-sight and string pulling read. */
+  /**
+   * Fine 16 m mask as the BAKE gives it — what line-of-sight and string pulling read when
+   * nothing has been built. Once pads exist, `deriveTerrainState` produces the effective mask
+   * and this stays the unmodified baseline it is derived from.
+   */
   readonly walkable: Uint8Array;
-  /** Coarse 32 m search graph, and the sim's only reachability answer. */
+  /** Water map, for the pad rule. See `SimTerrain.isWater`. */
+  readonly isWater: Uint8Array;
+  /** Coarse 32 m search graph over `walkable`, and the sim's only reachability answer. */
   readonly pathGrid: PathGrid;
   readonly spawns: readonly SpawnPoint[];
 }
@@ -70,6 +86,7 @@ export function buildSimContext(terrain: SimTerrain, bakeHash: string): SimConte
     extent: extentOf(terrain.field),
     field: terrain.field,
     walkable: terrain.walkable,
+    isWater: terrain.isWater,
     pathGrid: buildPathGrid(terrain.walkable, terrain.size),
     spawns: terrain.spawns.map((s) => ({ x: s.x, z: s.z })),
   };

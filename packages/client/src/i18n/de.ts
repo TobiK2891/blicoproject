@@ -214,6 +214,7 @@ export const de: Dictionary = {
     },
     selection: {
       empty: "Nichts ausgewählt",
+      found: "Siedlung gründen",
       order: {
         idle: "hält Position",
         moving: "unterwegs",
@@ -229,6 +230,16 @@ export const de: Dictionary = {
       "no-path": "Kein Weg dorthin",
       "empty-selection": "Nichts ausgewählt",
       "too-many-units": "Zu viele Einheiten in einem Befehl",
+      paused: "Die Partie ist pausiert",
+      "not-paused": "Die Partie ist nicht pausiert",
+      "already-paused": "Läuft schon pausiert",
+      "pause-cooldown": "Du hast erst pausiert — noch etwas warten",
+      "pause-too-recent": "Nur wer pausiert hat, darf jetzt schon fortsetzen",
+      "must-stand-still": "Die Gruppe muss halten, bevor sie siedeln kann",
+      "too-close-to-settlement": "Zu nah an einer anderen Siedlung",
+      "settlement-limit": "Du kannst keine weitere Siedlung gründen",
+      "settlement-budget": "Nur eine Siedlung gleichzeitig — nochmal versuchen",
+      "unsuitable-ground": "Der Boden hier taugt nicht",
     },
     pause: {
       title: "Pausiert",
@@ -248,6 +259,7 @@ export const de: Dictionary = {
       clearSelection: "Auswahl leeren — Esc",
       order: "Bewegen — Rechtsklick",
       queueOrder: "Bewegung anhängen — Umschalt und Rechtsklick",
+      found: "Siedlung gründen — B",
       pan: "Schwenken — W A S D, Pfeiltasten oder Bildschirmrand",
       zoom: "Zoomen — Mausrad",
       rotate: "Drehen — mittlere Maustaste ziehen",

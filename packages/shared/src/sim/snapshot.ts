@@ -19,6 +19,7 @@
  * nothing derivable, so restoring is a pure decode.
  */
 
+import { PAD_STEP } from "../terrain/pads";
 import { CHECKSUM_STEP } from "./checksum";
 import {
   Control,
@@ -28,6 +29,7 @@ import {
   type GameState,
   type PathPoint,
   type PlayerState,
+  type Settlement,
   type Unit,
 } from "./types";
 
@@ -63,7 +65,25 @@ export interface SnapshotPlayer {
   s: number;
   c: number;
   lp: number;
+  pc: number;
 }
+
+/**
+ * A settlement: id, owner, then the pad's six fields in `PAD_STEP` units.
+ *
+ * A flat tuple rather than named fields, because pads are the bulkiest thing a snapshot will
+ * carry once players build freely, and each one is six small integers.
+ */
+export type SnapshotSettlement = [
+  id: number,
+  owner: number,
+  x: number,
+  z: number,
+  halfX: number,
+  halfZ: number,
+  level: number,
+  blend: number,
+];
 
 export interface Snapshot {
   v: number;
@@ -73,8 +93,10 @@ export interface Snapshot {
   /** `[by, sinceTick]`, or null. */
   pause: [number, number] | null;
   nextUnitId: number;
+  nextSettlementId: number;
   players: SnapshotPlayer[];
   units: SnapshotUnit[];
+  settlements: SnapshotSettlement[];
 }
 
 export function toSnapshot(state: GameState): Snapshot {
@@ -85,7 +107,23 @@ export function toSnapshot(state: GameState): Snapshot {
     phase: state.phase,
     pause: state.pause ? [state.pause.by, state.pause.sinceTick] : null,
     nextUnitId: state.nextUnitId,
-    players: state.players.map((p) => ({ s: p.slot, c: p.control, lp: p.lastPauseTick })),
+    nextSettlementId: state.nextSettlementId,
+    players: state.players.map((p) => ({
+      s: p.slot,
+      c: p.control,
+      lp: p.lastPauseTick,
+      pc: p.padCount,
+    })),
+    settlements: state.settlements.map((s) => [
+      s.id,
+      s.owner,
+      Math.round(s.pad.x / PAD_STEP),
+      Math.round(s.pad.z / PAD_STEP),
+      Math.round(s.pad.halfX / PAD_STEP),
+      Math.round(s.pad.halfZ / PAD_STEP),
+      Math.round(s.pad.level / PAD_STEP),
+      Math.round(s.pad.blend / PAD_STEP),
+    ]),
     units: state.units.map((u) => {
       const p: number[] = [];
       for (const point of u.path) {
@@ -112,6 +150,22 @@ export function fromSnapshot(snapshot: Snapshot): GameState {
     slot: p.s,
     control: p.c === 1 ? Control.Away : Control.Human,
     lastPauseTick: p.lp,
+    padCount: p.pc,
+  }));
+
+  const settlements: Settlement[] = snapshot.settlements.map((s) => ({
+    id: s[0],
+    owner: s[1],
+    // Reconstructed by multiplying back, so the values are exactly the quantized ones the
+    // checksum hashed — no re-quantization, no chance of a half-step drift.
+    pad: {
+      x: s[2] * PAD_STEP,
+      z: s[3] * PAD_STEP,
+      halfX: s[4] * PAD_STEP,
+      halfZ: s[5] * PAD_STEP,
+      level: s[6] * PAD_STEP,
+      blend: s[7] * PAD_STEP,
+    },
   }));
 
   const units: Unit[] = snapshot.units.map((u) => {
@@ -143,7 +197,9 @@ export function fromSnapshot(snapshot: Snapshot): GameState {
     pause: snapshot.pause ? { by: snapshot.pause[0], sinceTick: snapshot.pause[1] } : null,
     players,
     units,
+    settlements,
     nextUnitId: snapshot.nextUnitId,
+    nextSettlementId: snapshot.nextSettlementId,
   };
 }
 
@@ -155,7 +211,18 @@ export function fromSnapshot(snapshot: Snapshot): GameState {
  * player desyncing in a match three weeks later.
  */
 export const SNAPSHOT_KEYS = {
-  state: ["nextUnitId", "pause", "phase", "players", "seed", "tick", "units"],
-  player: ["control", "lastPauseTick", "slot"],
+  state: [
+    "nextSettlementId",
+    "nextUnitId",
+    "pause",
+    "phase",
+    "players",
+    "seed",
+    "settlements",
+    "tick",
+    "units",
+  ],
+  player: ["control", "lastPauseTick", "padCount", "slot"],
   unit: ["id", "kind", "owner", "path", "pathSeg", "x", "z"],
+  settlement: ["id", "owner", "pad"],
 } as const;

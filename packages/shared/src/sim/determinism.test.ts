@@ -30,7 +30,7 @@ import { SIM_VERSION } from "../version";
 import { checksumState, isChecksumTick } from "./checksum";
 import { DEFAULT_GAME_CONFIG, PAUSE_COOLDOWN_TICKS, PAUSE_FREE_RESUME_TICKS } from "./config";
 import { buildSimContext, contextFingerprint, type SimContext, type SimTerrain } from "./context";
-import { createPathScratchFor } from "./path/astar";
+import { runtimeFor } from "./runtime";
 import { fromSnapshot, SNAPSHOT_KEYS, toSnapshot } from "./snapshot";
 import { createInitialState } from "./step/init";
 import { step, type SimEvent } from "./step/step";
@@ -90,6 +90,10 @@ function fixtureContext(): SimContext {
     seed: 20260726,
     field: fixtureField(),
     walkable: fixtureMask(),
+    // Nothing is water in this fixture: the blocked ring stands for the ocean BORDER, which
+    // nothing needs to path through, and the lake block is impassable ground. Pads are the only
+    // feature that distinguishes the two, and the pad tests build their own water.
+    isWater: new Uint8Array(SIZE * SIZE),
     spawns: [
       { x: 8 * CELL_SIZE, z: 40 * CELL_SIZE },
       { x: 56 * CELL_SIZE, z: 40 * CELL_SIZE },
@@ -133,18 +137,28 @@ function script(): Map<number, Command[]> {
     // An away transition and back, via the system slot.
     at(900, { type: "setControl", owner: -1, slot: 1, control: 1 }),
     at(1000, { type: "setControl", owner: -1, slot: 1, control: 0 }),
+    // Slot 1 founds a settlement, which changes the walkability the rest of the run paths on.
+    // Deliberately after it has stopped moving and after the away round trip, so the golden
+    // digest covers a terrain change made mid-match rather than at a convenient moment.
+    //
+    // Tick 1800, not 1100: slot 1 has ~186 m to walk from tick 140, which is ~930 ticks, and
+    // the scripted pause freezes the world for a further 601. Forgetting the pause is exactly
+    // what put the first attempt at this inside the unit's journey, where founding is refused.
+    at(1800, { type: "foundSettlement", owner: 1, unitId: 2 }),
+    // …then tries again immediately, which must be refused for being too close.
+    at(1801, { type: "foundSettlement", owner: 1, unitId: 2 }),
   ]);
 }
 
 /** Run the script for `ticks`, returning the final state and every event. */
 function run(ticks: number, ctx = fixtureContext()) {
-  const scratch = createPathScratchFor(SIZE);
+  const runtime = runtimeFor(ctx);
   const commands = script();
   const events: SimEvent[] = [];
   let state = createInitialState(ctx, PLAYERS);
   const checkpoints: string[] = [];
   for (let k = 0; k < ticks; k++) {
-    state = step(state, commands.get(state.tick + 1) ?? [], DEFAULT_GAME_CONFIG, ctx, scratch, events);
+    state = step(state, commands.get(state.tick + 1) ?? [], DEFAULT_GAME_CONFIG, runtime, events);
     if (isChecksumTick(state.tick)) {
       checkpoints.push(`${state.tick}:${checksumState(state, ctx, SIM_VERSION)}`);
     }
@@ -202,6 +216,19 @@ describe("the golden run", () => {
     ).toBe(true);
     // Slot 1 went away and came back.
     expect(state.players[1]!.control).toBe(Control.Human);
+    // A settlement was founded, and the immediate second attempt was refused.
+    if (state.settlements.length !== 1) {
+      // Surface WHY rather than just failing the count — a fixture whose ground turns out
+      // unsuitable is a different problem from a rule misfiring.
+      const reasons = events
+        .filter((e) => e.type === "commandRejected")
+        .map((e) => `${e.tick}:${e.reason}`)
+        .join(", ");
+      throw new Error(`no settlement founded. rejections: ${reasons}`);
+    }
+    expect(
+      events.some((e) => e.type === "commandRejected" && e.reason === "too-close-to-settlement"),
+    ).toBe(true);
   });
 });
 
@@ -217,13 +244,13 @@ describe("the golden run", () => {
  * generated map would break whenever the generator changed, which ADR 0004 explicitly
  * permits, and the signal would be worthless.
  */
-const GOLDEN_CHECKSUM = "c2c92ee7";
+const GOLDEN_CHECKSUM = "601ea45f";
 
 describe("pause rules", () => {
   const ctx = fixtureContext();
-  const scratch = createPathScratchFor(SIZE);
+  const runtime = runtimeFor(ctx);
   const run1 = (state: GameState, commands: Command[], events?: SimEvent[]) =>
-    step(state, commands, DEFAULT_GAME_CONFIG, ctx, scratch, events);
+    step(state, commands, DEFAULT_GAME_CONFIG, runtime, events);
 
   const fresh = () => createInitialState(ctx, PLAYERS);
 
@@ -327,7 +354,7 @@ describe("pause rules", () => {
 
 describe("snapshot", () => {
   const ctx = fixtureContext();
-  const scratch = createPathScratchFor(SIZE);
+  const runtime = runtimeFor(ctx);
 
   it("round-trips to an identical checksum", () => {
     const { state } = run(400);
@@ -343,8 +370,8 @@ describe("snapshot", () => {
     let direct = state;
     let viaSnapshot = restored;
     for (let k = 0; k < 100; k++) {
-      direct = step(direct, [], DEFAULT_GAME_CONFIG, ctx, scratch);
-      viaSnapshot = step(viaSnapshot, [], DEFAULT_GAME_CONFIG, ctx, scratch);
+      direct = step(direct, [], DEFAULT_GAME_CONFIG, runtime);
+      viaSnapshot = step(viaSnapshot, [], DEFAULT_GAME_CONFIG, runtime);
     }
     expect(checksumState(viaSnapshot, ctx, SIM_VERSION)).toBe(
       checksumState(direct, ctx, SIM_VERSION),
@@ -353,7 +380,7 @@ describe("snapshot", () => {
 
   it("round-trips a pause", () => {
     let state = createInitialState(ctx, PLAYERS);
-    state = step(state, [{ type: "pauseMatch", owner: 1 }], DEFAULT_GAME_CONFIG, ctx, scratch);
+    state = step(state, [{ type: "pauseMatch", owner: 1 }], DEFAULT_GAME_CONFIG, runtime);
     const restored = fromSnapshot(toSnapshot(state));
     expect(restored.pause).toEqual(state.pause);
     expect(restored.players[1]!.lastPauseTick).toBe(state.players[1]!.lastPauseTick);

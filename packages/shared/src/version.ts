@@ -27,8 +27,14 @@ export const TRANSPORT_VERSION = 1;
  * a mismatch means the stored state would step differently than it was recorded.
  *
  * 1 — no simulation yet (map creator stage).
+ * 2 — units, movement, one A*, pause, checksum, snapshot.
+ * 3 — settlements: build pads in state, so walkability changes during a match.
+ *
+ * Each bump was forced by `determinism.test.ts` refusing its committed golden digest, which
+ * is the only thing in the codebase that enforces ADR 0012's rule that this number must move
+ * when behaviour does.
  */
-export const SIM_VERSION = 1;
+export const SIM_VERSION = 3;
 
 /**
  * Map recipe and bake format compatibility. Gates whether a stored map can be

@@ -66,6 +66,32 @@ export const PATH_EXPANSIONS_PER_TICK = 48_000;
  */
 export const PATH_MIN_QUERY_CHARGE = 600;
 
+/* ------------------------------------------------------------------ settlements */
+
+/** Half-extent of a settlement's levelled pad, in metres. Two coarse path nodes across. */
+export const SETTLEMENT_HALF_EXTENT = 32;
+
+/** Metres over which the pad ramps into the surrounding slope. */
+export const SETTLEMENT_BLEND = 16;
+
+/** Minimum distance between two settlement centres, in metres. */
+export const SETTLEMENT_MIN_SEPARATION = 96;
+
+/** Settlements one player may found. */
+export const MAX_SETTLEMENTS_PER_PLAYER = 8;
+
+/**
+ * Settlements that may be founded in a single tick, match-wide.
+ *
+ * One, because each founding rebuilds the whole coarse search graph — 5–10 ms on the largest
+ * map. Eight players founding simultaneously would be eight rebuilds in one tick, and the
+ * per-player cap alone does not prevent that.
+ */
+export const SETTLEMENTS_PER_TICK = 1;
+
+/** Sight radius of a settlement, in metres. */
+export const SETTLEMENT_SIGHT = 256;
+
 /**
  * Pause cooldown per player, in ticks (60 s).
  *

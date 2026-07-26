@@ -1,8 +1,9 @@
 import type { Camera, Vector3 } from "three";
-import { sampleHeight } from "@blico/shared";
+import { padBounds, terrainHeightAt, type BuildPad } from "@blico/shared";
 import { TerrainView, type TerrainViewOpts } from "./TerrainView";
 import type { GroundSampler } from "./core/models";
 import { UnitLayer, type UnitView } from "./units/unitLayer";
+import { SettlementLayer, type SettlementView } from "./units/settlementLayer";
 import {
   OrderMarkers,
   SelectionRings,
@@ -36,17 +37,26 @@ export interface MatchViewOpts extends TerrainViewOpts {
 export class MatchView {
   readonly terrain: TerrainView;
   private readonly units: UnitLayer;
+  private readonly settlements: SettlementLayer;
   private readonly rings: SelectionRings;
   private readonly orders: OrderMarkers;
-  /** One sampler for the whole match — see the class header. */
+  /**
+   * The one ground sampler for the whole match — see the class header.
+   *
+   * Goes through `terrainHeightAt`, the same function the simulation's `unitHeightAt` uses, so
+   * the renderer and the simulation cannot disagree about where the ground is. `pads` is read
+   * from a mutable field rather than captured, so `setPads` updates every consumer at once.
+   */
   private readonly groundAt: GroundSampler;
+  private pads: readonly BuildPad[] = [];
 
   constructor(opts: MatchViewOpts) {
     this.terrain = new TerrainView(opts);
     const field = opts.world.field;
-    this.groundAt = (x, z) => sampleHeight(field, x, z);
+    this.groundAt = (x, z) => terrainHeightAt(field, this.pads, x, z);
 
     this.units = new UnitLayer({ colours: opts.colours });
+    this.settlements = new SettlementLayer(opts.colours);
     this.rings = new SelectionRings({
       colour: opts.selectionColour,
       radius: opts.selectionRadius,
@@ -57,8 +67,57 @@ export class MatchView {
     });
 
     this.terrain.scene.add(this.units.group);
+    this.terrain.scene.add(this.settlements.group);
     this.terrain.scene.add(this.rings.group);
     this.terrain.scene.add(this.orders.group);
+  }
+
+  /**
+   * Adopt a new pad list: relevel the terrain, clear vegetation from the sites, redraw.
+   *
+   * Called when the simulation's settlement count changes. Everything downstream of the pads has
+   * to move together — the chunk mesh, the scatter, the ground sampler — because a pad that
+   * reached only one of them would show as trees hovering, or a building sunk into a hillside.
+   */
+  setPads(pads: readonly BuildPad[], settlements: readonly SettlementView[]): void {
+    const previous = this.pads;
+    this.pads = pads;
+
+    // Rebuild only the chunks the NEW pads touch. Existing ones already reflect their own pad,
+    // so re-marking the whole map would rebuild hundreds of chunks for one building.
+    const field = this.terrain.field;
+    for (let k = previous.length; k < pads.length; k++) {
+      const bounds = padBounds(pads[k]!);
+      const cell = field.cellSize;
+      this.terrain.invalidateRegion(
+        Math.max(0, Math.floor(bounds.minX / cell) - 2),
+        Math.max(0, Math.floor(bounds.minZ / cell) - 2),
+        Math.min(field.size - 1, Math.ceil(bounds.maxX / cell) + 2),
+        Math.min(field.size - 1, Math.ceil(bounds.maxZ / cell) + 2),
+      );
+    }
+    // The scatter has to be told both things at once: where the ground is now, and where nothing
+    // may grow. It drops every built chunk and rebuilds lazily, which is heavier than the terrain
+    // invalidation but happens a handful of times per match.
+    this.terrain.setScatterGround(this.groundAt, (x, z) => this.insidePad(x, z));
+    this.settlements.set(settlements);
+  }
+
+  /** True inside any pad's flat footprint — where a settlement stands. */
+  private insidePad(x: number, z: number): boolean {
+    for (const pad of this.pads) {
+      // The FLAT part only, not the blend skirt: trees on the ramp are correct and make the
+      // levelling read as deliberate rather than as a bald patch.
+      if (
+        x >= pad.x - pad.halfX &&
+        x <= pad.x + pad.halfX &&
+        z >= pad.z - pad.halfZ &&
+        z <= pad.z + pad.halfZ
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   get scene() {
@@ -110,6 +169,7 @@ export class MatchView {
   dispose(): void {
     this.orders.dispose();
     this.rings.dispose();
+    this.settlements.dispose();
     this.units.dispose();
     this.terrain.dispose();
   }

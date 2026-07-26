@@ -74,8 +74,11 @@ export function createInitialState(
       // Back-dated so the first pause of a match is allowed at tick 0. Zero would forbid
       // pausing for the first minute, which reads as a bug rather than as a rule.
       lastPauseTick: -PAUSE_COOLDOWN_TICKS,
+      padCount: 0,
     })),
     units,
+    settlements: [],
     nextUnitId,
+    nextSettlementId: 1,
   };
 }

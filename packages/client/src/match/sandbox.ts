@@ -38,6 +38,7 @@ import {
   type MapSizeKey,
   type Overrides,
   type SimContext,
+  type SimTerrain,
 } from "@blico/shared";
 import { GenerationClient, type Progress } from "../editor/generationClient";
 import { loadAutosave } from "../editor/storage";
@@ -181,17 +182,16 @@ export async function buildSandbox(opts: SandboxOpts = {}): Promise<Sandbox> {
     throw new Error("sandbox: analyseBake returned no biome field");
   }
 
-  const simContext = buildSimContext(
-    {
-      size: analysis.size,
-      cellSize: analysis.cellSize,
-      seed: analysis.seed,
-      field: analysis.field,
-      walkable: analysis.nav.walkable,
-      spawns: analysis.spawns,
-    },
-    bakeHash,
-  );
+  const simTerrain: SimTerrain = {
+    size: analysis.size,
+    cellSize: analysis.cellSize,
+    seed: analysis.seed,
+    field: analysis.field,
+    walkable: analysis.nav.walkable,
+    isWater: analysis.hydrology.isWater,
+    spawns: analysis.spawns,
+  };
+  const simContext = buildSimContext(simTerrain, bakeHash);
 
   report?.({ phase: "ready", fraction: 1, detail: "ready" });
   return {

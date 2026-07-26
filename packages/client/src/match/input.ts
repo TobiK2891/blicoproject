@@ -142,6 +142,16 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
         opts.onSelectionChange();
         return;
       }
+      if (e.code === "KeyB") {
+        // Found a settlement with the lowest-id selected unit. Whether it is ALLOWED — standing
+        // still, clear of other settlements, on suitable ground — is the simulation's decision,
+        // and duplicating those rules here would be two answers that could disagree.
+        const own = ownUnits().filter((u) => selection.has(u.id));
+        if (own.length > 0) {
+          match.submit({ type: "foundSettlement", owner: localSlot, unitId: own[0]!.id });
+        }
+        return;
+      }
       if (e.code === "KeyP") {
         // One key toggles, because the two commands are mutually exclusive by definition.
         // Whether it is ALLOWED is the simulation's decision — the cooldown and the

@@ -1,42 +1,50 @@
 /**
  * One simulation tick.
  *
- * Pure: it takes a state and returns a new one, never mutating its input. Containers are
- * shallow-cloned once and elements are copied on write, so an unchanged unit costs a
+ * Pure with respect to `state`: it takes one and returns a new one, never mutating its input.
+ * Containers are shallow-cloned once and elements copied on write, so an unchanged unit costs a
  * reference and an idle match allocates almost nothing.
+ *
+ * `runtime` is the one mutable argument, and only in one way: its derived terrain is brought
+ * back in line with the state's settlements on entry. That is a self-heal, not a side effect —
+ * a stale terrain would desync silently, one peer pathing over a levelled saddle another still
+ * thinks is a cliff.
  */
 
-import { PATH_EXPANSIONS_PER_TICK } from "../config";
-import type { SimContext } from "../context";
+import { PATH_EXPANSIONS_PER_TICK, SETTLEMENTS_PER_TICK } from "../config";
 import { applyCommand } from "../commands/apply";
 import { validateCommand, type TickBudget } from "../commands/validate";
 import type { Command } from "../commands/types";
-import type { PathScratch } from "../path/astar";
+import { syncTerrain, type SimRuntime } from "../runtime";
 import { Phase, UnitKind, type GameConfig, type GameState } from "../types";
 import { advanceAlongPath, separateUnits } from "./movement";
 
 /**
  * A rejected or notable event. Write-only: the resulting state and its checksum are
- * byte-identical whether or not a collector is passed, so a client can gather events for
- * the UI while the server ignores them and both still agree.
+ * byte-identical whether or not a collector is passed, so a client can gather events for the
+ * UI while the server ignores them and both still agree.
  */
 export type SimEvent =
   | { type: "commandRejected"; tick: number; owner: number; reason: string }
-  | { type: "orderIncomplete"; tick: number; owner: number; unitIds: readonly number[] };
+  | { type: "orderIncomplete"; tick: number; owner: number; unitIds: readonly number[] }
+  | { type: "settlementFounded"; tick: number; owner: number; x: number; z: number };
 
 export function step(
   state: GameState,
   commands: readonly Command[],
   config: GameConfig,
-  ctx: SimContext,
-  scratch: PathScratch,
+  runtime: SimRuntime,
   events?: SimEvent[],
 ): GameState {
   const tick = state.tick + 1;
 
-  // Tick numbers must stay aligned across peers even after the match has ended, or a
-  // late-joining spectator computes a checksum for a different tick than everyone else.
+  // Tick numbers must stay aligned across peers even after the match has ended, or a late
+  // spectator computes a checksum for a different tick than everyone else.
   if (state.phase === Phase.Ended) return { ...state, tick };
+
+  // Cheap insurance against a caller holding a terrain derived from a different settlement
+  // list — see `syncTerrain`.
+  syncTerrain(runtime, state);
 
   const next: GameState = {
     ...state,
@@ -45,26 +53,38 @@ export function step(
     units: state.units.slice(),
   };
 
-  const budget: TickBudget = { expansions: PATH_EXPANSIONS_PER_TICK };
+  const budget: TickBudget = {
+    expansions: PATH_EXPANSIONS_PER_TICK,
+    settlements: SETTLEMENTS_PER_TICK,
+  };
 
   // Commands are applied in the order the RELAY produced them — system first, then slots
   // ascending. `step` deliberately does not re-sort: a test asserts the relay's ordering
   // instead, so a relay bug fails loudly rather than being silently masked here.
   for (const command of commands) {
-    const plan = validateCommand(next, command, ctx, budget, scratch);
+    const plan = validateCommand(next, command, runtime, budget);
     if (!plan.ok) {
-      events?.push({
-        type: "commandRejected",
-        tick,
-        owner: command.owner,
-        reason: plan.reason,
-      });
+      events?.push({ type: "commandRejected", tick, owner: command.owner, reason: plan.reason });
       continue;
     }
     applyCommand(next, plan, { radius: config.stats[UnitKind.Settlers].radius });
+
+    if (plan.command.type === "foundSettlement" && plan.pad) {
+      // Rebuild immediately, in the same tick. A unit ordered later in this very tick has to
+      // path over the new ground — and every peer rebuilds at the same point in the same tick,
+      // which is what keeps it deterministic.
+      syncTerrain(runtime, next);
+      events?.push({
+        type: "settlementFounded",
+        tick,
+        owner: plan.command.owner,
+        x: plan.pad.x,
+        z: plan.pad.z,
+      });
+    }
     if (plan.complete === false && plan.command.type === "moveUnits") {
-      // The order was issued, but only reaches as far as it can. The UI decides whether
-      // to say so — it must not, for a target in unexplored terrain.
+      // The order was issued, but only reaches as far as it can. The UI decides whether to say
+      // so — it must not, for a target in unexplored terrain.
       events?.push({
         type: "orderIncomplete",
         tick,
@@ -81,10 +101,9 @@ export function step(
   // resume issued this tick lets the world move in the same tick.
   if (next.pause) return next;
 
-  // Movement, then separation. Vision stamping joins here once fog exists, and must come
-  // LAST: the position that gets stamped has to be the position that gets checksummed, or
-  // `explored` and `x`/`z` disagree by one tick and every desync investigation starts a
-  // tick behind where the divergence actually happened.
+  // Movement, then separation, then vision. Vision must come LAST: the position that gets
+  // stamped has to be the position that gets checksummed, or `explored` and `x`/`z` disagree by
+  // one tick and every desync investigation starts a tick behind the actual divergence.
   advanceAlongPath(next, config);
   separateUnits(next, config);
 

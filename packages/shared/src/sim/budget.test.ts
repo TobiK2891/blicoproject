@@ -19,6 +19,7 @@ import { SIM_VERSION } from "../version";
 import { checksumState } from "./checksum";
 import { DEFAULT_GAME_CONFIG } from "./config";
 import { buildSimContext, type SimContext } from "./context";
+import { runtimeFor } from "./runtime";
 import { createPathScratchFor, findPath, pathBudgetFor } from "./path/astar";
 import { snapToWalkable } from "./path/grid";
 import { toSnapshot } from "./snapshot";
@@ -61,7 +62,10 @@ function mazeContext(sizeKey: MapSizeKey): SimContext {
     { x: 3 * CELL_SIZE, z: 3 * CELL_SIZE },
     { x: (size - 4) * CELL_SIZE, z: (size - 4) * CELL_SIZE },
   ];
-  return buildSimContext({ size, cellSize: CELL_SIZE, seed: 7, field, walkable, spawns }, "d".repeat(64));
+  return buildSimContext(
+    { size, cellSize: CELL_SIZE, seed: 7, field, walkable, isWater: new Uint8Array(size * size), spawns },
+    "d".repeat(64),
+  );
 }
 
 /**
@@ -115,7 +119,10 @@ function scatteredContext(sizeKey: MapSizeKey): SimContext {
     { x: 3 * CELL_SIZE, z: 3 * CELL_SIZE },
     { x: (size - 4) * CELL_SIZE, z: (size - 4) * CELL_SIZE },
   ];
-  return buildSimContext({ size, cellSize: CELL_SIZE, seed: 7, field, walkable, spawns }, "c".repeat(64));
+  return buildSimContext(
+    { size, cellSize: CELL_SIZE, seed: 7, field, walkable, isWater: new Uint8Array(size * size), spawns },
+    "c".repeat(64),
+  );
 }
 
 interface PathMeasure {
@@ -190,6 +197,7 @@ function measure(sizeKey: MapSizeKey): Measured {
     1024;
 
   const scratch = createPathScratchFor(size);
+  const runtime = runtimeFor(ctx, scratch);
   // Two queries, because one number would mislead: the typical order is what a match pays
   // constantly and must have headroom; the pathological one is what bounds the worst tick.
   const scattered = scatteredContext(sizeKey);
@@ -213,10 +221,10 @@ function measure(sizeKey: MapSizeKey): Measured {
     { type: "moveUnits", owner: 0, unitIds: [1], x: ctx.spawns[1]!.x, z: ctx.spawns[1]!.z, queue: false },
     { type: "moveUnits", owner: 1, unitIds: [2], x: ctx.spawns[0]!.x, z: ctx.spawns[0]!.z, queue: false },
   ];
-  state = step(state, orders, DEFAULT_GAME_CONFIG, ctx, scratch);
+  state = step(state, orders, DEFAULT_GAME_CONFIG, runtime);
 
   const t2 = performance.now();
-  for (let k = 0; k < 1000; k++) state = step(state, [], DEFAULT_GAME_CONFIG, ctx, scratch);
+  for (let k = 0; k < 1000; k++) state = step(state, [], DEFAULT_GAME_CONFIG, runtime);
   const stepMsPer1000 = performance.now() - t2;
 
   const t3 = performance.now();

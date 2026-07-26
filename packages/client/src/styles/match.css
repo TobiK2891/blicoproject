@@ -107,6 +107,39 @@
   text-align: center;
 }
 
+.hud-actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.35rem;
+  margin-top: 0.4rem;
+}
+
+/*
+ * Duplicated from `.ed-chip` rather than shared, deliberately and temporarily. The clean move is
+ * a `styles/controls.css` with `.ui-*` classes used by both — but the editor's markup lives in a
+ * 670-line component that is already over the size rule, and pulling it apart belongs with that
+ * split rather than with this feature. Recorded as a follow-up, not forgotten.
+ */
+.hud-button {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.25rem 0.6rem;
+  cursor: pointer;
+}
+
+.hud-button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.hud-button:disabled {
+  color: var(--text-muted);
+  cursor: default;
+  opacity: 0.6;
+}
+
 .hud-toast {
   border-color: color-mix(in srgb, var(--warning) 60%, var(--border));
   animation: hud-toast-in 140ms ease-out;
