@@ -24,7 +24,7 @@
  */
 
 import { Biome } from "../../terrain/biome";
-import { FISHING_LAND_REACH, TREE_REACH, ZONE_RADIUS } from "../config";
+import { FIELD_CLEARANCE, FISHING_LAND_REACH, TREE_REACH, ZONE_RADIUS } from "../config";
 import type { SimContext } from "../context";
 import { treeWithin, type TreeIndex } from "./trees";
 import { navOf, zoneCellSizeOf } from "./grid";
@@ -111,9 +111,11 @@ export function groundAllows(
       // grid, because walkability is a nav-grid fact.
       return ctx.isWater[cell] === 1 && landWithin(ctx, nav.i, nav.j, FISHING_LAND_REACH);
     case ZoneKind.Agriculture:
-      // A field needs open ground: the same tree test as foraging, negated. Trees are not cleared by
-      // ploughing — the player fells them first, which is what connects the two zone kinds.
-      return isFertile(biome) && !treeWithin(ctx, trees, x, z, TREE_REACH, planted);
+      // A field needs open ground: the same tree test as foraging, negated — and at a SHORTER reach, so a
+      // trunk one cell away refuses the ground but one two cells away does not. Trees are not cleared by
+      // ploughing: the player fells them first, which is what connects the two zone kinds, and the shorter
+      // reach is what makes that felling enough. See `FIELD_CLEARANCE`.
+      return isFertile(biome) && !treeWithin(ctx, trees, x, z, FIELD_CLEARANCE, planted);
     case ZoneKind.Meadow:
       return isSteppe(biome);
     default:

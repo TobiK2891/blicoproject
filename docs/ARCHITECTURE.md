@@ -296,15 +296,20 @@ kinds, six kinds of work zone, nine jobs.
 - **A managed wood is two zones on one patch of ground.** Planting is a LAYER, not a land use, so a
   Reforestation zone may sit on a Deforestation zone (or foraging ground, or pasture) and the two
   sustain each other: the forester replants what the lumberjack takes. Everything else stays
-  exclusive; a field is the one refusal, because its own rule forbids a tree within 20 m.
+  exclusive; a field is the one refusal, because its own rule forbids a trunk within 16 m.
   ([ADR 0030](adr/0030-zones-are-brushed-cell-sets.md))
 - **The tree that vanishes is the one nearest the store**, and the worker is standing at it. That is
   affordable only because felled trees are a SET (`state.felled`) rather than a count: with a count,
   the felling order would be load-bearing and building a nearer store would move existing stumps.
-- **Gathering is capped by area**: one forager per 100 zone cells, one fisher per 50. Foraging
-  and fishing draw on a stock nothing models, so the cap is what makes more food mean more
-  ground rather than more families in one place.
-  ([ADR 0030](adr/0030-zones-are-brushed-cell-sets.md))
+- **Gathering is capped by area, pooled per settlement**: one forager per 100 zone cells, one fisher
+  per 50, counted across every zone of the kind rather than one zone at a time. Foraging and fishing
+  draw on a stock nothing models, so the cap is what makes more food mean more ground; pooling is
+  what stops a lakeshore painted in three strokes supporting fewer fishers than the same water
+  painted in one. ([ADR 0030](adr/0030-zones-are-brushed-cell-sets.md))
+- **A figure stands where the work is.** A good is set down at the edge of a building rather than in
+  the middle of its floor, a lumberjack stands 1.2 m from the trunk it is felling — asked of the
+  simulation's own `nextFelling`, so it is the tree that actually goes — and a forester kneels where
+  the sapling will be. ([ADR 0027](adr/0027-workers-are-not-units.md))
 - **Buildings take the ground as they find it.** A settlement's pad remains the only runtime
   elevation change, and every rule tests the circle enclosing the footprint — so rotation
   provably cannot change an outcome and `shared/sim` needs no trigonometry.

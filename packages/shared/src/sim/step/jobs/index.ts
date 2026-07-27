@@ -98,3 +98,6 @@ function advancePhase(
 }
 
 export { carryAmount } from "./bakery";
+// The renderer needs this one: a figure has to stand at the tree that vanishes, and the only way for that
+// to be true rather than nearly true is for both sides to ask the same function.
+export { workSpotOf } from "./where";

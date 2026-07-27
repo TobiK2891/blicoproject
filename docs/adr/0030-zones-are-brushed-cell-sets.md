@@ -55,7 +55,7 @@ Planting is something done TO ground already in use, and the case that makes it 
 managed wood: a Deforestation zone and a Reforestation zone on the same cells, a lumberjack
 felling and a forester replanting, sustaining itself. Forcing them apart made that impossible to
 express, so a nursery may share with any kind whose own rules do not contradict a tree standing
-there — everything except a field (whose rule is "no tree within 20 m"), water, and another
+there — everything except a field (whose rule is "no trunk within 16 m"), water, and another
 nursery (one tree per cell is the density cap). `mayShare` is the table, and it is symmetric so
 the answer cannot depend on which kind the player brushed first.
 
@@ -83,8 +83,13 @@ one touched. Absorbing several would have to reconcile whatever they each hold, 
 same-kind zones adjacent costs nothing. "Touching" is asked on the stroke's OWN layer, so a nursery
 merges with a nursery and never tries to extend the wood underneath it.
 
-**A gathering zone holds one worker per fixed area** — a forager per 100 cells, a fisher per
-50 (`CELLS_PER_WORKER`). Foraging and fishing draw on a stock the ground replenishes and the
+**Gathering GROUND holds one worker per fixed area** — a forager per 100 cells, a fisher per 50
+(`CELLS_PER_WORKER`), counted across every zone of the kind the settlement owns rather than one
+zone at a time. Per zone was wrong for the case the rule matters most in: a fishing zone is water
+within reach of a bank, so a lakeshore comes out as several disconnected strips whatever the player
+intended, and three 40-cell strips supported nobody while one 120-cell strip supported two — same
+water, same walk. Pooling can only ever be more permissive, because `floor(a + b) >= floor(a) +
+floor(b)`; what it stops is throwing every remainder away. Foraging and fishing draw on a stock the ground replenishes and the
 simulation does not model, so without a limit the optimal play is one small zone with twenty
 families in it. The cap makes AREA the input: more food means more ground, which means
 brushing more of the map and defending it.
@@ -94,9 +99,20 @@ bounded by the trees actually there, and a field by its own ripening clock. A pa
 unbounded and left so deliberately, because wool buys families and a second limit on
 population growth would compound with the housing one.
 
-It is a **floor**, not a rounded-up minimum: "one per 100 cells" is a density, and a 99-cell
-zone that supported one worker would break it. So a foraging zone smaller than an 80 m square
-supports nobody, which the panel says out loud so it reads as a rule rather than a bug.
+It is a **floor**, not a rounded-up minimum: "one per 100 cells" is a density, and 99 cells that
+supported one worker would break it. So a settlement with less than an 80 m square of foraging
+ground supports nobody on it, which the panel says out loud — and says settlement-wide, because a
+row claiming "1 of 1" beside a zone that would still accept a worker is the panel and the
+simulation disagreeing where the player looks for the rule.
+
+**A field needs 16 m from the nearest trunk, where foraging needs a tree within 20 m.** One constant
+served both, on the grounds that two could leave ground qualifying as both or as neither. Half that
+risk is real: `FIELD_CLEARANCE <= TREE_REACH` leaves a band that is wooded AND ploughable, which is
+a choice offered to the player, while the other order would leave a band that is neither and refuse
+everything for a reason nothing states. So they may differ in one direction only and a test asserts
+it. 20 m for a field was unbuildable in practice — at 13 m natural spacing a single trunk two cells
+beyond the clearing refused the whole strip, and the player had already felled everything they could
+see.
 
 ## Consequences
 

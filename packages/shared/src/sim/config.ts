@@ -124,17 +124,33 @@ export const SETTLEMENT_SIGHT = 2 * ZONE_RADIUS;
 /* ------------------------------------------------------------------ zones */
 
 /**
- * How close a canonical tree must be for a cell to count as wooded, in metres.
- *
- * Read by TWO rules with opposite signs — a foraging cell needs a tree this close, a field needs none
- * — which is exactly why it is one constant. Two numbers would let a strip of ground qualify as both
- * or as neither, and the player would have no way to tell which rule was wrong.
+ * How close a canonical tree must be for a cell to count as WOODED, in metres.
  *
  * 20 m is a little over one cell, so "wooded" means the cell itself or its immediate neighbours hold
  * a trunk. Trees stand ~13 m apart at full density, so a genuine forest cell always passes and a
  * clearing genuinely fails.
  */
 export const TREE_REACH = 20;
+
+/**
+ * How much room a field needs from the nearest trunk, in metres.
+ *
+ * One constant served both rules at first, on the grounds that a foraging cell needs a tree close and a
+ * field needs none, so two numbers could leave ground that qualifies as both or as neither. Half of that
+ * risk is real and half is not, and the difference is the DIRECTION:
+ *
+ * - `FIELD_CLEARANCE <= TREE_REACH` — ground with a tree between the two counts as wooded AND ploughable.
+ *   That is a choice offered to the player, not a hole.
+ * - `FIELD_CLEARANCE > TREE_REACH` would leave a band that is NEITHER, which is a rule with a hole in it
+ *   and no way for a player to see why the ground refuses everything.
+ *
+ * So the two may differ in one direction only, and `zones.test.ts` asserts it rather than trusting this
+ * comment. 20 m for a field was too strict to build a farm with: at 13 m natural spacing a single missed
+ * trunk two cells away refused the whole strip, and the player had already felled everything they could
+ * see. 16 m is exactly one nav cell — a field refuses a trunk in its own cell or the one next door, and
+ * nothing further out.
+ */
+export const FIELD_CLEARANCE = 16;
 
 /**
  * How far from water a fisher may stand, in metres.

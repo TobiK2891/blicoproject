@@ -611,8 +611,15 @@ function ctxSize(state: GameState): number {
  * Re-baselined at `SIM_VERSION` 11, when zones learned to layer and felled trees became a set. The nursery
  * now sits ON the felling zone, so the digest covers the two-layer owner map as well: a peer that still held
  * zones strictly exclusive would refuse that stroke and diverge at tick 1 945 rather than somewhere later.
+ *
+ * Re-baselined at `SIM_VERSION` 12 for a reason worth being precise about, because it is the one case this
+ * mechanism cannot see. Two VALIDITY rules changed — a field's clearance from a trunk, and a worker cap that
+ * now pools a settlement's zones of a kind — and the digest did not move: the script paints a field far from
+ * the wood and never approaches a cap, so both versions accept exactly the same commands. It moved only
+ * because `SIM_VERSION` is itself hashed. A quiet digest is therefore not evidence that nothing changed;
+ * what covers those two rules is a named test each, in `zones.test.ts` and `jobs.test.ts`.
  */
-const GOLDEN_CHECKSUM = "dc55befe";
+const GOLDEN_CHECKSUM = "7db703e1";
 
 describe("pause rules", () => {
   const ctx = fixtureContext();

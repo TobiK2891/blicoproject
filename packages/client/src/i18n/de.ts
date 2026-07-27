@@ -391,7 +391,7 @@ export const de: Dictionary = {
       stage1: "Gesät und wächst",
       stage2: "Reif — kann geerntet werden",
       workers: "{count} bei der Arbeit",
-      workersOf: "{workers} von {cap} bei der Arbeit",
+      workersOf: "{workers} von {cap} bei der Arbeit, siedlungsweit",
       empty: "Noch keine Zonen — mal eine, damit eine Familie etwas zu tun hat",
       foraging: "Sammeln",
       deforestation: "Holzschlag",

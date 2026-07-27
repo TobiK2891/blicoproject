@@ -728,7 +728,10 @@ describe("wood is renewable", () => {
     // lumberjack could eat it, and a replanted wood would still be a field site.
     const { runtime, state } = settled(fixture(() => 0));
     const core = coreCell(state);
-    const field = { i: core.i + 4, j: core.j + 4, w: 2, h: 2 };
+    // One cell, and the tree goes in it. A field's clearance is 16 m — two zone cells — so a wider rect
+    // would have corners the tree does not reach, and the stroke would paint those and pass. What is being
+    // asserted here is that a planted trunk changes what its own ground is FOR, not what the reach is.
+    const field = { i: core.i + 4, j: core.j + 4, w: 1, h: 1 };
 
     // Bare ground: a field is legal here and foraging is not.
     let current = run(state, runtime, [paint(ZoneKind.Agriculture, [field])]);
@@ -740,7 +743,7 @@ describe("wood is renewable", () => {
 
     // Plant a tree in the middle of it, by hand — what a forester would take a cycle to do.
     const span = zoneSizeOf(runtime.ctx.size);
-    current = { ...current, planted: [(field.j + 1) * span + field.i + 1] };
+    current = { ...current, planted: [field.j * span + field.i] };
 
     // Now the field is refused and foraging is allowed. Same ground, same rules, one tree.
     expect(reasonOf(current, runtime, [paint(ZoneKind.Agriculture, [field])]).reason).toBe(
@@ -752,7 +755,7 @@ describe("wood is renewable", () => {
   });
 });
 
-describe("a gathering zone holds one worker per fixed area", () => {
+describe("gathering ground holds one worker per fixed area", () => {
   /** A settlement with a foraging zone of exactly `cells` cells, and families to spare. */
   function withForaging(w: number, h: number) {
     const { runtime, state } = settled();
@@ -804,6 +807,34 @@ describe("a gathering zone holds one worker per fixed area", () => {
     let current = run(state, runtime, [assign(1, JobKind.Forager, zoneId)]);
     current = run(current, runtime, [assign(1, JobKind.None)]);
     expect(reasonOf(current, runtime, [assign(2, JobKind.Forager, zoneId)]).reason).toBeNull();
+  });
+
+  it("counts every zone of the kind together, not one at a time", () => {
+    // Two 60-cell strips: neither supports a forager on its own, and together they support one. This is the
+    // fishing case in miniature — a fishing zone is water within reach of a bank, so a lakeshore comes out as
+    // several disconnected strips whatever the player intended, and a rule that threw away every remainder
+    // made the same water support fewer fishers for having been painted in more than one stroke.
+    const { runtime, state } = settled();
+    const core = coreCell(state);
+    let current = run(state, runtime, [
+      paint(ZoneKind.Foraging, [{ i: core.i + 8, j: core.j, w: 10, h: 6 }]),
+    ]);
+    current = run(current, runtime, [
+      paint(ZoneKind.Foraging, [{ i: core.i + 8, j: core.j + 8, w: 10, h: 6 }]),
+    ]);
+    // Two zones, not one extended: the gap between them is what makes this the pooling case.
+    expect(current.zones).toHaveLength(2);
+    expect(current.zones[0]!.cells).toHaveLength(60);
+    expect(current.zones[1]!.cells).toHaveLength(60);
+
+    const first = current.zones[0]!.id;
+    const second = current.zones[1]!.id;
+    expect(reasonOf(current, runtime, [assign(1, JobKind.Forager, first)]).reason).toBeNull();
+    // And the pool is then full, so the OTHER zone refuses — which per-zone counting could never do.
+    const staffed = run(current, runtime, [assign(1, JobKind.Forager, first)]);
+    expect(reasonOf(staffed, runtime, [assign(2, JobKind.Forager, second)]).reason).toBe(
+      "zone-crowded",
+    );
   });
 
   it("does not cap the four kinds that are bounded by something else", () => {

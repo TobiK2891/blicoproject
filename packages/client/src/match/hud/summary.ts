@@ -14,7 +14,8 @@ import {
   growsCrop,
   plantsTrees,
   plantedOn,
-  workerCapOf,
+  kindCrowding,
+  NO_FAMILY,
   treesLeft,
   familyProblem,
   settlersProblem,
@@ -191,9 +192,18 @@ export function zoneRows(
   const felled = new Set(state.felled);
   for (const zone of state.zones) {
     if (zone.settlementId !== settlement.id) continue;
-    let workers = 0;
-    for (const family of state.families) if (family.zoneId === zone.id) workers++;
-    const cap = workerCapOf(zone.kind, zone.cells.length);
+    // Two different questions, and which one the row answers depends on whether the kind is capped.
+    //
+    // Uncapped: the families on THIS zone, which is all the row is about. Capped: the settlement's whole
+    // holding of the kind, because that is the number the validator refuses on (`kindCrowding`) — a row
+    // reading "1 of 1" beside a zone that will still accept a fisher, because the pool has room, is the
+    // panel and the simulation disagreeing in the one place the player looks for the rule.
+    const pooled = kindCrowding(state, settlement.id, zone.kind, NO_FAMILY);
+    let workers = pooled.cap === Infinity ? 0 : pooled.workers;
+    if (pooled.cap === Infinity) {
+      for (const family of state.families) if (family.zoneId === zone.id) workers++;
+    }
+    const cap = pooled.cap;
     rows.push({
       id: zone.id,
       kind: zone.kind,

@@ -12,7 +12,7 @@ import { Biome } from "../terrain/biome";
 import { CELL_SIZE, createHeightfield } from "../terrain/field";
 import { MAX_ZONE_CELLS, MAX_ZONE_RECTS_PER_COMMAND } from "../protocol/limits";
 import { buildSimContext, type SimContext, type SimTerrain } from "./context";
-import { DEFAULT_GAME_CONFIG, ZONE_RADIUS } from "./config";
+import { DEFAULT_GAME_CONFIG, FIELD_CLEARANCE, TREE_REACH, ZONE_RADIUS } from "./config";
 import { runtimeFor } from "./runtime";
 import { fromSnapshot, toSnapshot } from "./snapshot";
 import { checksumState } from "./checksum";
@@ -22,6 +22,7 @@ import { step, type SimEvent } from "./step/step";
 import { NO_ZONE, zoneMapFor } from "./zones/overlap";
 import { ZoneKind } from "./zones/types";
 import { ZONE_SUBDIV, zoneSizeOf } from "./zones/grid";
+import { createTreeIndex, treeWithin } from "./zones/trees";
 import type { Command, RejectReason, ZoneRect } from "./commands/types";
 import { BuildingKind } from "./econ/buildings";
 import type { GameState } from "./types";
@@ -170,9 +171,8 @@ describe("what ground each zone kind accepts", () => {
     expect(tryKind(bald, ZoneKind.Foraging)).toBe("no-zonable-cells");
   });
 
-  it("needs NO tree in reach for a field — exactly the opposite of foraging", () => {
-    // The pair that makes one shared reach constant load-bearing: on identical ground, one kind
-    // takes it and the other must not.
+  it("needs NO tree in reach for a field — the opposite sign of foraging", () => {
+    // On identical ground, one kind takes it and the other must not.
     const wooded = fixture({ biomeAt: () => Biome.Forest, densityAt: () => 255 });
     expect(tryKind(wooded, ZoneKind.Foraging)).toBeNull();
     expect(tryKind(wooded, ZoneKind.Agriculture)).toBe("no-zonable-cells");
@@ -180,6 +180,38 @@ describe("what ground each zone kind accepts", () => {
     const cleared = fixture({ biomeAt: () => Biome.Grass });
     expect(tryKind(cleared, ZoneKind.Agriculture)).toBeNull();
     expect(tryKind(cleared, ZoneKind.Foraging)).toBe("no-zonable-cells");
+  });
+
+  it("gives a field ground that foraging's reach would still have refused", () => {
+    // The content of the change, asserted as a difference rather than as a number. Somewhere along a
+    // treeline there is a band of cells with the nearest trunk between 16 m and 20 m away: under one
+    // constant that ground is ploughable and under the other it is not, and 20 m was too strict to build a
+    // farm with — a player who had felled everything in sight still could not sow, because a trunk two
+    // cells beyond the clearing refused the whole strip.
+    const ctx = fixture({ densityAt: (i) => (i >= 70 ? 255 : 0) });
+    const trees = createTreeIndex(ctx);
+    const step = CELL_SIZE / ZONE_SUBDIV;
+    const nothingPlanted = new Set<number>();
+    let band = 0;
+    for (let zi = 128; zi < 144; zi++) {
+      const x = zi * step;
+      const z = 100 * step;
+      const ploughable = !treeWithin(ctx, trees, x, z, FIELD_CLEARANCE, nothingPlanted);
+      const wooded = treeWithin(ctx, trees, x, z, TREE_REACH, nothingPlanted);
+      if (ploughable && wooded) band++;
+    }
+    expect(
+      band,
+      "some ground is ploughable at 16 m that foraging still counts as wooded",
+    ).toBeGreaterThan(0);
+  });
+
+  it("keeps a field's clearance no larger than foraging's reach", () => {
+    // The two reaches are allowed to differ, and only in this direction. Ground with a trunk BETWEEN them
+    // counts as wooded and as ploughable, which is a choice offered to the player; the other way round
+    // would leave a band of ground that is neither, refusing everything for a reason nothing states. The
+    // comment in `config.ts` promises a test asserts it, so here it is.
+    expect(FIELD_CLEARANCE).toBeLessThanOrEqual(TREE_REACH);
   });
 
   it("puts a fishing zone on water with a bank, and refuses dry ground", () => {

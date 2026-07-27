@@ -146,4 +146,4 @@ it passes.
 - ✅ Growth — per-family food upkeep, `buyFamily`, `buySettlers`, the centre upgrade
 - ⬜ Combat and victory conditions
 
-766 tests. Known gaps are listed at the end of `docs/ARCHITECTURE.md`.
+769 tests. Known gaps are listed at the end of `docs/ARCHITECTURE.md`.

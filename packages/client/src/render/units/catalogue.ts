@@ -38,10 +38,11 @@ export type CharacterActivity = "idle" | "walk" | "work";
  *
  * Two things here are not obvious and both come from the asset set's own notes:
  *
- * **The transporters walk with `Push_Loop`, not `Walk_Loop`.** The base animation library has
- * no carry clip, and `Push_Loop` is its only braced posture. Under `Walk_Loop` both arms swing
- * freely while a log or a sack rides a shoulder nobody is holding — which reads as a bug rather
- * than as a limitation. `Push_Loop` leads the clip list in both those GLBs for this reason.
+ * **Everybody walks with `Walk_Loop`, transporters included.** The two carrying GLBs also have
+ * `Push_Loop`, which is the library's only braced posture and was used here on the theory that a
+ * free-swinging arm under a shouldered log reads as a bug. Seen in motion it is the other way
+ * round: a push has a cart in it, so a figure pushing nothing crosses the map leaning into thin
+ * air, which is a stranger picture than the arm. Walking with a load is the smaller lie.
  *
  * **The work clips are stand-ins.** `Sword_Attack` is the axe chop, the scythe sweep and the
  * fishing cast; `Fixing_Kneeling` is hoeing. None were authored for these tools, so a tool will
@@ -56,8 +57,8 @@ const CLIPS: Record<CharacterRole, Record<CharacterActivity, string>> = {
   Lumberjack: { idle: "Idle_Loop", walk: "Walk_Loop", work: "Sword_Attack" },
   Sower: { idle: "Idle_Loop", walk: "Walk_Loop", work: "Fixing_Kneeling" },
   Harvester: { idle: "Idle_Loop", walk: "Walk_Loop", work: "Sword_Attack" },
-  GoodTransporter: { idle: "Idle_Loop", walk: "Push_Loop", work: "PickUp_Table" },
-  LumberjackTransporter: { idle: "Idle_Loop", walk: "Push_Loop", work: "PickUp_Table" },
+  GoodTransporter: { idle: "Idle_Loop", walk: "Walk_Loop", work: "PickUp_Table" },
+  LumberjackTransporter: { idle: "Idle_Loop", walk: "Walk_Loop", work: "PickUp_Table" },
 };
 
 /** The clip a role plays for an activity. Every role has all three; a test asserts it. */

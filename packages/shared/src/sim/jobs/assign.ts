@@ -30,6 +30,7 @@ import type { SimRuntime } from "../runtime";
 import type { Building, GameState, Zone } from "../types";
 import type { SimContext } from "../context";
 import { zoneCellSize, zoneSize } from "../zones/grid";
+import { workerCapOf, type ZoneKindId } from "../zones/types";
 
 /** Rings of neighbouring nodes to search when a point is not itself on walkable ground. */
 const SNAP_RINGS = 6;
@@ -205,6 +206,51 @@ export function workersOnZone(state: GameState, zoneId: number, exceptId: number
     count++;
   }
   return count;
+}
+
+/**
+ * `exceptId` for "count everybody". Named rather than a bare 0 at each call site, because family ids start
+ * at 1 and "exclude family 0" otherwise reads like a bug.
+ */
+export const NO_FAMILY = 0;
+
+/**
+ * How many families may work one KIND of ground in a settlement, and how many already do.
+ *
+ * ## Why the cap is pooled and not per zone
+ *
+ * A fishing zone is water within reach of a bank, so a lakeshore does not come out as one area — it comes
+ * out as several disconnected strips, and a river as two. Per zone, three 40-cell strips supported nobody at
+ * all while one 120-cell strip supported two, for the same water and the same walk. The rule is about AREA,
+ * and area does not care how many strokes it took to paint.
+ *
+ * Pooling is never stricter than the per-zone rule was, because `floor(a + b) >= floor(a) + floor(b)`. It
+ * only stops throwing the remainders away.
+ *
+ * Per SETTLEMENT rather than per player: the zones are the settlement's, the families live in it, and a
+ * second settlement's water is a second walk. Uncapped kinds return `Infinity` and never crowd.
+ */
+export function kindCrowding(
+  state: GameState,
+  settlementId: number,
+  kind: ZoneKindId,
+  /** The family being assigned, excluded so re-issuing its own job is not refused by its own presence. */
+  exceptId: number,
+): { workers: number; cap: number } {
+  let cells = 0;
+  const zones = new Set<number>();
+  for (const zone of state.zones) {
+    if (zone.settlementId !== settlementId || zone.kind !== kind) continue;
+    cells += zone.cells.length;
+    zones.add(zone.id);
+  }
+  let workers = 0;
+  for (const family of state.families) {
+    if (family.id === exceptId || family.job === JobKind.None) continue;
+    if (!zones.has(family.zoneId)) continue;
+    workers++;
+  }
+  return { workers, cap: workerCapOf(kind, cells) };
 }
 
 /**

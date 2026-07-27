@@ -23,7 +23,7 @@ import type { Selection } from "./selection";
 import type { Minimap, MinimapDot } from "./minimap/minimapCanvas";
 import type { BitmapSource } from "./minimap/terrainBitmap";
 import { screenToGround } from "../render/core/coords";
-import { WorkerFigures } from "./workers";
+import { WorkerFigures } from "./workers/figures";
 
 export interface FrameDeps {
   view: MatchView;

@@ -11,14 +11,14 @@ import { JOB_KEYS, JobKind, type JobId } from "../econ/goods";
 import { BuildingKind, HOUSING } from "../econ/buildings";
 import { Control, type GameState, type PlayerState } from "../types";
 import { CARRYING_NONE, Stall, WorkPhase } from "../jobs/types";
-import { JOB_ZONE, workerCapOf } from "../zones/types";
+import { JOB_ZONE } from "../zones/types";
 import {
   legTicksBetween,
   pickWorkCell,
   storeForJob,
   buildingById,
   takenCells,
-  workersOnZone,
+  kindCrowding,
   zoneById,
 } from "../jobs/assign";
 import { zoneCellAt, zoneCellWorld } from "../zones/grid";
@@ -68,12 +68,12 @@ export function jobProblem(
     if (!zone || zone.settlementId !== family.settlementId) return "no-such-zone";
     if (zone.kind !== needsZone) return "wrong-zone-kind";
     if (zone.cells.length === 0) return "no-such-zone";
-    // Gathering zones hold one worker per fixed area — see `CELLS_PER_WORKER` for why only those two.
-    // The family being assigned is excluded from the count, so re-issuing the same job to the same zone
-    // restarts its cycle rather than being refused by its own presence.
-    if (workersOnZone(state, zone.id, family.id) >= workerCapOf(zone.kind, zone.cells.length)) {
-      return "zone-crowded";
-    }
+    // Gathering ground holds one worker per fixed area — see `CELLS_PER_WORKER` for why only those two
+    // kinds, and `kindCrowding` for why the area is the settlement's whole holding of the kind rather than
+    // this one zone. Asking per zone made a shoreline painted in three strokes support fewer fishers than
+    // the same water painted in one.
+    const crowding = kindCrowding(state, family.settlementId, needsZone, family.id);
+    if (crowding.workers >= crowding.cap) return "zone-crowded";
     return null;
   }
 

@@ -413,7 +413,7 @@ export const en = {
       stage1: "Sown and growing",
       stage2: "Ripe — ready to reap",
       workers: "{count} working",
-      workersOf: "{workers} of {cap} working",
+      workersOf: "{workers} of {cap} working, settlement-wide",
       empty: "No zones yet — paint one to give a family somewhere to work",
       foraging: "Foraging",
       deforestation: "Felling",

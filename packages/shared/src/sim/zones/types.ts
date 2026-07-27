@@ -179,7 +179,7 @@ export function workerCapOf(kind: ZoneKindId, cells: number): number {
  * | Deforestation | yes | the managed wood this exists for |
  * | Foraging | yes | foraging needs a tree within reach; planting provides one |
  * | Meadow | yes | pasture with standing timber is a real thing, and neither rule excludes the other |
- * | Agriculture | **no** | a field's own rule is "no tree within 20 m", so this would contradict itself |
+ * | Agriculture | **no** | a field's own rule is "no trunk within `FIELD_CLEARANCE`", so this would contradict itself |
  * | Fishing | **no** | water. A nursery's ground rule already refuses it; stated so the table is total |
  * | Reforestation | **no** | one tree per cell is the density cap (ADR 0028) |
  *

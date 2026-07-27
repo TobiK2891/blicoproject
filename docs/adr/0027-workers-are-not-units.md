@@ -33,7 +33,7 @@ The consequences, all deliberate:
 | **No pathfinding per tick** | ONE `findPath` at assignment, which yields a DURATION rather than a route. Both endpoints are fixed for the cycle, so the query is genuinely stable — unlike `Unit.path`, whose start moves. |
 | **No vision** | A settled player therefore has NO moving vision sources at all: the settler party is consumed by the founding, and workers are not units. That is what makes a 500 m settlement vision disc affordable — it is stamped once and then skipped. |
 | **Not clickable** | A family is addressed through its settlement's panel, which is where its job is set anyway. Picking 320 figures would also mean 320 hit volumes. |
-| **The figure is a rendering concern** | `match/workers.ts` re-derives the walked route from the stored endpoints and interpolates along it. Client-side, cached per family and direction, thrown away when the assignment changes. |
+| **The figure is a rendering concern** | `match/workers/` re-derives the walked route from the stored endpoints and interpolates along it. Client-side, cached per family and direction, thrown away when the assignment changes. |
 
 **One figure per family, where a settler party draws three.** A party is fifteen figures
 because everybody is travelling; a working family sends one person out and the rest are
@@ -51,6 +51,25 @@ numbers. `haulPhaseTicks` is now exported from `step/construction.ts` and the re
 divides by it, so the animation and the phase advance cannot disagree about how long the
 walk is. Two clocks for one motion is the defect; one clock, owned by the simulation, is
 the rule.
+
+**A figure stands at the thing it is working on, and at the EDGE of a building.** Three placements
+that all used to be a centre, and all three read as a bug rather than as an abstraction:
+
+| | was | is |
+| --- | --- | --- |
+| Delivering a good | the building's centre, so the figure stood inside the model | the circumscribed circle's edge (ADR 0029) facing the way it came |
+| Felling | the middle of the 8 m work cell, up to 5.6 m from the tree that vanished | 1.2 m from the trunk `nextFelling` chose, facing it |
+| Planting | the middle of the cell | at the point the sapling will occupy |
+
+The felling one is only expressible because the tree is derivable: `workSpotOf` asks the simulation's
+own `nextFelling` restricted to the family's cell, so the tree the figure walks to is the tree the
+simulation takes rather than a guess that happens to agree. A guess would need maintaining by hand
+and would drift the first time either side changed.
+
+And a leg with no length is not a walk: every family lives in the Camp until it is upgraded, so a
+builder fetching wood from its own home has both ends of the outbound leg at the same door. Drawing
+it as a walk sent the figure through the middle of the building and, once that was fixed, played a
+walk cycle on the spot like a treadmill. It stands idle instead, which is what it is doing.
 
 ## Consequences
 

@@ -49,12 +49,19 @@ export const TRANSPORT_VERSION = 1;
  *     felling zone and a nursery on the same cells. Felled trees moved from a per-zone count into
  *     `state.felled`, which let the tree that goes be the one nearest the store rather than the next in the
  *     generator's order; `Zone.count` is gone. Workers on one zone no longer share a work cell.
+ * 12 — two rule changes with no new state: a field needs 16 m from the nearest trunk rather than 20, and the
+ *     worker cap on gathering ground counts every zone of the kind in the settlement together instead of one
+ *     zone at a time. Both change which commands a peer accepts, so both have to move this number.
  *
- * Each bump was forced by `determinism.test.ts` refusing its committed golden digest, which
- * is the only thing in the codebase that enforces ADR 0012's rule that this number must move
- * when behaviour does.
+ * Bumps 2–11 were each forced by `determinism.test.ts` refusing its committed golden digest, which is the
+ * only thing in the codebase that enforces ADR 0012's rule that this number must move when behaviour does.
+ * 12 is the case that mechanism cannot catch and the rule still covers: a VALIDITY change. The golden script
+ * paints its field far from the wood and never approaches a worker cap, so both rule sets accept exactly the
+ * same commands and the run's digest was identical under both — it changed only because this number is
+ * hashed into it. Two peers on 11 and 12 would nonetheless disagree about whether a field may be brushed,
+ * which is precisely what this number exists to prevent. A quiet digest is not evidence that nothing changed.
  */
-export const SIM_VERSION = 11;
+export const SIM_VERSION = 12;
 
 /**
  * Map recipe and bake format compatibility. Gates whether a stored map can be
