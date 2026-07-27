@@ -16,6 +16,23 @@ export const TINTED_MATERIAL = "GrayLight";
 export const NEUTRAL_MATERIAL = "GrayDark";
 
 /**
+ * A material's palette name, with an exporter's dedup suffix removed.
+ *
+ * glTF exporters append `.001`, `.013` and so on when two materials would otherwise share a name, and
+ * the Explorer arrived carrying `GrayDark.013` / `GrayLight.011`. Since both layers bind by NAME —
+ * "is this the dark half of the palette?" — an unstripped suffix does not fail loudly. It fails
+ * quietly and completely: every surface misses the neutral branch, so the figure's boots, hair and
+ * belt come out in the player colour along with its tunic and the two-tone split the whole set is
+ * built on disappears.
+ *
+ * Anchored at the END and digits only, so a future `GrayLightBlue` is still a third material and
+ * still reads as one rather than being silently folded into the palette.
+ */
+export function paletteName(name: string): string {
+  return name.replace(/\.\d+$/, "");
+}
+
+/**
  * How far the light material is pushed toward its owner's colour.
  *
  * At true metric scale a villager is 1.60 m and a hut 4 m, so both are small on screen and team

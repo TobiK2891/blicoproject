@@ -22,6 +22,8 @@ import { SettlerParties, type UnitView } from "./units/settlerParty";
 import { BuildingLayer, type BuildingView } from "./units/buildingLayer";
 import { fitToGround } from "./units/groundFit";
 import { ZoneOverlay, zoneColour, type ZoneCells } from "./units/zoneOverlay";
+import { CropLayer, type CropField } from "./units/cropLayer";
+import { SheepLayer, type Pasture } from "./units/sheepLayer";
 import { FogMask, FOG_DIM, FOG_MASK_COLOUR } from "./fog/fogMask";
 import { patchFogMaterial } from "./fog/fogShader";
 import { OrderMarkers, SelectionRings, type OrderMarker } from "./units/groundMarkers";
@@ -75,6 +77,8 @@ export class MatchView {
   private readonly parties = new SettlerParties();
   private readonly rings: SelectionRings;
   private readonly zoneLayer: ZoneOverlay;
+  private readonly crops: CropLayer;
+  private readonly sheep: SheepLayer;
   private readonly orders: OrderMarkers;
   /**
    * The one ground sampler for the whole match — see the class header for what it samples and why.
@@ -141,6 +145,24 @@ export class MatchView {
       patchWorldMaterial: (material, role) => patchFogMaterial(material, this.fog, role),
     });
 
+    this.crops = new CropLayer({
+      span: zoneSizeOf(opts.world.field.size),
+      cellSize: zoneCellSizeOf(opts.world.field.cellSize),
+      patchWorldMaterial: (material, role) => patchFogMaterial(material, this.fog, role),
+    });
+    this.sheep = new SheepLayer({
+      span: zoneSizeOf(opts.world.field.size),
+      cellSize: zoneCellSizeOf(opts.world.field.cellSize),
+      patchWorldMaterial: (material, role) => patchFogMaterial(material, this.fog, role),
+    });
+    // Fired and not awaited, like the rest of the asset loading: a field with no crop on it for the first
+    // second of a match is better than a match that waits for a crop. Both layers redraw themselves when
+    // their load lands, so nothing is lost if a stage or a flock was already set.
+    void this.crops.load();
+    void this.sheep.load();
+
+    this.terrain.scene.add(this.crops.group);
+    this.terrain.scene.add(this.sheep.group);
     this.terrain.scene.add(this.figures.group);
     this.terrain.scene.add(this.buildings.group);
     this.terrain.scene.add(this.rings.group);
@@ -224,6 +246,16 @@ export class MatchView {
    * there is one sampler in a match, and a zone tint seated on a second one would slice into hillsides
    * the buildings sit neatly on.
    */
+  /** The crop standing in every field. Called when a stage or a field's cells change. */
+  setCrops(fields: readonly CropField[]): void {
+    this.crops.set(fields, this.groundAt);
+  }
+
+  /** The flock on every pasture. Called when a pasture's staffing or cells change. */
+  setPastures(pastures: readonly Pasture[]): void {
+    this.sheep.set(pastures, this.groundAt);
+  }
+
   setZones(zones: readonly ZoneCells[]): void {
     this.zoneLayer.set(zones, this.groundAt);
   }
@@ -462,6 +494,8 @@ export class MatchView {
     this.orders.dispose();
     this.rings.dispose();
     this.zoneLayer.dispose();
+    this.crops.dispose();
+    this.sheep.dispose();
     this.buildings.dispose();
     this.figures.dispose();
     this.parties.dispose();

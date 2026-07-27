@@ -46,6 +46,8 @@ load-bearing — do not renumber.
 | [0029](0029-buildings-do-not-change-terrain.md) | Buildings do not change terrain; a footprint is validated as a circle | Accepted | 2026-07-27 |
 | [0030](0030-zones-are-brushed-cell-sets.md) | Zones are brushed cell sets on an 8 m grid; planting layers over them | Accepted | 2026-07-27 |
 | [0031](0031-goods-live-in-buildings.md) | Goods live in buildings; food is edible only from a warehouse | Accepted | 2026-07-27 |
+| [0032](0032-a-second-unit-kind.md) | An explorer is a second unit kind; the kind withholds founding | Accepted | 2026-07-27 |
+| [0033](0033-a-planted-tree-stores-its-age.md) | A planted tree stores its age, and growth becomes a rule | Accepted | 2026-07-27 |
 
 ## Reading order
 
@@ -66,6 +68,8 @@ New to the project? The decisions build on each other in roughly this order:
 13. **0027** why the people who work are not units, and what that buys
 14. **0030** what a work zone is, and the two grids it forced
 15. **0028** how a felled tree can be gone, and a planted one appear, without storing a forest
+16. **0033** what one integer per tree buys, and the ADR-0028 price it pays off
+17. **0032** what a second unit kind cost, and why a capability lives in the kind
 
 ## Relationship to the predecessor
 

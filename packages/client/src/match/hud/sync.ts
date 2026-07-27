@@ -30,16 +30,25 @@
 import {
   felledTrees,
   fellsTrees,
+  growsCrop,
+  FieldStage,
+  JobKind,
+  ZoneKind,
+  TICK_RATE,
+  TREE_GROW_TICKS,
   plantedByChunk,
   plantedOn,
   treeKey,
   plantedTreeAt,
   plantsTrees,
   treesOnCells,
+  type FieldStageId,
   type GameState,
   type Settlement,
 } from "@blico/shared";
 import type { MatchView } from "../../render/MatchView";
+import type { CropField } from "../../render/units/cropLayer";
+import type { Pasture } from "../../render/units/sheepLayer";
 import type { MatchDriver } from "../driver";
 import type { Placement } from "../placement";
 import {
@@ -62,6 +71,14 @@ export interface EconomySyncDeps {
   focus: () => Settlement | null;
 }
 
+/**
+ * Ticks between size updates for a growing tree — one second.
+ *
+ * A tree takes five minutes, so this is 300 steps: finer than anything the eye separates at any zoom, and
+ * coarse enough that the planted instance arrays are rebuilt once a second rather than twenty times.
+ */
+const GROWTH_STEP_TICKS = TICK_RATE;
+
 export class EconomySync {
   private readonly deps: EconomySyncDeps;
   private lastSettlement = "";
@@ -71,6 +88,9 @@ export class EconomySync {
   private lastWorkplaces = "";
   private lastFelled: readonly number[] | null = null;
   private lastPlanted: readonly number[] | null = null;
+  private lastGrowthStep = -1;
+  private lastCrops = "";
+  private lastPastures = "";
   private lastZoneCells = "";
   private lastMarks = "";
 
@@ -119,6 +139,8 @@ export class EconomySync {
     }
 
     this.pushZones();
+    this.pushCrops();
+    this.pushPastures();
     this.pushTrees();
 
     const selected = model.building();
@@ -203,6 +225,64 @@ export class EconomySync {
   }
 
   /**
+   * The crop standing in every field, for every player.
+   *
+   * Every player's, like the trees and for the same reason: a sown field is the world having changed, and
+   * a crop that appeared only for its owner would be two windows disagreeing about the ground. The fog
+   * decides whether it can be SEEN — the material is patched, so an unexplored field draws nothing.
+   *
+   * Fingerprinted on the stage AND the cell count, because both change what is drawn and neither changes
+   * often: a field is sown, ripens once a minute, and is reaped. A per-tick rebuild of a few hundred
+   * instanced tiles is exactly the kind of waste the fingerprints in this file exist to stop.
+   */
+  private pushCrops(): void {
+    const { driver, view } = this.deps;
+    let key = "";
+    const fields: CropField[] = [];
+    for (const zone of driver.state.zones) {
+      if (!growsCrop(zone.kind)) continue;
+      // `Unsown` ground carries no crop, so it is left out of the list entirely rather than drawn empty.
+      if (zone.stage === FieldStage.Unsown) continue;
+      fields.push({ cells: zone.cells, stage: zone.stage as FieldStageId });
+      key += `${zone.id}:${zone.stage}:${zone.cells.length},`;
+    }
+    if (key === this.lastCrops) return;
+    this.lastCrops = key;
+    view.setCrops(fields);
+  }
+
+  /**
+   * The flock on every pasture: ten sheep per shepherd working it.
+   *
+   * Derived from the zone and the families on it, so there is nothing to store and nothing to clean up when
+   * a shepherd is taken off — the flock is simply not derived any more. A pasture with nobody on it has no
+   * sheep, which is what makes the staffing of a meadow visible without a label.
+   *
+   * Fingerprinted on the SHEPHERD COUNT rather than on the families themselves: which family herds a
+   * pasture changes nothing on screen, and hashing the roster would rebuild the flock every time a worker
+   * changed phase.
+   */
+  private pushPastures(): void {
+    const { driver, view } = this.deps;
+    const state = driver.state;
+    let key = "";
+    const pastures: Pasture[] = [];
+    for (const zone of state.zones) {
+      if (zone.kind !== ZoneKind.Meadow) continue;
+      let shepherds = 0;
+      for (const family of state.families) {
+        if (family.zoneId === zone.id && family.job === JobKind.Shepherd) shepherds++;
+      }
+      if (shepherds === 0) continue;
+      pastures.push({ cells: zone.cells, shepherds });
+      key += `${zone.id}:${shepherds}:${zone.cells.length},`;
+    }
+    if (key === this.lastPastures) return;
+    this.lastPastures = key;
+    view.setPastures(pastures);
+  }
+
+  /**
    * Which trees are gone and which have been added, for the vegetation itself.
    *
    * Array IDENTITY on both sets, not a fingerprint: every command that plants or fells replaces the array
@@ -219,7 +299,29 @@ export class EconomySync {
     }
     if (state.planted !== this.lastPlanted) {
       this.lastPlanted = state.planted;
+      this.lastGrowthStep = Math.floor(state.tick / GROWTH_STEP_TICKS);
       view.setPlantedTrees(plantedByChunk(state, driver.runtime.ctx));
+      return;
     }
+
+    // Growth is the one thing about a tree that changes with no command behind it, so identity alone would
+    // freeze every sapling at the size it was planted until the next fell. Re-pushed on a clock instead,
+    // once a second: 300 steps over the five minutes a tree takes, which is smooth at any zoom, and a push
+    // is a rebuild of the planted instance arrays rather than of the vegetation.
+    //
+    // Gated on something actually GROWING, because the common case is a mature plantation where every push
+    // would produce the identical arrays — and gated on the tick rather than on wall time so a paused match
+    // stops growing on screen exactly as it has stopped growing in the simulation.
+    const step = Math.floor(state.tick / GROWTH_STEP_TICKS);
+    if (step === this.lastGrowthStep) return;
+    this.lastGrowthStep = step;
+    let growing = false;
+    for (const tick of state.plantedTick) {
+      if (state.tick - tick < TREE_GROW_TICKS) {
+        growing = true;
+        break;
+      }
+    }
+    if (growing) view.setPlantedTrees(plantedByChunk(state, driver.runtime.ctx));
   }
 }

@@ -16,7 +16,7 @@ import { applyCommand } from "../commands/apply";
 import { validateCommand, type TickBudget } from "../commands/validate";
 import type { Command } from "../commands/types";
 import { syncTerrain, type SimRuntime } from "../runtime";
-import { Phase, UnitKind, type GameConfig, type GameState } from "../types";
+import { Phase, UnitKind, type GameConfig, type GameState, type UnitKindId } from "../types";
 import { advanceAlongPath, separateUnits } from "./movement";
 import { advanceConstruction } from "./construction";
 import { advanceFields } from "./fields";
@@ -48,6 +48,11 @@ export type SimEvent =
    * tree that went is the next one in canonical order, which both peers derive identically (ADR 0028).
    */
   | { type: "treeFelled"; tick: number; owner: number; zoneId: number };
+
+/** Which kind a command may spawn, for the separation radius `applyCommand` needs. */
+function spawnKind(command: Command): UnitKindId {
+  return command.type === "buyExplorer" ? UnitKind.Explorer : UnitKind.Settlers;
+}
 
 export function step(
   state: GameState,
@@ -90,7 +95,9 @@ export function step(
       events?.push({ type: "commandRejected", tick, owner: command.owner, reason: plan.reason });
       continue;
     }
-    applyCommand(next, plan, { radius: config.stats[UnitKind.Settlers].radius });
+    // The radius of the kind the command is about. Hardcoding the party's was harmless while there was
+    // one kind and would now hold a new explorer 6 m off its own core instead of 2.
+    applyCommand(next, plan, { radius: config.stats[spawnKind(plan.command)].radius });
 
     if (plan.command.type === "foundSettlement" && plan.pad) {
       // Rebuild immediately, in the same tick. A unit ordered later in this very tick has to

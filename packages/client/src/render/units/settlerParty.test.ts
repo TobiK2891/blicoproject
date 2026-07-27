@@ -8,13 +8,22 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { SETTLER_RADIUS } from "@blico/shared";
+import { SETTLER_RADIUS, UnitKind } from "@blico/shared";
 import { SETTLER_FAMILIES, SETTLER_FIGURES, SettlerParties, type UnitView } from "./settlerParty";
 
 const FLAT = () => 0;
 
 function unit(over: Partial<UnitView> = {}): UnitView {
-  return { id: 1, owner: 0, x: 1000, z: 1000, prevX: 1000, prevZ: 1000, ...over };
+  return {
+    id: 1,
+    owner: 0,
+    kind: UnitKind.Settlers,
+    x: 1000,
+    z: 1000,
+    prevX: 1000,
+    prevZ: 1000,
+    ...over,
+  };
 }
 
 describe("a settler party", () => {

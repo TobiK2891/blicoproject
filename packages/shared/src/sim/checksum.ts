@@ -186,7 +186,13 @@ export function checksumState(state: GameState, ctx: SimContext, simVersion: num
   // ARE state, so a peer whose forester planted a different cell, or whose lumberjack took a different
   // tree, would otherwise diverge invisibly until somebody looked at the wood.
   f.int(state.planted.length);
-  for (const cell of state.planted) f.int(cell);
+  for (let k = 0; k < state.planted.length; k++) {
+    f.int(state.planted[k]!);
+    // The tick it was planted, folded in beside its cell. Not decoration: the age decides whether a
+    // lumberjack may take the tree, so two peers whose plantings landed a tick apart would disagree about
+    // what is fellable five minutes later — a divergence that would surface as a stall on one side only.
+    f.int(state.plantedTick[k] ?? 0);
+  }
   f.int(state.felled.length);
   for (const key of state.felled) f.int(key);
 

@@ -32,7 +32,7 @@ import {
   takenCells,
   zoneById,
 } from "../../jobs/assign";
-import { plantedSetFor } from "../../zones/planting";
+import { grownPlanted, plantedSetFor } from "../../zones/planting";
 import { acceptableAmount } from "../../econ/stock";
 import { fellsTrees, FieldStage, growsCrop, plantsTrees } from "../../zones/types";
 import { felledSetFor, nextFelling, treesLeft } from "../../zones/trees";
@@ -90,9 +90,14 @@ export function tryBegin(
   // back empty.
   const planted = plantedSetFor(state, runtime);
   const felled = felledSetFor(state, runtime);
+  // Two different sets on purpose. `planted` is every tree in the ground, which is what a nursery's
+  // occupancy and the ground rules ask about; `fellable` is only the grown ones, which is all a lumberjack
+  // may take. Handing the full set to `treesLeft` would let a wood be cut the moment it was replanted and
+  // the five-minute growth would mean nothing.
+  const fellable = fellsTrees(zone.kind) ? grownPlanted(state, state.tick) : planted;
   if (
     fellsTrees(zone.kind) &&
-    treesLeft(runtime.ctx, runtime.trees, zone.cells, felled, planted) <= 0
+    treesLeft(runtime.ctx, runtime.trees, zone.cells, felled, fellable) <= 0
   ) {
     stall(state, w, index, family, Stall.NoTrees);
     return;
@@ -156,8 +161,8 @@ export function tryBegin(
     }
   } else if (fellsTrees(zone.kind)) {
     const next =
-      nextFelling(runtime.ctx, runtime.trees, felled, planted, freeCells(zone, taken), toX, toZ) ??
-      nextFelling(runtime.ctx, runtime.trees, felled, planted, zone.cells, toX, toZ);
+      nextFelling(runtime.ctx, runtime.trees, felled, fellable, freeCells(zone, taken), toX, toZ) ??
+      nextFelling(runtime.ctx, runtime.trees, felled, fellable, zone.cells, toX, toZ);
     if (!next) {
       stall(state, w, index, family, Stall.NoTrees);
       return;

@@ -43,6 +43,13 @@ const ZONE_KIND_MAX = 5;
 /** Highest job, work phase and stall reason the wire admits. Same rule, same test. */
 const JOB_MAX = 10;
 const WORK_PHASE_MAX = 4;
+/**
+ * Highest `UnitKind`. Moves when a kind is added — `snapshot.test.ts` asserts it against
+ * `UNIT_KIND_COUNT`, which is what caught `STALL_MAX` standing still while three stall reasons
+ * arrived.
+ */
+const UNIT_KIND_MAX = 1;
+
 const STALL_MAX = 10;
 
 /** Highest `FieldStage`. Same rule, same test. */
@@ -67,7 +74,8 @@ const Quantized = z.number().int();
 const SnapshotUnitSchema = z.object({
   i: z.number().int().nonnegative(),
   o: z.number().int().nonnegative(),
-  k: z.number().int().nonnegative(),
+  /** Bounded, so a kind the simulation has no stats for cannot be restored into a match. */
+  k: z.number().int().min(0).max(UNIT_KIND_MAX),
   x: Quantized,
   z: Quantized,
   s: z.number().int().nonnegative(),
@@ -233,6 +241,14 @@ export const SnapshotSchema = z.object({
    * is about allocation and the decoder is about meaning; both are needed.
    */
   planted: z.array(z.number().int().nonnegative().max(MAX_ZONE_INDEX)).max(MAX_PLANTED_CELLS * 2),
+  /**
+   * The tick each planted tree went in, index-aligned with the DECODED planted cells.
+   *
+   * Bounded by `MAX_PLANTED_CELLS` rather than by twice it: this one is a value per tree, not a run pair.
+   * Non-negative because it is a tick, and `fromSnapshot` pads or trims it to the cells that survived
+   * decoding — a length mismatch here is data to reconcile, not a reason to refuse a rejoin.
+   */
+  plantedTick: z.array(z.number().int().nonnegative()).max(MAX_PLANTED_CELLS),
   /**
    * Felled natural trees, as packed `(chunkKey, index)` keys.
    *

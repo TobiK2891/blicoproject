@@ -26,7 +26,7 @@ import {
 // paintable-biome list taught, only cheaper.
 import { MAX_SELECTION } from "../../protocol/limits";
 import { makeBuildPad } from "../../terrain/pads";
-import { Control, type GameState, type PlayerState, type Unit } from "../types";
+import { Control, UnitKind, type GameState, type PlayerState, type Unit } from "../types";
 import type { SimRuntime } from "../runtime";
 import { findPath, pathBudgetFor } from "../path/astar";
 import { sameRegion, snapToWalkable } from "../path/grid";
@@ -34,7 +34,7 @@ import { walkableAt } from "../path/los";
 import { PAUSED_COMMANDS, SYSTEM_SLOT, type Command, type Plan } from "./types";
 import { validateEraseZone, validatePaintZone } from "./zones";
 import { validateRelocateFamily, validateSetJob } from "./jobs";
-import { validateBuyFamily, validateBuySettlers } from "./growth";
+import { validateBuyExplorer, validateBuyFamily, validateBuySettlers } from "./growth";
 import {
   validateCancelBuilding,
   validateDemolishBuilding,
@@ -133,6 +133,8 @@ export function validateCommand(
       return validateBuyFamily(state, command);
     case "buySettlers":
       return validateBuySettlers(state, command);
+    case "buyExplorer":
+      return validateBuyExplorer(state, command);
 
     case "pauseMatch": {
       const player = playerOf(state, command.owner);
@@ -183,6 +185,12 @@ export function validateCommand(
       const resolved = resolveUnits(state, command.owner, [command.unitId]);
       if ("reason" in resolved) return { ok: false, reason: resolved.reason, command };
       const unit = state.units[resolved.indices[0]!]!;
+      // Only a settler party founds. Asked of the KIND rather than assumed from "it is a unit", which is
+      // what makes an explorer's inability to found a rule the UI can read (`UnitKind`) instead of an
+      // accident of there having been one kind when this was written.
+      if (unit.kind !== UnitKind.Settlers) {
+        return { ok: false, reason: "wrong-unit-kind", command };
+      }
       // Founding while walking would make the site ambiguous — by the time the command is
       // applied the unit has moved, so the player would not get the spot they clicked.
       if (unit.path.length > unit.pathSeg) {

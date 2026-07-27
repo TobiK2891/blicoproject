@@ -9,6 +9,7 @@ import {
   PAUSE_FREE_RESUME_TICKS,
   SETTLER_RADIUS,
   TICK_RATE,
+  UnitKind,
 } from "@blico/shared";
 import { MatchView } from "../render/MatchView";
 import { createMatchControls, createViewCamera } from "../render/core/cameras";
@@ -155,6 +156,7 @@ export function MatchCanvas(props: { code: string | null }) {
     clearZone: (id) => live?.clearZone(id),
     buyFamily: () => live?.buyFamily(),
     buySettlers: () => live?.buySettlers(),
+    buyExplorer: () => live?.buyExplorer(),
   };
   let minimap: Minimap | null = null;
   let minimapCanvas: HTMLCanvasElement | null = null;
@@ -438,6 +440,16 @@ export function MatchCanvas(props: { code: string | null }) {
             });
           }
         },
+        buyExplorer: () => {
+          const settlement = focus();
+          if (settlement) {
+            driver.submit({
+              type: "buyExplorer",
+              owner: driver.localSlot,
+              settlementId: settlement.id,
+            });
+          }
+        },
         clearZone: (id) => {
           // Erasing a zone is erasing all its cells: there is no delete-by-id command, because a whole
           // zone is just the limiting case of a rub-out and one code path is easier to trust than two.
@@ -504,12 +516,20 @@ export function MatchCanvas(props: { code: string | null }) {
 
       const syncSelection = () => {
         model.setSelectedCount(selection.size);
-        const moving = driver.state.units.some(
-          (unit) =>
-            unit.owner === driver.localSlot &&
-            selection.has(unit.id) &&
-            unit.path.length > unit.pathSeg,
-        );
+        // Counted by KIND, because the panel says different things about the two and only one of them can
+        // found. Derived from the state rather than remembered at click time: a party consumed by a
+        // founding leaves the selection without any event the panel would otherwise hear about.
+        let parties = 0;
+        let explorers = 0;
+        let moving = false;
+        for (const unit of driver.state.units) {
+          if (unit.owner !== driver.localSlot || !selection.has(unit.id)) continue;
+          if (unit.kind === UnitKind.Explorer) explorers++;
+          else parties++;
+          if (unit.path.length > unit.pathSeg) moving = true;
+        }
+        model.setSelectedParties(parties);
+        model.setSelectedExplorers(explorers);
         model.setOrder(moving ? "moving" : "idle");
       };
 

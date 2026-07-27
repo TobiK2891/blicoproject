@@ -21,8 +21,8 @@
  * This file is the loop and the phase machine, which is all that is left.
  */
 
-import { TRANSFER_TICKS, WORK_TICKS } from "../../config";
-import { JobKind } from "../../econ/goods";
+import { PLANT_TICKS, TRANSFER_TICKS, WORK_TICKS } from "../../config";
+import { JobKind, type JobId } from "../../econ/goods";
 import { WorkPhase } from "../../jobs/types";
 import type { SimRuntime } from "../../runtime";
 import type { Family, GameState } from "../../types";
@@ -71,8 +71,11 @@ function advancePhase(
       writeFamily(state, w, index, {
         ...family,
         workPhase: WorkPhase.Working,
-        // A transporter only loads a cart; everyone else does thirty seconds of real work.
-        workTicks: family.job === JobKind.Transporter ? TRANSFER_TICKS : WORK_TICKS,
+        // Three durations, and each one is a different KIND of statement. A transporter only loads a cart.
+        // A forester's is set from the rate the design asks for, because its cycle is the planting plus one
+        // step rather than the planting plus two walks (`PLANT_TICKS`). Everybody else does the standard
+        // thirty seconds of real work.
+        workTicks: workTicksFor(family.job),
       });
       return;
 
@@ -95,6 +98,13 @@ function advancePhase(
     default:
       return;
   }
+}
+
+/** How long one work phase lasts, per job. */
+function workTicksFor(job: JobId): number {
+  if (job === JobKind.Transporter) return TRANSFER_TICKS;
+  if (job === JobKind.Forester) return PLANT_TICKS;
+  return WORK_TICKS;
 }
 
 export { carryAmount } from "./bakery";

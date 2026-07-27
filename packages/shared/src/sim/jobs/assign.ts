@@ -148,6 +148,30 @@ export function takenCells(
   return out;
 }
 
+/**
+ * Ticks to step from one zone cell to another, in a straight line.
+ *
+ * For a walk INSIDE one zone, which is what a forester does between holes. No path query: both cells
+ * belong to the same painted zone, so the ground between them passed the same validity rules and is
+ * walkable — and at 8 to 30 m the straight line and the walked route are the same line. The argument
+ * `step/construction.ts` makes for its own legs, applied to a shorter one.
+ */
+export function hopTicks(
+  ctx: SimContext,
+  fromCell: number,
+  toCell: number,
+  tickRate: number,
+): number {
+  const span = zoneSize(ctx);
+  const step = zoneCellSize(ctx);
+  const fi = fromCell % span;
+  const ti = toCell % span;
+  const dx = (ti - fi) * step;
+  const dz = ((toCell - ti) / span - (fromCell - fi) / span) * step;
+  const ticks = Math.round((Math.sqrt(dx * dx + dz * dz) / SETTLER_SPEED) * tickRate);
+  return ticks > 1 ? ticks : 1;
+}
+
 /** Nearest of `cells` to a point, ties broken by the lower cell index. */
 function nearestCell(ctx: SimContext, cells: readonly number[], toX: number, toZ: number): number {
   // A zone's cells are ZONE cells (8 m). Taking the context rather than a size and a cell size means a

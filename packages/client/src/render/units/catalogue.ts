@@ -26,6 +26,7 @@ export const CHARACTER_ROLES = [
   "Harvester",
   "GoodTransporter",
   "LumberjackTransporter",
+  "Explorer",
 ] as const;
 
 export type CharacterRole = (typeof CHARACTER_ROLES)[number];
@@ -59,6 +60,11 @@ const CLIPS: Record<CharacterRole, Record<CharacterActivity, string>> = {
   Harvester: { idle: "Idle_Loop", walk: "Walk_Loop", work: "Sword_Attack" },
   GoodTransporter: { idle: "Idle_Loop", walk: "Walk_Loop", work: "PickUp_Table" },
   LumberjackTransporter: { idle: "Idle_Loop", walk: "Walk_Loop", work: "PickUp_Table" },
+  // An explorer JOGS, and that is the third non-obvious row. It is the one unit whose speed is its
+  // whole point, and a walk cycle under a figure crossing the ground at 8 m/s slides — the feet lose
+  // the floor, which is the tell that a clip and a speed disagree. Its `work` clip is a placeholder
+  // it should never reach: an explorer has no work.
+  Explorer: { idle: "Idle_Loop", walk: "Jog_Fwd_Loop", work: "Interact" },
 };
 
 /** The clip a role plays for an activity. Every role has all three; a test asserts it. */
@@ -78,6 +84,28 @@ export function characterUrl(role: CharacterRole): string {
  * size is an asset bug rather than something to compensate for here.
  */
 export const CHARACTER_HEIGHT_M = 1.6;
+
+/**
+ * A crop variant's GLB.
+ *
+ * Under `misc/` rather than `buildings/` because the two variants are GROWTH stages, not construction
+ * states — the asset project makes the same distinction, and putting it here would have implied a
+ * `BuildingKind` that does not exist.
+ */
+export function cropUrl(variant: "low" | "high"): string {
+  return `/models/misc/Wheat/Wheat.${variant}.glb`;
+}
+
+/**
+ * The sheep's GLB.
+ *
+ * Under `units/` because that is where the asset project keeps it, and it is a skinned character rig like
+ * the villagers — but it is NOT a `CharacterRole`: it has no walk and no work clip, and every role in that
+ * table is a person with all three. `sheepLayer.ts` freezes it instead.
+ */
+export function sheepUrl(): string {
+  return "/models/units/Sheep.glb";
+}
 
 export function buildingUrl(kind: BuildingKindId, state: BuildState): string {
   const folder = BUILDING_FOLDER[kind];

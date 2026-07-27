@@ -253,6 +253,7 @@ export class FrameDriver {
       this.unitViews.push({
         id: unit.id,
         owner: unit.owner,
+        kind: unit.kind,
         x: unit.x,
         z: unit.z,
         prevX: before?.x ?? unit.x,

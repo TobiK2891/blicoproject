@@ -1,5 +1,5 @@
 /**
- * Buying people: a family, and the party of five that founds the next settlement.
+ * Buying people: a family, an explorer, and the party of five that founds the next settlement.
  *
  * ## Why a settler party costs supplies as well as families
  *
@@ -23,6 +23,8 @@
 import {
   CARRIED_FOOD,
   CARRIED_WOOD,
+  EXPLORER_COST_FOOD,
+  EXPLORER_COST_WOOL,
   FAMILIES_PER_PARTY,
   FAMILY_COST_FOOD,
   FAMILY_COST_WOOL,
@@ -84,6 +86,21 @@ export function familyProblem(state: GameState, settlement: Settlement): RejectR
   return null;
 }
 
+/**
+ * Why an explorer cannot be recruited, or null.
+ *
+ * Three costs in the order they are cheapest to check, and the family is one of them: see
+ * `EXPLORER_COST_FOOD` for why a scout comes out of a household rather than only out of the stores.
+ * One idle family, not five — an explorer is one person, where a party is five.
+ */
+export function explorerProblem(state: GameState, settlement: Settlement): RejectReason | null {
+  if (edibleFood(state.buildings, settlement.id) < EXPLORER_COST_FOOD) return "not-enough-food";
+  const stock = settlementStock(state.buildings, settlement.id);
+  if (stock[Good.Wool]! < EXPLORER_COST_WOOL) return "not-enough-wool";
+  if (idleFamilies(state, settlement.id).length < 1) return "no-idle-family";
+  return null;
+}
+
 /** Why a settler party cannot be bought, or null. */
 export function settlersProblem(
   state: GameState,
@@ -135,6 +152,68 @@ export function validateBuySettlers(
     unitIndices: [],
     party: idleFamilies(state, settlement.id).slice(0, FAMILIES_PER_PARTY),
   };
+}
+
+export function validateBuyExplorer(
+  state: GameState,
+  command: Extract<Command, { type: "buyExplorer" }>,
+): Plan {
+  const player = playerOf(state, command.owner);
+  if (!player) return { ok: false, reason: "no-such-unit", command };
+  if (player.control !== Control.Human) return { ok: false, reason: "not-controlled", command };
+  const settlement = settlementOf(state, command.settlementId);
+  if (!settlement) return { ok: false, reason: "no-such-settlement", command };
+  if (settlement.owner !== command.owner) return { ok: false, reason: "not-owner", command };
+
+  const problem = explorerProblem(state, settlement);
+  if (problem) return { ok: false, reason: problem, command };
+  // WHICH family leaves is decided here, for the reason `buySettlers` gives: `apply` must not be able
+  // to pick a different one, or to discover on arrival that the one it wanted has taken a job.
+  return {
+    ok: true,
+    command,
+    unitIndices: [],
+    party: idleFamilies(state, settlement.id).slice(0, 1),
+  };
+}
+
+export function applyBuyExplorer(
+  state: GameState,
+  plan: Extract<Plan, { ok: true }>,
+  command: Extract<Command, { type: "buyExplorer" }>,
+): void {
+  const settlement = settlementOf(state, command.settlementId);
+  if (!settlement) return;
+  const leaving = new Set(plan.party ?? []);
+  if (leaving.size === 0) return;
+
+  const buildings = state.buildings.slice();
+  takeFood(buildings, settlement.id, EXPLORER_COST_FOOD);
+  takeAnywhere(buildings, settlement.id, Good.Wool, EXPLORER_COST_WOOL);
+  state.buildings = buildings;
+
+  const remaining: Family[] = [];
+  for (let index = 0; index < state.families.length; index++) {
+    if (leaving.has(index)) continue;
+    remaining.push(state.families[index]!);
+  }
+  state.families = remaining;
+
+  const core = buildingById(state, settlement.coreId);
+  state.units = [
+    ...state.units,
+    {
+      id: state.nextUnitId++,
+      owner: command.owner,
+      kind: UnitKind.Explorer,
+      // At the core, like a party: separation moves it clear on the next tick, so there is no offset
+      // invented here that would then disagree with what separation wants.
+      x: core?.x ?? settlement.pad.x,
+      z: core?.z ?? settlement.pad.z,
+      path: EMPTY_PATH,
+      pathSeg: 0,
+    },
+  ];
 }
 
 export function applyBuyFamily(

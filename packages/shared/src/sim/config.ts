@@ -35,6 +35,36 @@ export const SETTLER_RADIUS = 6;
 export const SETTLER_SIGHT = 384;
 
 /**
+ * An explorer walks twice as fast as a settler party, and sees exactly as far.
+ *
+ * The doubling is deliberately in the SPEED alone. A scout's job is to turn time into revealed
+ * ground, and at twice the pace it already opens twice as much per minute; doubling the radius as
+ * well would have quadrupled the area per stamp — `stampVision` costs ~500 rays at 384 m and rays
+ * scale with the radius while the area scales with its square, so a 768 m explorer is about four
+ * times the vision work of a party for every tick it moves. One number is the advantage; the other
+ * is a bill.
+ *
+ * The radius is a person's footprint rather than a party's: a party is fifteen figures spread over
+ * ~6 m and an explorer is one, so separation that used the party's number would hold two explorers
+ * 12 m apart for no visible reason.
+ */
+export const EXPLORER_SPEED = 2 * SETTLER_SPEED;
+export const EXPLORER_RADIUS = 2;
+export const EXPLORER_SIGHT = SETTLER_SIGHT;
+
+/**
+ * What an explorer costs: the goods, and one household.
+ *
+ * The goods alone would have made scouts a function of wool, so a settlement with a big pasture
+ * could field ten of them and never notice. Taking a family is the same rule the settler party
+ * already has — everybody in this game comes out of a household — and it means an explorer costs a
+ * worker as well as the wool. A settlement with nobody spare cannot recruit, which is the refusal
+ * `no-idle-family` already spells.
+ */
+export const EXPLORER_COST_FOOD = 5;
+export const EXPLORER_COST_WOOL = 5;
+
+/**
  * Node expansions one path query may spend.
  *
  * Chosen from measurement, not from the graph's size. `sim/budget.test.ts` measures ~2.7 M
@@ -124,6 +154,27 @@ export const SETTLEMENT_SIGHT = 2 * ZONE_RADIUS;
 /* ------------------------------------------------------------------ zones */
 
 /**
+ * Ticks a planted tree needs before it is a tree: five minutes.
+ *
+ * ## What the number buys
+ *
+ * A forester plants one every thirty seconds plus the step to the next hole, so a nursery reaches a
+ * steady state of about ten trees growing at once and about two maturing a minute. That is the whole
+ * cadence of a managed wood, and it is why growth is a RULE here rather than a rendering flourish: a
+ * lumberjack will not take a sapling (`nextFelling` is given only the grown ones), so five minutes is
+ * how long the ground has to be left alone.
+ *
+ * ## What it costs
+ *
+ * An age per tree, which is per-tree state the design had deliberately avoided — `planting.ts` said so
+ * out loud, and ADR 0028 recorded "a planted tree never grows" as the price. Storing the tick it went in
+ * is what buys it back, and it is the smallest possible form: one integer per planted cell, written once
+ * and never touched again. A remaining-ticks counter would have to be decremented for every tree every
+ * tick, which is both work and a state churn that would break the copy-on-write caches.
+ */
+export const TREE_GROW_TICKS = 5 * 60 * TICK_RATE;
+
+/**
  * How close a canonical tree must be for a cell to count as WOODED, in metres.
  *
  * 20 m is a little over one cell, so "wooded" means the cell itself or its immediate neighbours hold
@@ -186,6 +237,20 @@ export const TRANSFER_TICKS = 5 * TICK_RATE;
  * that fills up.
  */
 export const WORK_TICKS = 30 * TICK_RATE;
+
+/**
+ * Ticks a forester spends putting one tree in — 24 s, not the usual 30.
+ *
+ * The design number for this job is a RATE: two trees a minute. Every other job's cycle is paced by
+ * `WORK_TICKS` plus two walks, but a forester has no walk home (`plantAgain` says why) — its cycle is the
+ * planting plus one step to the next hole. That step is real and it varies: the plantation grows outward
+ * from the settlement side, so consecutive holes are a cell or two apart and the step measures 2–6 s.
+ *
+ * So the action is set a little under half a minute to leave room for it, and the two together come out at
+ * the rate that was asked for. Measured, not assumed — `jobs.test.ts` counts the trees planted over three
+ * minutes, which is the only way to state a rate that depends on how far apart two holes are.
+ */
+export const PLANT_TICKS = 24 * TICK_RATE;
 
 /**
  * Ticks a sown field takes to ripen — 60 s.
@@ -315,6 +380,11 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
       speed: SETTLER_SPEED,
       radius: SETTLER_RADIUS,
       sight: SETTLER_SIGHT,
+    },
+    [UnitKind.Explorer]: {
+      speed: EXPLORER_SPEED,
+      radius: EXPLORER_RADIUS,
+      sight: EXPLORER_SIGHT,
     },
   },
 };

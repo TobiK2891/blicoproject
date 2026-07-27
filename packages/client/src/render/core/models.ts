@@ -2,9 +2,11 @@ import {
   BufferGeometry,
   InstancedMesh,
   Object3D,
+  Vector3,
   type Material,
   type Matrix4,
   type Mesh,
+  type SkinnedMesh,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -87,34 +89,102 @@ export async function loadProto(url: string): Promise<ModelProto | null> {
       else byMaterial.set(mat, [geo]);
     });
     if (byMaterial.size === 0) return null;
-
-    const submeshes: SubMesh[] = [];
-    for (const [material, geos] of byMaterial) {
-      let geometry: BufferGeometry;
-      if (geos.length === 1) {
-        geometry = geos[0]!; // keep full attributes (UVs, vertex colours)
-      } else {
-        const merged = mergeGeometries(geos.map(stripToPosNormal), false);
-        geometry = merged ?? geos[0]!; // a failed merge still yields one part
-      }
-      makeOpaque(material);
-      submeshes.push({ geometry, material });
-    }
-
-    // Union bounding box → drop to the ground, and measure the height so the
-    // caller can scale the model to a desired world height.
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const s of submeshes) {
-      s.geometry.computeBoundingBox();
-      const bb = s.geometry.boundingBox!;
-      if (bb.min.y < minY) minY = bb.min.y;
-      if (bb.max.y > maxY) maxY = bb.max.y;
-    }
-    if (Number.isFinite(minY)) for (const s of submeshes) s.geometry.translate(0, -minY, 0);
-    return { submeshes, height: Math.max(1e-3, maxY - minY) };
+    return assemble(byMaterial);
   } catch (e) {
     console.warn("[blico] model load failed, skipping", url, e);
+    return null;
+  }
+}
+
+/**
+ * Merge per material, drop the base to y = 0, and measure the height.
+ *
+ * Shared by both load paths so the rigid and the posed one cannot drift in how they seat a model. That
+ * seating is load-bearing: `buildInstances` scales by `targetHeight / proto.height` and places the origin
+ * on the ground, so a proto measured from a box that still had the model's authored offset in it would
+ * both float and be the wrong size.
+ */
+function assemble(byMaterial: Map<Material, BufferGeometry[]>): ModelProto {
+  const submeshes: SubMesh[] = [];
+  for (const [material, geos] of byMaterial) {
+    let geometry: BufferGeometry;
+    if (geos.length === 1) {
+      geometry = geos[0]!; // keep full attributes (UVs, vertex colours)
+    } else {
+      const merged = mergeGeometries(geos.map(stripToPosNormal), false);
+      geometry = merged ?? geos[0]!; // a failed merge still yields one part
+    }
+    makeOpaque(material);
+    submeshes.push({ geometry, material });
+  }
+
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const s of submeshes) {
+    s.geometry.computeBoundingBox();
+    const bb = s.geometry.boundingBox!;
+    if (bb.min.y < minY) minY = bb.min.y;
+    if (bb.max.y > maxY) maxY = bb.max.y;
+  }
+  if (Number.isFinite(minY)) for (const s of submeshes) s.geometry.translate(0, -minY, 0);
+  return { submeshes, height: Math.max(1e-3, maxY - minY) };
+}
+
+/**
+ * Load a SKINNED glTF as a static proto, frozen in its rest pose.
+ *
+ * `loadProto` cannot do this. It bakes node transforms, and a skinned mesh's vertices are in bind space —
+ * the pose lives in the skeleton, not in the node — so the same code that merges a tree would produce a
+ * heap of vertices around the origin. This applies the skin per vertex once, which is exactly what a
+ * skinned model that never animates should cost.
+ *
+ * ## Why freeze one at all
+ *
+ * A sheep is 610 triangles and there are ten of them per shepherd. Through the character path each one
+ * would be a `SkeletonUtils.clone` plus an `AnimationMixer` plus a draw per material — the arrangement
+ * `characterLayer.ts` warns about at scale, spent on an animal that stands still. Frozen, the whole flock
+ * is one instanced draw per material and no per-frame work at all. The price is stated where it is paid:
+ * the sheep do not move (`sheepLayer.ts`).
+ *
+ * Normals are recomputed rather than transformed, because the authored ones are bind-pose normals and a
+ * posed vertex needs the pose's. For a rest-pose bake the difference is small; recomputing is exact and
+ * costs one pass over a few hundred triangles.
+ */
+export async function loadPosedProto(url: string): Promise<ModelProto | null> {
+  try {
+    const gltf = await loader.loadAsync(url);
+    gltf.scene.updateMatrixWorld(true);
+
+    const byMaterial = new Map<Material, BufferGeometry[]>();
+    const vertex = new Vector3();
+    gltf.scene.traverse((o) => {
+      const skinned = o as SkinnedMesh;
+      if (!skinned.isSkinnedMesh || !skinned.geometry) return;
+      skinned.skeleton.update();
+      const geo = skinned.geometry.clone();
+      const position = geo.getAttribute("position");
+      for (let i = 0; i < position.count; i++) {
+        vertex.fromBufferAttribute(position, i);
+        // Bind space → the mesh's local space, through the skeleton as it stands.
+        skinned.applyBoneTransform(i, vertex);
+        // …and then into the world, which is the space every other proto is baked in.
+        vertex.applyMatrix4(skinned.matrixWorld);
+        position.setXYZ(i, vertex.x, vertex.y, vertex.z);
+      }
+      position.needsUpdate = true;
+      geo.deleteAttribute("skinIndex");
+      geo.deleteAttribute("skinWeight");
+      geo.computeVertexNormals();
+      const mats = Array.isArray(skinned.material) ? skinned.material : [skinned.material];
+      const mat = mats[0]!;
+      const list = byMaterial.get(mat);
+      if (list) list.push(geo);
+      else byMaterial.set(mat, [geo]);
+    });
+    if (byMaterial.size === 0) return null;
+    return assemble(byMaterial);
+  } catch (e) {
+    console.warn("[blico] posed model load failed, skipping", url, e);
     return null;
   }
 }

@@ -85,6 +85,19 @@ export function SettlementPanel(props: { model: HudModel; actions: HudActions })
             >
               {t("match.settlement.buySettlers")}
             </button>
+            <button
+              type="button"
+              class="hud-button"
+              disabled={settlement().explorerProblem !== null}
+              title={
+                settlement().explorerProblem
+                  ? t(`match.reject.${settlement().explorerProblem!}`)
+                  : t("match.settlement.buyExplorerHint")
+              }
+              onClick={() => props.actions.buyExplorer()}
+            >
+              {t("match.settlement.buyExplorer")}
+            </button>
           </div>
 
           <Show when={!settlement().upgraded}>

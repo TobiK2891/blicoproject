@@ -27,7 +27,9 @@ deterministically from one seeded PRNG, so a rebuild is byte-identical.
 
 | Path | Contents |
 | --- | --- |
-| `units/*.glb` | Nine roles — Settler, Inhabitant, Collector, Fisher, Lumberjack, Sower, Harvester, GoodTransporter, LumberjackTransporter |
+| `units/*.glb` | Ten roles — Settler, Inhabitant, Collector, Fisher, Lumberjack, Sower, Harvester, GoodTransporter, LumberjackTransporter, Explorer |
+| `units/Sheep.glb` | The sheep. A skinned rig like the villagers, but not a `CharacterRole`: it has no walk and no work clip, and `sheepLayer.ts` freezes it in its rest pose |
+| `misc/Wheat/*.glb` | The crop, in two GROWTH variants — `low` for a sown field, `high` for a ripe one. Not construction states, which is why they live under `misc/` |
 | `buildings/Bakery/*.glb` | The bakery, five states |
 | `buildings/Encampment/*.glb` | The Camp — a settlement's stage-one core |
 | `buildings/FishingHut/*.glb` | The fishing hut |

@@ -33,6 +33,7 @@ import {
   clipFor,
   type CharacterActivity,
 } from "./catalogue";
+import { paletteName } from "./tint";
 
 const ACTIVITIES: CharacterActivity[] = ["idle", "walk", "work"];
 
@@ -85,9 +86,11 @@ function triangles(gltf: Gltf): number {
 }
 
 describe("the character clip table matches the shipped assets", () => {
-  it("names all nine roles", () => {
-    expect(CHARACTER_ROLES).toHaveLength(9);
-    expect(new Set(CHARACTER_ROLES).size).toBe(9);
+  it("names every role exactly once", () => {
+    // A count rather than a literal nine: the roster grows (the Explorer was the tenth), and what has to
+    // hold is that no name is listed twice — a duplicate would make one role's clips shadow another's.
+    expect(new Set(CHARACTER_ROLES).size).toBe(CHARACTER_ROLES.length);
+    expect(CHARACTER_ROLES.length).toBeGreaterThanOrEqual(10);
   });
 
   it.each(CHARACTER_ROLES)("%s declares a clip for every activity, and the GLB has it", (role) => {
@@ -102,8 +105,11 @@ describe("the character clip table matches the shipped assets", () => {
 
   it.each(CHARACTER_ROLES)("%s is bound to exactly the two palette materials", (role) => {
     const gltf = readGltf(characterUrl(role));
-    const names = (gltf.materials ?? []).map((material) => material.name).sort();
-    // The two-material rule is what makes a per-player retint two edits rather than nine. A third
+    // Compared on the PALETTE name, because an exporter's dedup suffix is not a third material: the
+    // Explorer ships as `GrayDark.013` / `GrayLight.011`, and `paletteName` is what keeps the retint
+    // binding to it. Asserted here rather than trusted, so a genuine third material still fails.
+    const names = (gltf.materials ?? []).map((material) => paletteName(material.name ?? "")).sort();
+    // The two-material rule is what makes a per-player retint two edits rather than ten. A third
     // material would silently render untinted, which reads as one body part being the wrong colour.
     expect(names).toEqual(["GrayDark", "GrayLight"]);
     expect(gltf.textures ?? []).toHaveLength(0);

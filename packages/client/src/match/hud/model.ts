@@ -52,6 +52,7 @@ export interface SettlementView {
   familyProblem: string | null;
   /** Why no settler party can be sent out, or null. */
   settlersProblem: string | null;
+  explorerProblem: string | null;
   /** Families overdue a meal. A warning and nothing else — nobody starves in this scope. */
   hungry: number;
 }
@@ -152,7 +153,12 @@ export interface HudModel {
   behind: Accessor<number>;
   setBehind: Setter<number>;
   selectedCount: Accessor<number>;
+  /** How many of the selection are settler parties, and how many are explorers. */
+  selectedParties: Accessor<number>;
+  selectedExplorers: Accessor<number>;
   setSelectedCount: Setter<number>;
+  setSelectedParties: Setter<number>;
+  setSelectedExplorers: Setter<number>;
   order: Accessor<OrderState>;
   setOrder: Setter<OrderState>;
   /** Transient message key, cleared on a timer. */
@@ -233,6 +239,8 @@ export function createHudModel(): HudModel {
   const [tick, setTick] = createSignal(0);
   const [behind, setBehind] = createSignal(0);
   const [selectedCount, setSelectedCount] = createSignal(0);
+  const [selectedParties, setSelectedParties] = createSignal(0);
+  const [selectedExplorers, setSelectedExplorers] = createSignal(0);
   const [order, setOrder] = createSignal<OrderState>("idle");
   const [notice, setNotice] = createSignal<string | null>(null);
   const [pause, setPause] = createSignal<PauseView | null>(null);
@@ -297,7 +305,11 @@ export function createHudModel(): HudModel {
     behind,
     setBehind,
     selectedCount,
+    selectedParties,
+    selectedExplorers,
     setSelectedCount,
+    setSelectedParties,
+    setSelectedExplorers,
     order,
     setOrder,
     notice,
@@ -351,4 +363,5 @@ export interface HudActions {
   buyFamily: () => void;
   /** Send out a settler party: five idle families and the supplies they carry. */
   buySettlers: () => void;
+  buyExplorer: () => void;
 }

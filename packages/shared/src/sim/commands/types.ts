@@ -105,6 +105,8 @@ export type Command =
    * `commands/growth.ts` for why the second half is not optional.
    */
   | { type: "buySettlers"; owner: number; settlementId: number }
+  /** Recruit one explorer: food, wool, and one idle family who goes. */
+  | { type: "buyExplorer"; owner: number; settlementId: number }
   | { type: "pauseMatch"; owner: number }
   | { type: "resumeMatch"; owner: number }
   | { type: "setControl"; owner: typeof SYSTEM_SLOT; slot: number; control: 0 | 1 };
@@ -173,7 +175,9 @@ export type RejectReason =
   /** A gathering zone already has as many families in it as its area supports. */
   | "zone-crowded"
   | "not-enough-food"
-  | "not-enough-wool";
+  | "not-enough-wool"
+  /** A unit was told to do something only another kind can — founding, asked of an explorer. */
+  | "wrong-unit-kind";
 
 /**
  * A validated command plus everything expensive that validation already worked out.
@@ -231,7 +235,7 @@ export type Plan =
         travelTicks?: number;
       };
       /**
-       * For `buySettlers`: indices into `state.families` of the five who leave.
+       * For `buySettlers`: indices into `state.families` of the five who leave. For `buyExplorer`: the one.
        *
        * Chosen by `validate` for the usual reason, with a specific one on top: between validation and
        * application a family must not be able to have taken a job, and resolving the set once is what

@@ -1,8 +1,10 @@
+import { UnitKind, type UnitKindId } from "@blico/shared";
 import type { GroundSampler } from "../core/models";
+import type { CharacterRole } from "./catalogue";
 import type { FigureView } from "./characterLayer";
 
 /**
- * Turning one settler unit into the fifteen people it actually is.
+ * Turning a unit into the people it is: fifteen for a settler party, one for an explorer.
  *
  * A settler party is ONE simulation unit — one position, one path, one selection target — and
  * fifteen figures on screen, three per family for the five families it carries. The split is the
@@ -76,6 +78,13 @@ const MOVING_EPSILON = 0.001;
 export interface UnitView {
   id: number;
   owner: number;
+  /**
+   * Which kind, because it decides how many figures the unit IS.
+   *
+   * A party is a crowd of fifteen and an explorer is one person. Branching on the kind here is what
+   * lets a second unit kind arrive without this file learning anything about the economy.
+   */
+  kind: UnitKindId;
   /** Position this tick. */
   x: number;
   z: number;
@@ -130,15 +139,21 @@ export class SettlerParties {
       const cos = Math.cos(yaw);
       const sin = Math.sin(yaw);
 
-      for (let index = 0; index < SETTLER_FIGURES; index++) {
-        const [forward, right] = FORMATION[index]!;
+      // A party is a crowd, an explorer is one person walking alone — which is also what makes the two
+      // readable as different things on the ground with no label anywhere.
+      const party = unit.kind === UnitKind.Settlers;
+      const count = party ? SETTLER_FIGURES : 1;
+      const role: CharacterRole = party ? "Settler" : "Explorer";
+
+      for (let index = 0; index < count; index++) {
+        const [forward, right] = party ? FORMATION[index]! : ([0, 0] as const);
         // Local (right, forward) into world, matching three's Y rotation of a local point:
         // (lx, lz) → (lx·cos + lz·sin, −lx·sin + lz·cos).
         const fx = x + right * cos + forward * sin;
         const fz = z - right * sin + forward * cos;
         this.figures.push({
           key: `s${unit.id}:${index}`,
-          role: "Settler",
+          role,
           owner: unit.owner,
           x: fx,
           y: groundAt(fx, fz),

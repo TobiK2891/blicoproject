@@ -12,7 +12,7 @@
 
 import { JobKind } from "../../econ/goods";
 import { zoneCellWorld } from "../../zones/grid";
-import { plantedSetFor, plantedTreeAt } from "../../zones/planting";
+import { grownPlanted, plantedTreeAt } from "../../zones/planting";
 import { felledSetFor, nextFelling } from "../../zones/trees";
 import type { SimRuntime } from "../../runtime";
 import type { Family, GameState } from "../../types";
@@ -57,7 +57,9 @@ export function workSpotOf(
       runtime.ctx,
       runtime.trees,
       felledSetFor(state, runtime),
-      plantedSetFor(state, runtime),
+      // The GROWN planted cells, matching what `begin.ts` gave the same function. Passing every planted
+      // cell here would point the figure at a sapling the simulation will not take.
+      grownPlanted(state, state.tick),
       [family.workCell],
       toX,
       toZ,

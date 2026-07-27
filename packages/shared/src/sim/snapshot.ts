@@ -254,6 +254,8 @@ export interface Snapshot {
    * are long and the encoding earns its keep for the same reason it does on `explored`.
    */
   planted: number[];
+  /** Tick each planted cell went into the ground, index-aligned with the DECODED `planted`. */
+  plantedTick: number[];
   /**
    * Natural trees that have been cut down, as packed `(chunkKey, index)` keys.
    *
@@ -404,6 +406,9 @@ export function toSnapshot(state: GameState): Snapshot {
       z.stageTicks,
     ]),
     planted: encodeCells(state.planted),
+    // Plain integers, not run-length pairs: one tree goes in every thirty seconds, so no two entries are
+    // ever equal and a run encoding would only add a length of 1 beside each of them.
+    plantedTick: state.plantedTick.slice(),
     felled: state.felled.slice(),
     units: state.units.map((u) => {
       const p: number[] = [];
@@ -517,15 +522,23 @@ export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameSta
     return {
       id: u.i,
       owner: u.o,
-      // The only kind there is; a future kind arrives with a `SIM_VERSION` bump, and this
-      // narrowing is where an unknown value would have to be handled.
-      kind: UnitKind.Settlers,
+      // Narrowed rather than trusted: the schema bounds `k` to a kind that exists, and this is where
+      // an out-of-range value would have to be handled if that bound ever fell behind the enum.
+      kind: u.k === UnitKind.Explorer ? UnitKind.Explorer : UnitKind.Settlers,
       x: unq(u.x),
       z: unq(u.z),
       path,
       pathSeg: u.s,
     };
   });
+
+  // Decoded once and then trimmed together, because the two arrays must come out the same length: they are
+  // index-aligned, and `decodeCells` may return fewer cells than were written (it clamps to the raster and
+  // deduplicates). A tick with no cell is dropped; a cell with no tick reads as 0, which makes that tree
+  // fully grown — the safe direction, since it can then be felled rather than being immortal.
+  const planted = decodeCells(snapshot.planted, size);
+  const plantedTick: number[] = [];
+  for (let k = 0; k < planted.length; k++) plantedTick.push(snapshot.plantedTick[k] ?? 0);
 
   return {
     tick: snapshot.tick,
@@ -538,7 +551,8 @@ export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameSta
     buildings,
     families,
     zones,
-    planted: decodeCells(snapshot.planted, size),
+    planted,
+    plantedTick,
     // Sorted and deduplicated on the way in, because it crosses a trust boundary and every read of it is a
     // set membership test that assumes both.
     felled: normaliseKeys(snapshot.felled),
@@ -580,6 +594,7 @@ export const SNAPSHOT_KEYS = {
     "pause",
     "phase",
     "planted",
+    "plantedTick",
     "players",
     "seed",
     "settlements",

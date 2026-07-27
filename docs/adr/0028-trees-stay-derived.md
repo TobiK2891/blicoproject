@@ -99,10 +99,15 @@ over the canonical set makes a distant band provably a subset.
 ranks, so repainting a zone, extending it or building a store leaves every stump and every
 sapling exactly where it was. The first design's documented price is paid off.
 
-**A planted tree does not grow.** Its size is drawn once from its cell, because a size that
-changed with time would need either an age per tree — which is the per-tree state this ADR
-exists to avoid — or a size derived from the current tick, which would make the picture
-depend on when you looked at it.
+**A planted tree does not grow** — and this is the one clause of this ADR that has since been
+overturned, by [ADR 0033](0033-a-planted-tree-stores-its-age.md). The reasoning here was right
+about the cost: a size that changes with time needs an age per tree, which is exactly the
+per-tree state this ADR exists to avoid. What changed is the value on the other side. Growth is
+not decoration once a lumberjack is refused a sapling, so the age became a rule worth one integer
+per cell — written once, never touched, and justified on the same ground as the cell itself.
+
+Read the two together: this ADR says why the position, the rotation and the mature size stay
+derived, and 0033 says why the planting TICK does not.
 
 **One tree per cell is the only density control.** A nursery cannot be planted denser than
 its 8 m cells allow, and a player who wants more trees paints more ground. That is a cap

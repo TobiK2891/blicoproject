@@ -44,6 +44,7 @@ function delegating(): { actions: HudActions; setLive: (next: HudActions) => voi
       clearZone: (id) => live?.clearZone(id),
       buyFamily: () => live?.buyFamily(),
       buySettlers: () => live?.buySettlers(),
+      buyExplorer: () => live?.buyExplorer(),
     },
   };
 }
@@ -67,6 +68,7 @@ function noop(): HudActions {
     clearZone: () => {},
     buyFamily: () => {},
     buySettlers: () => {},
+    buyExplorer: () => {},
   };
 }
 
@@ -92,6 +94,7 @@ describe("the selection panel", () => {
       </I18nProvider>
     ));
     model.setSelectedCount(1);
+    model.setSelectedParties(1);
 
     let founded = 0;
     let centred = 0;
@@ -113,6 +116,7 @@ describe("the selection panel", () => {
       </I18nProvider>
     ));
     model.setSelectedCount(1);
+    model.setSelectedParties(1);
 
     let first = 0;
     let second = 0;
@@ -122,6 +126,25 @@ describe("the selection panel", () => {
     screen.getByRole("button", { name: /gr(ü|u)nden|found/i }).click();
     expect(first).toBe(1);
     expect(second).toBe(1);
+  });
+
+  it("withholds founding from an explorer", () => {
+    // Not a mirrored rule but a structural one: an explorer cannot found ANYWHERE, so an enabled button
+    // would be a control whose every use comes back refused. The simulation refuses it on the same
+    // `UnitKind`, which is what keeps the two from drifting.
+    const model = createHudModel();
+    render(() => (
+      <I18nProvider>
+        <SelectionPanel model={model} actions={noop()} />
+      </I18nProvider>
+    ));
+    model.setSelectedCount(1);
+    model.setSelectedExplorers(1);
+    const found = screen.getByRole("button", { name: /gr(ü|u)nden|found/i });
+    expect((found as HTMLButtonElement).disabled).toBe(true);
+    // And the panel names it as an explorer rather than as a settler group, so the disabled button
+    // has a visible reason beside it.
+    expect(document.querySelector(".hud-selection")!.textContent).toMatch(/Kundschafter|explorer/i);
   });
 
   it("disables founding while the selection is walking", () => {
@@ -135,6 +158,7 @@ describe("the selection panel", () => {
       </I18nProvider>
     ));
     model.setSelectedCount(1);
+    model.setSelectedParties(1);
     model.setOrder("moving");
     const button = screen.getByRole("button", { name: /gr(ü|u)nden|found/i }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);

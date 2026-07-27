@@ -36,6 +36,7 @@ import {
   FAMILY_COST_WOOL,
   PAUSE_COOLDOWN_TICKS,
   PAUSE_FREE_RESUME_TICKS,
+  TREE_GROW_TICKS,
 } from "./config";
 import { BuildingKind, COST_WOOD } from "./econ/buildings";
 import { ZoneKind } from "./zones/types";
@@ -47,7 +48,7 @@ import { fromSnapshot, SNAPSHOT_KEYS, toSnapshot } from "./snapshot";
 import { createInitialState } from "./step/init";
 import { step, type SimEvent } from "./step/step";
 import type { Command } from "./commands/types";
-import { Control, Phase, type GameState } from "./types";
+import { Control, Phase, UnitKind, type GameState } from "./types";
 
 /** 2ⁿ+1, giving a 32×32-node search graph. */
 const SIZE = 65;
@@ -364,6 +365,33 @@ function script(): Map<number, Command[]> {
     // shepherd's two fleeces. A refused purchase digests differently from an accepted one, which is the
     // point of scripting both.
     at(5101, { type: "buyFamily", owner: 1, settlementId: 1 }),
+    // A SECOND shepherd on the same meadow, which does two jobs at once. It pays for the explorer below —
+    // wool is the scarce good in this fixture, at about one fleece every seventy seconds — and it puts two
+    // workers on one zone into the digest, so a peer that still gave both the same work cell would place one
+    // of them somewhere else and diverge. Family 1 is the one that built the hut and has been idle since.
+    at(5200, {
+      type: "setJob",
+      owner: 1,
+      familyId: 1,
+      job: JobKind.Shepherd,
+      zoneId: 3,
+      targetId: 0,
+    }),
+    // An explorer, and then a walk. The second unit kind is worth having in the digest for one reason: a
+    // peer that read the settler party's row out of the stat table would move it at 4 m/s instead of 8 and
+    // diverge on the very next tick. This late because five wool is seven fleeces after the family bought
+    // at 5 100 spent two.
+    at(8800, { type: "buyExplorer", owner: 1, settlementId: 1 }),
+    at(8820, {
+      type: "moveUnits",
+      owner: 1,
+      unitIds: [3],
+      // Far enough that it is still walking when the run ends, so the digest covers a MOVING explorer
+      // rather than one standing at a destination — which is where a wrong speed would hide.
+      x: 44 * CELL_SIZE,
+      z: 58 * CELL_SIZE,
+      queue: false,
+    }),
   ]);
 }
 
@@ -402,7 +430,10 @@ describe("the golden run", () => {
    * — about 2 700 ticks end to end from the assignment at 1 930. At 4 800 the reap had happened and the
    * grain was still on the farmer's shoulder, so nothing about the harvest reached a store.
    */
-  const GOLDEN_TICKS = 5200;
+  // Long enough for a planted tree to reach five minutes (`TREE_GROW_TICKS`) and be felled. The run was
+  // 5 200 while growth did not exist, which left the digest blind to the one rule that decides whether a
+  // nursery's trees are wood yet: the forester's first tree goes in around tick 2 500 and matures at 8 500.
+  const GOLDEN_TICKS = 9600;
 
   it("is stable across two runs in one process", () => {
     const a = run(GOLDEN_TICKS);
@@ -453,8 +484,12 @@ describe("the golden run", () => {
         .join(", ");
       throw new Error(`no settlement founded. rejections: ${reasons}`);
     }
-    // …which consumed the party, so the immediate second attempt had no unit to act on.
-    expect(state.units).toHaveLength(1);
+    // …which consumed the party, so the immediate second attempt had no unit to act on. Two units are left
+    // at the end: slot 0's party, which never founds, and the explorer slot 1 recruits at tick 8 800.
+    expect(state.units).toHaveLength(2);
+    expect(state.units.filter((u) => u.owner === 1 && u.kind === UnitKind.Settlers)).toHaveLength(
+      0,
+    );
     expect(events.some((e) => e.type === "commandRejected" && e.reason === "no-such-unit")).toBe(
       true,
     );
@@ -463,8 +498,9 @@ describe("the golden run", () => {
     const settlement = state.settlements[0]!;
     const camp = state.buildings.find((b) => b.id === settlement.coreId)!;
     expect(camp.kind).toBe(BuildingKind.Camp);
-    // Five founders plus the one raised at tick 4 700.
-    expect(state.families).toHaveLength(FAMILIES_PER_PARTY + 1);
+    // Five founders, plus the one raised at tick 5 100, minus the one that left as the explorer at 8 800.
+    // The explorer taking a household is the whole reason this number does not simply grow.
+    expect(state.families).toHaveLength(FAMILIES_PER_PARTY);
 
     const hut = state.buildings.find((b) => b.kind === BuildingKind.Hut);
     if (!hut) {
@@ -566,9 +602,30 @@ describe("the golden run", () => {
     // mystery shift in the digest.
     for (const family of state.families) expect(family.fedTick).toBeLessThan(GOLDEN_TICKS);
 
+    // The explorer was recruited, walked, and is not a settler party. Asserted because a REFUSED purchase
+    // digests just as stably as an accepted one: without this the run could be covering nothing at all.
+    const explorer = state.units.find((u) => u.kind === UnitKind.Explorer);
+    if (!explorer) {
+      const reasons = events
+        .filter((e) => e.type === "commandRejected")
+        .map((e) => `${e.tick}:${e.reason}`)
+        .join(", ");
+      throw new Error(`no explorer recruited. rejections: ${reasons}`);
+    }
+    // It left the Camp under its own steam, which is what puts the SECOND stat row into the digest — a peer
+    // reading the party's speed for it would be somewhere else entirely by now.
+    const fromCore = Math.abs(explorer.x - camp.x) + Math.abs(explorer.z - camp.z);
+    expect(fromCore, "the explorer walked away from its core").toBeGreaterThan(100);
+
     // And the forester planted. `state.planted` is the one per-tree fact that IS state, so a digest that
     // never saw it non-empty would not be protecting it at all.
     expect(state.planted.length, "the forester planted at least once").toBeGreaterThan(0);
+    // Every tree carries the tick it went in, and those ticks are hashed: index-aligned, so a peer whose
+    // planting landed one tick later diverges here rather than five minutes later when it fails to fell.
+    expect(state.plantedTick).toHaveLength(state.planted.length);
+    for (const tick of state.plantedTick) expect(tick).toBeGreaterThan(0);
+    // The run is long enough that the first trees have matured, which is what makes them fellable at all.
+    expect(Math.min(...state.plantedTick)).toBeLessThan(GOLDEN_TICKS - TREE_GROW_TICKS);
     const nursery = state.zones.find((z) => z.kind === ZoneKind.Reforestation)!;
     for (const cell of state.planted) expect(nursery.cells).toContain(cell);
     // Planting adds to one set and felling to the other, so a nursery's trees never look like felled ones.
@@ -618,8 +675,17 @@ function ctxSize(state: GameState): number {
  * the wood and never approaches a cap, so both versions accept exactly the same commands. It moved only
  * because `SIM_VERSION` is itself hashed. A quiet digest is therefore not evidence that nothing changed;
  * what covers those two rules is a named test each, in `zones.test.ts` and `jobs.test.ts`.
+ *
+ * Re-baselined at `SIM_VERSION` 13, for the explorer and for tree growth. The run is 9 600 ticks rather
+ * than 5 200 so a planted tree passes five minutes inside it, the script recruits an explorer and walks it
+ * — a second stat row that a peer reading the party's speed would get wrong on the first tick — and puts a
+ * second shepherd on one meadow, so two workers on one zone are in the digest too.
+ *
+ * One thing this run does NOT cover, stated so nobody assumes otherwise: a lumberjack REFUSING a sapling.
+ * The script's nursery sits on the fixture's dense wood, so natural trees are always the nearer choice and
+ * the planted ones are never reached. `jobs.test.ts` asserts that rule from both sides of the five minutes.
  */
-const GOLDEN_CHECKSUM = "7db703e1";
+const GOLDEN_CHECKSUM = "624c8817";
 
 describe("pause rules", () => {
   const ctx = fixtureContext();

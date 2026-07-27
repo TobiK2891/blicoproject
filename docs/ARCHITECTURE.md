@@ -274,6 +274,20 @@ kinds, six kinds of work zone, nine jobs.
   too coarse to follow a treeline. Ground is still sampled per nav vertex; the finer grid buys
   the shape of the selection, not finer terrain.
   ([ADR 0030](adr/0030-zones-are-brushed-cell-sets.md))
+- **A unit's kind is what withholds a capability.** An explorer walks at 8 m/s, sees exactly as far
+  as a settler party, draws as one figure rather than fifteen, and cannot found a settlement —
+  because `foundSettlement` asks for `UnitKind.Settlers` by name rather than for "a unit". The
+  refusal is therefore a rule the UI can read instead of an omission it has to guess at.
+  ([ADR 0032](adr/0032-a-second-unit-kind.md))
+- **A planted tree carries the tick it went in**, and that one integer per cell turns growth from a
+  look into a rule: five minutes before a lumberjack may take it, so a managed wood runs at a
+  cadence — two planted a minute, about ten growing at once, about two maturing a minute. Its size
+  is applied in one place, and the renderer re-pushes on a clock because a tree changes with no
+  command behind it. ([ADR 0033](adr/0033-a-planted-tree-stores-its-age.md))
+- **A crop and a flock are what a zone LOOKS like, not things that exist.** Wheat is derived from a
+  field's stage — green while sown, gold while ripe, four 4 m tiles per 8 m cell — and a pasture
+  carries ten sheep per shepherd assigned to it. Both vanish when the state that implies them does,
+  with nothing to clean up: 44 crop tiles are one instanced draw and 30 sheep are two.
 - **The people who work are not units.** An employed family is a record with a phase and two
   timers — no position, no vision, no per-tick path query. Its figure is an animation the
   client interpolates along a route it re-derives from the two stored endpoints. One walk has
@@ -373,8 +387,14 @@ Things deliberately left unfinished, so nobody has to rediscover them:
   density control there is; a player who wants more trees paints more ground. Natural forest
   reaches ~13 m spacing, so a plantation is deliberately the denser of the two.
   ([ADR 0028](adr/0028-trees-stay-derived.md))
-- **A planted tree never grows.** Its size is drawn once from its cell, because a size that
-  changed with time would need an age per tree — the per-tree state the whole design avoids.
+- **Sheep do not move.** The GLB is skinned and has an idle clip; it is baked into its rest pose and
+  instanced instead, because thirty animated sheep would cost what thirty villagers cost for an
+  animal in the middle distance that is not doing anything. A cheap grazing motion would be a
+  per-sheep offset from the client clock, not a mixer each.
+- **A crop is per FIELD, not per cell.** The whole field turns green when it is sown and gold when
+  it ripens, because the simulation's field has one stage — so a farmer working the near corner
+  changes the far corner too. Per-cell sowing would be per-cell state and a farmer that visited
+  every cell.
 - **A brush stroke is the most expensive command in the game**, at 5.5–8.2 ms — about a sixth
   of a tick, and four times what it cost on the 16 m grid. It is bounded and it is measured;
   it is also the number to watch if the zone grid is ever subdivided again.

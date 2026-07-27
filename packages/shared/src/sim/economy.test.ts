@@ -17,13 +17,19 @@ import {
   CARRIED_FOOD,
   CARRIED_WOOD,
   DEFAULT_GAME_CONFIG,
+  EXPLORER_COST_FOOD,
+  EXPLORER_COST_WOOL,
+  EXPLORER_SPEED,
   FAMILIES_PER_PARTY,
   FAMILY_COST_FOOD,
   FAMILY_COST_WOOL,
   FOOD_INTERVAL_TICKS,
   RIPEN_TICKS,
+  SETTLER_SPEED,
+  TICK_RATE,
 } from "./config";
 import { runtimeFor } from "./runtime";
+import { fromSnapshot, toSnapshot } from "./snapshot";
 import { createInitialState } from "./step/init";
 import { step, type SimEvent } from "./step/step";
 import { BuildingKind } from "./econ/buildings";
@@ -33,7 +39,7 @@ import { FieldStage, ZoneKind } from "./zones/types";
 import { ZONE_SUBDIV } from "./zones/grid";
 import { isHungry } from "./step/upkeep";
 import type { Command, RejectReason, ZoneRect } from "./commands/types";
-import type { Building, GameState, Zone } from "./types";
+import { UnitKind, type Building, type GameState, type Zone } from "./types";
 
 const SIZE = 129;
 
@@ -543,5 +549,132 @@ describe("buying settlers", () => {
     expect(current.families.filter((f) => f.settlementId === second.id)).toHaveLength(
       FAMILIES_PER_PARTY,
     );
+  });
+});
+
+describe("recruiting an explorer", () => {
+  /** Enough food and wool for one explorer, and five idle families to take one from. */
+  function ready() {
+    const { runtime, state } = settled();
+    let current = stock(state, camp(state).id, Good.Food, EXPLORER_COST_FOOD + 5);
+    current = stock(current, camp(current).id, Good.Wool, EXPLORER_COST_WOOL + 5);
+    return { runtime, state: current };
+  }
+
+  const recruit = (): Command => ({ type: "buyExplorer", owner: 0, settlementId: 1 });
+
+  it("takes the goods and one household, and puts one unit on the map", () => {
+    const { runtime, state } = ready();
+    const food = camp(state).stock[Good.Food]!;
+    const wool = camp(state).stock[Good.Wool]!;
+    const next = run(state, runtime, [recruit()]);
+    expect(next.units.length).toBe(state.units.length + 1);
+    // One family, not five: an explorer is one person. This is the number that would silently become
+    // five if the party's constant were reused here.
+    expect(next.families.length).toBe(state.families.length - 1);
+    expect(camp(next).stock[Good.Food]).toBe(food - EXPLORER_COST_FOOD);
+    expect(camp(next).stock[Good.Wool]).toBe(wool - EXPLORER_COST_WOOL);
+    expect(next.units[next.units.length - 1]!.kind).toBe(UnitKind.Explorer);
+  });
+
+  it("is refused without the wool, and without a household to spare", () => {
+    const { runtime, state } = ready();
+    const broke = stock(state, camp(state).id, Good.Wool, 0);
+    expect(reasonOf(broke, runtime, [recruit()]).reason).toBe("not-enough-wool");
+
+    // Every family at work: the same refusal a settler party gets, for the same reason.
+    const core = coreCell(state);
+    let busy = withBuilding(state, runtime, BuildingKind.ShepherdHut, 28);
+    busy = stock(busy, camp(busy).id, Good.Food, EXPLORER_COST_FOOD + 5);
+    busy = stock(busy, camp(busy).id, Good.Wool, EXPLORER_COST_WOOL + 5);
+    busy = run(busy, runtime, [
+      paint(ZoneKind.Meadow, [{ i: core.i + 8, j: core.j - 4, w: 4, h: 4 }]),
+    ]);
+    const meadow = busy.zones[0]!;
+    for (const id of [1, 2, 3, 4, 5]) {
+      busy = run(busy, runtime, [assign(id, JobKind.Shepherd, meadow.id)]);
+    }
+    expect(reasonOf(busy, runtime, [recruit()]).reason).toBe("no-idle-family");
+  });
+
+  it("walks twice as far as a settler party in the same time", () => {
+    // The whole point of the unit, asserted as distance covered rather than as the constant: a stat table
+    // read for the wrong kind is exactly the mistake that would leave an explorer walking at 4 m/s.
+    //
+    // Two states rather than a race in one, because a settlement cannot hold both at once: founding
+    // CONSUMES the party, so the party has to be measured before there is anywhere to recruit from. Same
+    // fixture, same heading, same movement code — which is what the comparison is about.
+    const seconds = 10;
+    const walkFor = (state: GameState, runtime: Runtime, unitId: number) => {
+      let current = run(state, runtime, [
+        { type: "moveUnits", owner: 0, unitIds: [unitId], x: 400, z: 640, queue: false },
+      ]);
+      const from = current.units.find((u) => u.id === unitId)!;
+      const start = { x: from.x, z: from.z };
+      for (let k = 0; k < seconds * TICK_RATE; k++) {
+        current = step(current, [], DEFAULT_GAME_CONFIG, runtime);
+      }
+      const now = current.units.find((u) => u.id === unitId)!;
+      const dx = now.x - start.x;
+      const dz = now.z - start.z;
+      return Math.sqrt(dx * dx + dz * dz);
+    };
+
+    const partyRuntime = runtimeFor(ctx);
+    const byParty = walkFor(createInitialState(ctx, [{ slot: 0, spawnIndex: 0 }]), partyRuntime, 1);
+
+    const { runtime, state } = ready();
+    const recruited = run(state, runtime, [recruit()]);
+    const explorer = recruited.units[recruited.units.length - 1]!;
+    const byExplorer = walkFor(recruited, runtime, explorer.id);
+
+    // Within a metre of each stat, and a clear factor of two apart.
+    expect(byParty).toBeGreaterThan(SETTLER_SPEED * seconds - 2);
+    expect(byParty).toBeLessThan(SETTLER_SPEED * seconds + 2);
+    expect(byExplorer).toBeGreaterThan(EXPLORER_SPEED * seconds - 2);
+    expect(byExplorer / byParty).toBeGreaterThan(1.8);
+  });
+
+  it("survives a snapshot round trip as an explorer, not as a party", () => {
+    // The decoder used to hardcode `Settlers` — reasonably, when that was the only kind. Left alone it
+    // would have restored every rejoining client's explorer as a settler party: half the speed, and able
+    // to found. A round trip is the only place that shows up.
+    const { runtime, state } = ready();
+    const current = run(state, runtime, [recruit()]);
+    const restored = fromSnapshot(toSnapshot(current), SIZE);
+    expect(restored.units.map((u) => u.kind)).toEqual(current.units.map((u) => u.kind));
+    expect(restored.units[restored.units.length - 1]!.kind).toBe(UnitKind.Explorer);
+  });
+
+  it("cannot found a settlement", () => {
+    // The refusal is on the KIND. Without it an explorer would found for five food and five wool, which
+    // is a third of what a settler party costs and skips the party entirely.
+    const { runtime, state } = ready();
+    let current = run(state, runtime, [recruit()]);
+    const explorer = current.units[current.units.length - 1]!;
+    current = run(current, runtime, [
+      {
+        type: "moveUnits",
+        owner: 0,
+        unitIds: [explorer.id],
+        x: camp(current).x + 620,
+        z: camp(current).z,
+        queue: false,
+      },
+    ]);
+    current = until(
+      current,
+      runtime,
+      (s) => {
+        const unit = s.units.find((u) => u.id === explorer.id);
+        return unit !== undefined && unit.path.length <= unit.pathSeg;
+      },
+      20_000,
+    );
+    expect(
+      reasonOf(current, runtime, [{ type: "foundSettlement", owner: 0, unitId: explorer.id }])
+        .reason,
+    ).toBe("wrong-unit-kind");
+    expect(current.settlements).toHaveLength(1);
   });
 });

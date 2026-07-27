@@ -159,6 +159,11 @@ export const CommandSchema = z.discriminatedUnion("type", [
     owner: z.number().int().nonnegative(),
     settlementId: Id,
   }),
+  z.object({
+    type: z.literal("buyExplorer"),
+    owner: z.number().int().nonnegative(),
+    settlementId: Id,
+  }),
   z.object({ type: z.literal("pauseMatch"), owner: z.number().int().nonnegative() }),
   z.object({ type: z.literal("resumeMatch"), owner: z.number().int().nonnegative() }),
 ]);

@@ -254,6 +254,10 @@ export const de: Dictionary = {
         one: "{count} Familie dabei",
         other: "{count} Familien dabei",
       },
+      explorers: {
+        one: "{count} Kundschafter",
+        other: "{count} Kundschafter",
+      },
     },
     selection: {
       empty: "Nichts ausgewählt",
@@ -293,6 +297,7 @@ export const de: Dictionary = {
       "ground-too-steep": "Der Boden hier ist zu ungleichmäßig",
       "not-enough-wood": "Zu wenig Holz",
       "no-idle-family": "Keine Familie ist frei zum Bauen",
+      "wrong-unit-kind": "Nur Siedler können eine Siedlung gründen",
       "too-many-sites": "Du baust schon so viel wie möglich gleichzeitig",
       "building-limit": "Diese Siedlung hat keinen Platz für ein weiteres Gebäude",
       "already-built": "Das steht schon",
@@ -359,6 +364,8 @@ export const de: Dictionary = {
       buyFamilyHint: "Kostet Nahrung und Wolle und braucht eine freie Wohnung",
       buySettlers: "Siedler aussenden",
       buySettlersHint: "Fünf Familien ohne Arbeit, dazu ihre Vorräte",
+      buyExplorer: "Kundschafter anwerben",
+      buyExplorerHint: "5 Nahrung, 5 Wolle und eine Familie ohne Arbeit. Doppelt so schnell.",
       hungry: {
         one: "{count} Familie hat nichts zu essen",
         other: "{count} Familien haben nichts zu essen",

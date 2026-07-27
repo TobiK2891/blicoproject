@@ -19,6 +19,7 @@ import {
   treesLeft,
   familyProblem,
   settlersProblem,
+  explorerProblem,
   hungryCount,
   isHungry,
   JobKind,
@@ -111,6 +112,7 @@ export function summariseSettlement(state: GameState, settlement: Settlement): S
     // offer something the command would refuse — the arrangement `affordProblem` already has.
     familyProblem: familyProblem(state, settlement),
     settlersProblem: player ? settlersProblem(state, player, settlement) : "no-such-unit",
+    explorerProblem: explorerProblem(state, settlement),
     hungry: hungryCount(state, settlement.id),
   };
 }

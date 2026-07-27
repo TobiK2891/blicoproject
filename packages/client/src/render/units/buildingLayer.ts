@@ -18,7 +18,7 @@ import {
 import { loadProto, type ModelProto } from "../core/models";
 import { buildingUrl } from "./catalogue";
 import { placeholderBuilding } from "./placeholderProto";
-import { NEUTRAL_MATERIAL, disposePair, playerPair, type MaterialPair } from "./tint";
+import { NEUTRAL_MATERIAL, disposePair, paletteName, playerPair, type MaterialPair } from "./tint";
 
 /**
  * Draws buildings: one `InstancedMesh` per (kind, state, owner, submesh).
@@ -323,7 +323,8 @@ export class BuildingLayer {
     const built: Bucket = { meshes: [], skirt: null, capacity: room, count: 0 };
 
     for (const sub of proto?.submeshes ?? []) {
-      const material = sub.material.name === NEUTRAL_MATERIAL ? pair.neutral : pair.tinted;
+      const material =
+        paletteName(sub.material.name) === NEUTRAL_MATERIAL ? pair.neutral : pair.tinted;
       const mesh = new InstancedMesh(sub.geometry, material, room);
       mesh.castShadow = true;
       mesh.receiveShadow = true;

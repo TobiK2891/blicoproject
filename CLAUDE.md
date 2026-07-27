@@ -62,10 +62,12 @@ play-test; tokens are kept per tab in `sessionStorage` precisely so that works.
     `visibleTo` as a required field. (ADR 0021) That pass is `FogMask.writeMinimapPixel` —
     the ONE place a minimap pixel is decided. Any new minimap overlay goes through it, or
     the property stops being structural.
-13. **Only the trees that CHANGED are stored**, as two sets: `state.felled` (packed tree keys) and
-    `state.planted` (zone cells). Both are path-dependent, so neither is derivable. Everything else
-    about a tree — position, size, model — stays derived. Because they are sets and not counters, the
-    tree a lumberjack takes can be chosen by geography: the standing one nearest its store. (ADR 0028)
+13. **Only the trees that CHANGED are stored**, as two sets plus one clock: `state.felled` (packed
+    tree keys), `state.planted` (zone cells) and `state.plantedTick` (index-aligned with it). All
+    three are path-dependent, so none is derivable. Everything else about a tree — position, mature
+    size, model — stays derived, and growth is applied in exactly one place (`plantedByChunk`).
+    Because they are sets and not counters, the tree a lumberjack takes can be chosen by geography:
+    the standing one nearest its store, and only if it has grown. (ADR 0028, ADR 0033)
 14. **A good exists in exactly one place: `Building.stock`.** There is no resource pool;
     a settlement's totals are a sum, computed when asked. Wood is spendable from any store,
     food is edible only from a Warehouse or the core — and that asymmetry is what the
@@ -144,6 +146,12 @@ it passes.
   Transporter, Baker, and the implicit Builder. Gathering is capped by zone area; a forester's
   trees are world state, so wood is renewable
 - ✅ Growth — per-family food upkeep, `buyFamily`, `buySettlers`, the centre upgrade
+- ✅ Explorer — a second unit kind at 8 m/s that cannot found, bought with food, wool and one
+  household; one figure where a party draws fifteen
+- ✅ Trees grow — `state.plantedTick` ages every planted tree, five minutes to maturity, and a
+  lumberjack will not take a sapling. A forester plants two a minute and never walks home
+- ✅ Crops and flocks — wheat in two stages on a field, ten sheep per shepherd on a pasture, both
+  derived from the zone and instanced
 - ⬜ Combat and victory conditions
 
-769 tests. Known gaps are listed at the end of `docs/ARCHITECTURE.md`.
+783 tests. Known gaps are listed at the end of `docs/ARCHITECTURE.md`.

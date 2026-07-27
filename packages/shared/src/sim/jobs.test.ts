@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { Biome } from "../terrain/biome";
 import { CELL_SIZE, createHeightfield } from "../terrain/field";
 import { buildSimContext, type SimContext, type SimTerrain } from "./context";
-import { CARRIED_FOOD, DEFAULT_GAME_CONFIG } from "./config";
+import { CARRIED_FOOD, DEFAULT_GAME_CONFIG, TICK_RATE, TREE_GROW_TICKS } from "./config";
 import { runtimeFor } from "./runtime";
 import { fromSnapshot, toSnapshot } from "./snapshot";
 import { checksumState } from "./checksum";
@@ -752,6 +752,84 @@ describe("wood is renewable", () => {
     const foraged = run(current, runtime, [paint(ZoneKind.Foraging, [field])]);
     expect(foraged.zones).toHaveLength(1);
     expect(foraged.zones[0]!.kind).toBe(ZoneKind.Foraging);
+  });
+});
+
+describe("a planted tree has to grow before it is wood", () => {
+  it("refuses a lumberjack the sapling a forester just put in, and lets it have the tree five minutes later", () => {
+    // The rule the stored age exists for, asserted from both sides of the same five minutes. Without it a
+    // managed wood is a perpetual-motion machine: a forester plants, a lumberjack takes it out on the same
+    // ground seconds later, and the pair produce wood as fast as they can walk.
+    const { runtime, state } = settled(fixture(() => 0));
+    const core = coreCell(state);
+    const patch = { i: core.i + 4, j: core.j, w: 2, h: 1 };
+
+    let current = run(state, runtime, [paint(ZoneKind.Reforestation, [patch])]);
+    const nursery = current.zones[0]!;
+    current = run(current, runtime, [assign(first(current).id, JobKind.Forester, nursery.id)]);
+    current = until(current, runtime, (s) => s.planted.length >= 1, 20_000);
+    const plantedAt = current.plantedTick[0]!;
+    expect(plantedAt).toBeGreaterThan(0);
+
+    // Take the forester off and put a wood on the same ground, so the only thing to fell is the sapling.
+    current = run(current, runtime, [assign(first(current).id, JobKind.None)]);
+    current = run(current, runtime, [
+      { type: "eraseZone", owner: 0, settlementId: 1, rects: [patch] },
+    ]);
+    current = run(current, runtime, [paint(ZoneKind.Deforestation, [patch])]);
+    const wood = current.zones[0]!;
+    current = run(current, runtime, [assign(first(current).id, JobKind.Lumberjack, wood.id)]);
+
+    // While the tree is young the lumberjack has nothing to do and says so — not "no zone", not silence.
+    const young = until(
+      current,
+      runtime,
+      (s) => first(s).stall === Stall.NoTrees,
+      TREE_GROW_TICKS - 200,
+    );
+    expect(young.planted).toHaveLength(1);
+
+    // And once it is grown the same worker, with the same job on the same zone, takes it.
+    const older = until(young, runtime, (s) => s.planted.length === 0, TREE_GROW_TICKS + 20_000);
+    expect(older.tick - plantedAt).toBeGreaterThanOrEqual(TREE_GROW_TICKS);
+    // The stall cleared itself: nothing was re-issued, the ground simply became workable.
+    expect(first(older).stall).not.toBe(Stall.NoTrees);
+  });
+
+  it("plants about two trees a minute, because a forester never walks home", () => {
+    // "Two a minute" is the design number, and it is only reachable without a return leg: the round trip
+    // to a 90 m nursery took about ninety seconds, so the old cycle planted two thirds of a tree a minute.
+    // What is asserted is the RATE rather than the cycle's shape, because the rate is the thing the player
+    // feels — and it is what would silently regress if a walk home came back.
+    const { runtime, state } = settled(fixture(() => 0));
+    const core = coreCell(state);
+    let current = run(state, runtime, [
+      // Wide enough that it never runs out of holes over the window measured below.
+      paint(ZoneKind.Reforestation, [{ i: core.i + 4, j: core.j - 3, w: 6, h: 6 }]),
+    ]);
+    const nursery = current.zones[0]!;
+    current = run(current, runtime, [assign(first(current).id, JobKind.Forester, nursery.id)]);
+
+    // Start counting from the FIRST tree, so the walk out from the settlement is not charged to the rate.
+    current = until(current, runtime, (s) => s.planted.length >= 1, 20_000);
+    const startTick = current.tick;
+    const startCount = current.planted.length;
+    const minutes = 3;
+    const window = minutes * 60 * TICK_RATE;
+    for (let k = 0; k < window; k++) current = run(current, runtime);
+
+    const planted = current.planted.length - startCount;
+    expect(current.tick - startTick).toBe(window);
+    // Exactly two a minute as measured: `PLANT_TICKS` is 24 s and the step to the next hole is ~6, which is
+    // where the 24 comes from. Both bounds bite. A return leg would put this at 2 for the whole window
+    // (0.67/min), and picking the next hole nearest the STORE instead of nearest the forester measured 5
+    // rather than 6 — the arc of cells equidistant from home is as wide as the nursery.
+    expect(planted).toBe(minutes * 2);
+    // Every one of them carries the tick it went in, index-aligned with its cell.
+    expect(current.plantedTick).toHaveLength(current.planted.length);
+    for (let k = 1; k < current.plantedTick.length; k++) {
+      expect(current.plantedTick[k]).toBeGreaterThan(0);
+    }
   });
 });
 

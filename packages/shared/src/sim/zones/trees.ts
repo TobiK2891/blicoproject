@@ -297,12 +297,16 @@ export function treeKey(chunkKey: number, index: number): number {
  *
  * Natural trees first, then the plantation: a lumberjack clears standing wood before touching what a
  * forester put in. Ties break on the packed key and on the cell, so two peers cannot disagree.
+ *
+ * `fellable` is the GROWN planted cells (`grownPlanted`), never the full planted set. A sapling is a tree
+ * for every other purpose — it makes ground foragable and refuses a field — but it is not wood yet, and
+ * that distinction is what the five-minute growth rule consists of.
  */
 export function nextFelling(
   ctx: SimContext,
   index: TreeIndex,
   felled: ReadonlySet<number>,
-  planted: ReadonlySet<number>,
+  fellable: ReadonlySet<number>,
   cells: readonly number[],
   toX: number,
   toZ: number,
@@ -327,7 +331,7 @@ export function nextFelling(
 
   let bestCell = -1;
   let bestPlanted = 0;
-  for (const cell of plantedOn(planted, cells)) {
+  for (const cell of plantedOn(fellable, cells)) {
     const tree = plantedTreeAt(ctx, cell);
     const dx = tree.x - toX;
     const dz = tree.z - toZ;
@@ -463,9 +467,10 @@ export function treesLeft(
   index: TreeIndex,
   cells: readonly number[],
   felled: ReadonlySet<number>,
-  planted: ReadonlySet<number>,
+  /** The GROWN planted cells, for the reason `nextFelling` gives: a sapling is not yet wood. */
+  fellable: ReadonlySet<number>,
 ): number {
-  return standingOn(ctx, index, felled, cells) + plantedOn(planted, cells).length;
+  return standingOn(ctx, index, felled, cells) + plantedOn(fellable, cells).length;
 }
 
 /**

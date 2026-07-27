@@ -50,10 +50,25 @@ export const EMPTY_PATH: readonly PathPoint[] = Object.freeze([]);
 
 /** Unit kinds, as small integers so the checksum needs no string hashing. */
 export const UnitKind = {
+  /** The party of five families that founds a settlement, and is consumed doing it. */
   Settlers: 0,
+  /**
+   * One person, twice as fast, who reveals ground and can do nothing else.
+   *
+   * The kind is what withholds founding: `foundSettlement` asks for `Settlers` by name rather than
+   * for "a unit", so an explorer cannot found and the refusal is a rule rather than an omission.
+   */
+  Explorer: 1,
 } as const;
 
 export type UnitKindId = (typeof UnitKind)[keyof typeof UnitKind];
+
+export const UNIT_KIND_COUNT = 2;
+
+/** Stable order for UI lists and i18n keys (`match.unit.<key>`). */
+export const UNIT_KEYS = ["settlers", "explorer"] as const;
+
+export type UnitKey = (typeof UNIT_KEYS)[number];
 
 export interface Unit {
   /** Dense and ascending; never reused, so a stale reference cannot alias a new unit. */
@@ -165,6 +180,23 @@ export interface GameState {
    * See `zones/planting.ts` for the design this replaced and why it could not close that loop.
    */
   planted: number[];
+  /**
+   * The tick each planted tree went into the ground, index-aligned with `planted`.
+   *
+   * Two arrays rather than one array of pairs, because `planted` is a SORTED CELL LIST and everything
+   * built on it depends on that — the RLE in the snapshot, the set memoisation, `plantedOn`. A pair list
+   * would have had to keep the same order anyway and would have re-sorted on every read.
+   *
+   * The index alignment is the invariant, and `planting.ts` owns both arrays for exactly that reason:
+   * `plantCell` and `unplantCell` write them together, so no caller can move one without the other. A
+   * drift would not crash — it would age the wrong tree, and the symptom would be a sapling that could
+   * be felled beside a grown tree that could not.
+   *
+   * A tick rather than a countdown: written once when the tree is planted and never touched again, where
+   * a countdown would be a per-tick write over every tree in the match and would replace the array every
+   * tick, defeating the array-identity caches that make the derived sets cheap.
+   */
+  plantedTick: number[];
   /**
    * Natural trees that have been cut down, as packed `(chunkKey, index)` keys, ascending and unique.
    *

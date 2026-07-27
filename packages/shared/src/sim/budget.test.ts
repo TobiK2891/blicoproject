@@ -472,7 +472,10 @@ function measure(sizeKey: MapSizeKey): Measured {
   const nurseryCells = Array.from({ length: 500 }, (_, k) => centreCell * zoneSizeOf(ctx.size) + k);
   const PLANTS = 20;
   const t10 = performance.now();
-  for (let k = 0; k < PLANTS; k++) plantedByChunk({ planted: nurseryCells }, ctx);
+  const nurseryTicks = nurseryCells.map((_, k) => k * 600);
+  for (let k = 0; k < PLANTS; k++) {
+    plantedByChunk({ planted: nurseryCells, plantedTick: nurseryTicks, tick: 400_000 }, ctx);
+  }
   const plantedMs = (performance.now() - t10) / PLANTS;
 
   // And the question a brush stroke asks of the planted set: is there a tree in reach. Measured because

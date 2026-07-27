@@ -272,6 +272,10 @@ export const en = {
         one: "{count} family aboard",
         other: "{count} families aboard",
       },
+      explorers: {
+        one: "{count} explorer",
+        other: "{count} explorers",
+      },
     },
     selection: {
       empty: "Nothing selected",
@@ -314,6 +318,7 @@ export const en = {
       "ground-too-steep": "The ground here is too uneven",
       "not-enough-wood": "Not enough wood",
       "no-idle-family": "No family is free to build it",
+      "wrong-unit-kind": "Only settlers can found a settlement",
       "too-many-sites": "Already building as much as you can at once",
       "building-limit": "This settlement cannot hold another building",
       "already-built": "That is already built",
@@ -381,6 +386,8 @@ export const en = {
       buyFamilyHint: "Costs food and wool, and needs a free place to live",
       buySettlers: "Send out settlers",
       buySettlersHint: "Five families without work, plus the supplies they carry",
+      buyExplorer: "Recruit explorer",
+      buyExplorerHint: "5 food, 5 wool and one family without work. Walks twice as fast.",
       hungry: {
         one: "{count} family has nothing to eat",
         other: "{count} families have nothing to eat",

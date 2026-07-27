@@ -4,16 +4,16 @@
  * The two moments a cycle changes the world. Everything between them is a timer.
  */
 
-import { CARRY_PER_TRIP } from "../../config";
+import { CARRY_PER_TRIP, TICK_RATE } from "../../config";
 import { JOB_PRODUCES, JobKind, type GoodId } from "../../econ/goods";
 import { acceptableAmount } from "../../econ/stock";
 import { CARRYING_NONE, WorkPhase } from "../../jobs/types";
-import { buildingById, zoneById } from "../../jobs/assign";
+import { buildingById, hopTicks, pickPlantingCell, takenCells, zoneById } from "../../jobs/assign";
 import { fellsTrees, FieldStage, growsCrop, plantsTrees, ZONE_JOB } from "../../zones/types";
 import { felledSetFor, fellTree, nextFelling, treeKey } from "../../zones/trees";
-import { plantCell, plantedSetFor, unplantCell } from "../../zones/planting";
+import { grownPlanted, plantCell, plantedSetFor, unplantCell } from "../../zones/planting";
 import type { SimRuntime } from "../../runtime";
-import type { Family, GameState } from "../../types";
+import type { Family, GameState, Zone } from "../../types";
 import type { SimEvent } from "../step";
 import { reap, sow } from "../fields";
 import {
@@ -65,7 +65,8 @@ export function finishWork(
   }
 
   if (fellsTrees(zone.kind)) {
-    const planted = plantedSetFor(state, runtime);
+    // The grown cells only, matching `begin.ts`: a sapling is not wood yet (`TREE_GROW_TICKS`).
+    const planted = grownPlanted(state, state.tick);
     const felled = felledSetFor(state, runtime);
     const store = buildingById(currentBuildings(state, w), family.targetId);
     const toX = store?.x ?? cellX(runtime, family.workCell);
@@ -95,7 +96,9 @@ export function finishWork(
     if ("natural" in taken) {
       state.felled = fellTree(state.felled, treeKey(taken.natural.chunkKey, taken.natural.index));
     } else {
-      state.planted = unplantCell(state.planted, taken.plantedCell);
+      const left = unplantCell(state.planted, state.plantedTick, taken.plantedCell);
+      state.planted = left.cells;
+      state.plantedTick = left.ticks;
     }
     events?.push({ type: "treeFelled", tick: state.tick, owner: family.owner, zoneId: zone.id });
   } else if (plantsTrees(zone.kind)) {
@@ -106,7 +109,11 @@ export function finishWork(
       stall(state, w, index, family, Stall.NoSpace);
       return;
     }
-    state.planted = plantCell(state.planted, family.workCell);
+    const grown = plantCell(state.planted, state.plantedTick, family.workCell, state.tick);
+    state.planted = grown.cells;
+    state.plantedTick = grown.ticks;
+    plantAgain(state, runtime, w, index, family, zone);
+    return;
   } else if (growsCrop(zone.kind)) {
     // The two-stage field. A trip to bare earth SOWS and brings nothing home; a trip to a ripe field
     // reaps and carries the grain. `advanceFields` does the waiting in between, so the farmer is never
@@ -125,6 +132,65 @@ export function finishWork(
   // nothing, which is the empty-handed walk home.
   const produced = JOB_PRODUCES[ZONE_JOB[zone.kind]];
   toStore(produced === null ? CARRYING_NONE : produced);
+}
+
+/**
+ * A forester straight on to the next hole, with no walk home in between.
+ *
+ * ## Why this job has no return leg
+ *
+ * Every other job's cycle is out, work, back, deposit — because every other job produces something that
+ * has to go somewhere. A forester produces nothing: it leaves its work in the ground. So the walk home
+ * was pure overhead, and it was expensive overhead — a 90 m nursery made the round trip about ninety
+ * seconds, which put the planting rate at two thirds of a tree a minute. Skipping it gives thirty seconds
+ * of planting plus a step of a cell or two, which is the two a minute the design asks for. The nursery
+ * grows outward from the settlement side (`pickPlantingCell`), so the step stays short as it fills.
+ *
+ * A Farmer's sowing trip deliberately keeps its walk home even though it also delivers nothing, and the
+ * asymmetry is the point: after sowing there is nothing to do at the field for a minute while the crop
+ * ripens, so standing in it would be a worker visibly idle in a place it cannot work.
+ *
+ * A full nursery stalls with `NoSpace` rather than walking home, which is also the honest report: the
+ * family has nowhere to plant, and it will resume the moment the player brushes more ground or a
+ * lumberjack clears a cell.
+ */
+function plantAgain(
+  state: GameState,
+  runtime: SimRuntime,
+  w: Writer,
+  index: number,
+  family: Family,
+  zone: Zone,
+): void {
+  // Nearest to the forester, not to the settlement — this is the one place those differ and it is worth
+  // being explicit about. `tryBegin` picks the FIRST hole nearest the store, so a plantation still starts on
+  // the settlement side and grows outward. But once the family is standing in the zone, "nearest the store"
+  // means the next hole is anywhere on an arc at the same distance from home, so a 48 m nursery had the
+  // forester crossing it end to end between plantings: measured, that was 12 s of walking against 24 s of
+  // work, and it was what held the rate at 1.7 a minute instead of 2. It carries nothing home, so the store
+  // has no claim on where it works next.
+  const next = pickPlantingCell(
+    runtime.ctx,
+    zone,
+    plantedSetFor(state, runtime),
+    takenCells(state, zone.id, family.id),
+    cellX(runtime, family.workCell),
+    cellZ(runtime, family.workCell),
+  );
+  if (next < 0) {
+    stall(state, w, index, family, Stall.NoSpace);
+    return;
+  }
+  writeFamily(state, w, index, {
+    ...family,
+    workCell: next,
+    workPhase: WorkPhase.ToWork,
+    // The step between two holes, not the leg from home: `travelTicks` is the assignment-time walk out and
+    // using it here would have a forester take half a minute to move eight metres.
+    workTicks: hopTicks(runtime.ctx, family.workCell, next, TICK_RATE),
+    carrying: CARRYING_NONE,
+    stall: Stall.None,
+  });
 }
 
 /** A transporter at the shed: lift a load and aim at where it is going. */

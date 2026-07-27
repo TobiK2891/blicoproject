@@ -10,7 +10,7 @@ import {
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { clipFor, type CharacterActivity, type CharacterRole } from "./catalogue";
 import type { CharacterCatalogue } from "./characterCatalogue";
-import { NEUTRAL_MATERIAL, disposePair, playerPair, type MaterialPair } from "./tint";
+import { NEUTRAL_MATERIAL, disposePair, paletteName, playerPair, type MaterialPair } from "./tint";
 
 /**
  * Draws animated people: one cloned skeleton and one `AnimationMixer` per figure.
@@ -357,7 +357,8 @@ export class CharacterLayer {
       const mesh = object as Mesh;
       if (!mesh.isMesh) return;
       const current = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-      mesh.material = current?.name === NEUTRAL_MATERIAL ? pair.neutral : pair.tinted;
+      mesh.material =
+        current && paletteName(current.name) === NEUTRAL_MATERIAL ? pair.neutral : pair.tinted;
     });
   }
 

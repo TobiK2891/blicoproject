@@ -3,8 +3,8 @@
  *
  * ## Why this file has to exist
  *
- * `protocol/snapshot.ts` duplicates five counts — building kinds, zone kinds, jobs, work phases, stall
- * reasons — and says why: it must stay free of simulation imports, because `sim` imports `protocol` and
+ * `protocol/snapshot.ts` duplicates six counts — building kinds, zone kinds, unit kinds, jobs, work phases,
+ * stall reasons — and says why: it must stay free of simulation imports, because `sim` imports `protocol` and
  * reaching back the other way would tangle the two. That reasoning is right, and it leaves the copies with
  * nothing keeping them honest. The file cited a `protocol.test.ts` that was never written, so for three
  * milestones the guarantee was a comment. Three stall reasons were then added for the farmer and the
@@ -35,6 +35,7 @@ import { BuildingKind } from "../sim/econ/buildings";
 import { JOB_KEYS } from "../sim/econ/goods";
 import { STALL_KEYS, WorkPhase } from "../sim/jobs/types";
 import { FieldStage, ZONE_COUNT, ZoneKind } from "../sim/zones/types";
+import { UNIT_KIND_COUNT } from "../sim/types";
 import { ZONE_SUBDIV } from "../sim/zones/grid";
 import { SnapshotSchema } from "./snapshot";
 
@@ -66,12 +67,20 @@ function realSnapshot(): ReturnType<typeof toSnapshot> {
       isWater: new Uint8Array(SIZE * SIZE),
       biome: new Uint8Array(SIZE * SIZE).fill(Biome.Grass),
       treeDensity: new Uint8Array(SIZE * SIZE),
-      spawns: [{ x: 64 * CELL_SIZE, z: 64 * CELL_SIZE }],
+      spawns: [
+        { x: 64 * CELL_SIZE, z: 64 * CELL_SIZE },
+        // A second spawn so a UNIT survives into the snapshot: slot 0's party is consumed by the founding
+        // below, and a fixture with no units could not test the unit kind's bound at all.
+        { x: 20 * CELL_SIZE, z: 20 * CELL_SIZE },
+      ],
     },
     "w".repeat(64),
   );
   const runtime = runtimeFor(ctx);
-  let state = createInitialState(ctx, [{ slot: 0, spawnIndex: 0 }]);
+  let state = createInitialState(ctx, [
+    { slot: 0, spawnIndex: 0 },
+    { slot: 1, spawnIndex: 1 },
+  ]);
   state = step(
     state,
     [{ type: "foundSettlement", owner: 0, unitId: 1 }],
@@ -101,6 +110,7 @@ function realSnapshot(): ReturnType<typeof toSnapshot> {
     DEFAULT_GAME_CONFIG,
     runtime,
   );
+  expect(state.units.length).toBeGreaterThan(0);
   expect(state.buildings.length).toBeGreaterThan(0);
   expect(state.families.length).toBeGreaterThan(0);
   expect(state.zones.length).toBeGreaterThan(0);
@@ -116,6 +126,13 @@ function accepts(record: "buildings" | "families" | "zones", slot: number, value
   // to poke one tuple slot without restating the whole shape.
   const rows = (copy as unknown as Record<string, number[][]>)[record]!;
   rows[0]![slot] = value;
+  return SnapshotSchema.safeParse(copy).success;
+}
+
+/** Parse a copy with one unit's kind overwritten. Units encode as OBJECTS, not tuples. */
+function acceptsUnitKind(value: number): boolean {
+  const copy = structuredClone(base);
+  (copy as unknown as { units: { k: number }[] }).units[0]!.k = value;
   return SnapshotSchema.safeParse(copy).success;
 }
 
@@ -165,6 +182,14 @@ describe("the wire's enum bounds", () => {
   it("admits the highest zone kind and refuses one past it", () => {
     expect(accepts("zones", ZONE_KIND_SLOT, ZONE_COUNT - 1)).toBe(true);
     expect(accepts("zones", ZONE_KIND_SLOT, ZONE_COUNT)).toBe(false);
+  });
+
+  it("admits the highest unit kind and refuses one past it", () => {
+    // The bound that had never been tested because there was only one kind, so `nonnegative()` alone was
+    // indistinguishable from a real bound. A snapshot carrying an unknown kind would restore into a unit
+    // the stat table has no row for — a crash on the first tick it moved, or worse, silently the wrong speed.
+    expect(acceptsUnitKind(UNIT_KIND_COUNT - 1)).toBe(true);
+    expect(acceptsUnitKind(UNIT_KIND_COUNT)).toBe(false);
   });
 
   it("admits the highest field stage and refuses one past it", () => {

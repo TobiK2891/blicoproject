@@ -89,6 +89,7 @@ export function createInitialState(
     zones: [],
     // Nowhere has been planted yet. Grows only where a forester has been — see `zones/planting.ts`.
     planted: [],
+    plantedTick: [],
     felled: [],
     nextUnitId,
     nextSettlementId: 1,

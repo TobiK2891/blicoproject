@@ -12,6 +12,8 @@ import { CELL_SIZE, CHUNK_CELLS, createHeightfield } from "../../terrain/field";
 import { buildSimContext, type SimContext } from "../context";
 import { ZONE_SUBDIV, zoneSizeOf } from "./grid";
 import {
+  growthFraction,
+  grownPlanted,
   plantCell,
   plantedByChunk,
   plantedOn,
@@ -19,6 +21,7 @@ import {
   plantedTreeAt,
   unplantCell,
 } from "./planting";
+import { TREE_GROW_TICKS } from "../config";
 
 const SIZE = 2 * CHUNK_CELLS + 1;
 
@@ -80,12 +83,14 @@ describe("a planted tree", () => {
     }
   });
 
-  it("draws a size and a facing in the sapling range", () => {
+  it("draws a MATURE size and a facing in range", () => {
     const ctx = fixture();
     for (const cell of block(20, 20, 4, 4)) {
       const tree = plantedTreeAt(ctx, cell);
-      expect(tree.scale).toBeGreaterThanOrEqual(0.3);
-      expect(tree.scale).toBeLessThanOrEqual(0.5);
+      // The size it ENDS at, not the size it starts at: growth is applied once, in `plantedByChunk`, from
+      // the tick it was planted. Slightly under a natural tree, which is what says "plantation" on screen.
+      expect(tree.scale).toBeGreaterThanOrEqual(0.8);
+      expect(tree.scale).toBeLessThanOrEqual(1.05);
       expect(tree.rotation).toBeGreaterThanOrEqual(0);
       expect(tree.rotation).toBeLessThan(Math.PI * 2 + 1e-9);
     }
@@ -120,17 +125,52 @@ describe("a planted tree", () => {
 });
 
 describe("the planted list", () => {
-  it("stays sorted and unique when a cell is added", () => {
-    let planted: number[] = [];
-    for (const cell of [50, 10, 30, 10, 20]) planted = plantCell(planted, cell);
-    expect(planted).toEqual([10, 20, 30, 50]);
+  it("stays sorted and unique when a cell is added, and carries each tick with its cell", () => {
+    // The index alignment is the invariant the age depends on. Planting out of cell order is the case that
+    // would break it: a sort over the cells alone leaves every tick beside the wrong tree, and the symptom
+    // — one sapling fellable, one grown tree not — is a long way from the cause.
+    let plot = { cells: [] as number[], ticks: [] as number[] };
+    for (const [cell, tick] of [
+      [50, 100],
+      [10, 200],
+      [30, 300],
+      [10, 999],
+      [20, 400],
+    ] as const) {
+      plot = plantCell(plot.cells, plot.ticks, cell, tick);
+    }
+    expect(plot.cells).toEqual([10, 20, 30, 50]);
+    // 999 is absent: cell 10 was already planted, so the second attempt changed nothing at all.
+    expect(plot.ticks).toEqual([200, 400, 300, 100]);
   });
 
   it("takes a cell away without disturbing the rest", () => {
-    const planted = unplantCell([10, 20, 30], 20);
-    expect(planted).toEqual([10, 30]);
+    const gone = unplantCell([10, 20, 30], [1, 2, 3], 20);
+    expect(gone.cells).toEqual([10, 30]);
+    expect(gone.ticks).toEqual([1, 3]);
     // Removing something absent is a no-op rather than an error, because felling races planting.
-    expect(unplantCell([10, 30], 20)).toEqual([10, 30]);
+    const same = unplantCell([10, 30], [1, 3], 20);
+    expect(same.cells).toEqual([10, 30]);
+    expect(same.ticks).toEqual([1, 3]);
+  });
+
+  it("grows a tree from a visible sprout to full size over five minutes, and no further", () => {
+    expect(growthFraction(0)).toBeGreaterThan(0.1);
+    expect(growthFraction(0)).toBeLessThan(0.4);
+    expect(growthFraction(TREE_GROW_TICKS / 2)).toBeGreaterThan(growthFraction(0));
+    expect(growthFraction(TREE_GROW_TICKS)).toBe(1);
+    // Clamped: a tree left standing for an hour is not four times the size of one left five minutes.
+    expect(growthFraction(TREE_GROW_TICKS * 12)).toBe(1);
+  });
+
+  it("counts a tree as fellable only once it has grown", () => {
+    // The rule the whole age exists for. `grownPlanted` is what `nextFelling` is given, so a lumberjack
+    // walking into a fresh nursery finds nothing to take and says so.
+    const state = { planted: [10, 20, 30], plantedTick: [0, 1000, 5000] };
+    const atFive = grownPlanted(state, TREE_GROW_TICKS);
+    expect([...atFive]).toEqual([10]);
+    const later = grownPlanted(state, TREE_GROW_TICKS + 5000);
+    expect([...later].sort((a, b) => a - b)).toEqual([10, 20, 30]);
   });
 
   it("reports which of a zone's cells hold a tree, ascending", () => {
@@ -154,7 +194,7 @@ describe("the planted list", () => {
   it("groups every planted tree by chunk", () => {
     const ctx = fixture();
     const planted = [...block(10, 10, 3, 3), ...block(80, 80, 2, 2)];
-    const byChunk = plantedByChunk({ planted }, ctx);
+    const byChunk = plantedByChunk({ planted, plantedTick: planted.map(() => 0), tick: 0 }, ctx);
     let total = 0;
     for (const [key, trees] of byChunk) {
       for (const tree of trees) expect(tree.chunkKey).toBe(key);
@@ -166,6 +206,6 @@ describe("the planted list", () => {
   });
 
   it("has nothing to group before anybody has planted", () => {
-    expect(plantedByChunk({ planted: [] }, fixture()).size).toBe(0);
+    expect(plantedByChunk({ planted: [], plantedTick: [], tick: 0 }, fixture()).size).toBe(0);
   });
 });
