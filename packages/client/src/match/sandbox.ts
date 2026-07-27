@@ -24,6 +24,7 @@
 import {
   analyseBake,
   buildSimContext,
+  COLOR_PALETTE,
   contextFingerprint,
   createBake,
   createOverrides,
@@ -43,6 +44,10 @@ import {
 import { GenerationClient, type Progress } from "../editor/generationClient";
 import { loadAutosave } from "../editor/storage";
 import type { WorldSource } from "../render/types";
+import { putBake } from "../game/bakeStore";
+import { rememberMap } from "../game/mapLibrary";
+import { LocalMatch } from "./localMatch";
+import type { MatchSetup } from "./setup";
 
 /** Where the harness is in its startup sequence, for an honest loading screen. */
 export type SandboxPhase = "generating" | "baking" | "deriving" | "ready";
@@ -215,5 +220,48 @@ export async function buildSandbox(opts: SandboxOpts = {}): Promise<Sandbox> {
       },
     },
     measurements: { generateMs, bakeMs, deriveMs, bakeBytes: bakeBuffer.byteLength },
+  };
+}
+
+/**
+ * The sandbox as a `MatchSetup`, so the canvas takes the same object either way.
+ *
+ * One player per spawn, all locally controlled: slot 0 is "me" and the rest exist so unit colours and
+ * separation are exercised rather than merely theoretical. Also caches and indexes the bytes, which
+ * makes a sandbox map hostable in a lobby afterwards — the same two calls the editor's bake makes.
+ */
+export async function sandboxSetup(opts: SandboxOpts = {}): Promise<MatchSetup> {
+  const built = await buildSandbox(opts);
+  await putBake(built.bakeHash, built.bakeBuffer);
+  rememberMap({
+    bakeHash: built.bakeHash,
+    name: `sandbox ${built.params.seed}`,
+    size: built.analysis.size,
+    bytes: built.bakeBuffer.byteLength,
+  });
+
+  const driver = new LocalMatch(
+    built.simContext,
+    built.analysis.spawns.map((_, index) => ({ slot: index, spawnIndex: index })),
+  );
+  return {
+    bakeHash: built.bakeHash,
+    analysis: built.analysis,
+    world: built.world,
+    driver,
+    players: built.analysis.spawns.map((_, index) => ({
+      slot: index,
+      name: `P${index + 1}`,
+      color: COLOR_PALETTE[index % COLOR_PALETTE.length]!,
+      spawnIndex: index,
+    })),
+    render: {
+      seed: built.params.seed,
+      riverDensity: built.params.hydrology.riverDensity,
+      rockSlope: built.params.biome.rockSlope,
+    },
+    code: null,
+    measurements: built.measurements,
+    dispose: () => {},
   };
 }

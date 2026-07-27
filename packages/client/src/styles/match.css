@@ -242,3 +242,97 @@
      the progress value itself is already monotone. */
   transition: width 180ms ease-out;
 }
+
+/* ---------------------------------------------------------------- HUD, part two */
+
+/*
+ * Same trick as `.hud-bottom-stack`: two panels in one cell. The desync banner sits UNDER
+ * the status strip rather than replacing it, because a player who has desynced still wants
+ * to know what tick they are on.
+ */
+.hud-top-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  pointer-events: none;
+}
+
+.hud-top-stack > * {
+  pointer-events: auto;
+}
+
+.hud-players {
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.hud-player {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+/* The local player's own row, so a glance finds it in an eight-player list. */
+.hud-you {
+  font-weight: 600;
+}
+
+.hud-topright {
+  align-self: start;
+  justify-self: end;
+  display: flex;
+  gap: 0.4rem;
+}
+
+.hud-warn {
+  color: var(--warning, #d8a02e);
+  font-size: 0.72rem;
+}
+
+/* Not dismissable, and coloured to say so. */
+.hud-desync {
+  border-color: var(--danger, #d6493f);
+  color: var(--danger, #d6493f);
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+}
+
+.hud-minimap {
+  align-self: end;
+  justify-self: end;
+  pointer-events: none;
+}
+
+.hud-minimap > * {
+  pointer-events: auto;
+}
+
+/*
+ * A square, sized in CSS while the backing store stays at 256². The composite is drawn at
+ * cell resolution and scaled up, so the panel's size costs nothing and the browser's
+ * resampling gives the soft fog edge for free.
+ */
+.hud-minimap-canvas {
+  display: block;
+  width: min(220px, 18vw);
+  height: min(220px, 18vw);
+  border-radius: calc(var(--radius) - 2px);
+  cursor: crosshair;
+}
+
+/* The F1 sheet: a plain list, wide enough that no line wraps. */
+.match-sheet ul {
+  list-style: none;
+  margin: 0.5rem 0 1rem;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: 0.25rem 1.5rem;
+  text-align: left;
+  font-size: 0.85rem;
+}
+

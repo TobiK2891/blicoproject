@@ -83,6 +83,14 @@ export class FogMask {
   minimapDirty: CellRect | null = null;
 
   private readonly data: Uint8Array;
+  /**
+   * Bumped on every `apply` that changed something.
+   *
+   * A counter rather than the dirty rectangle, because the minimap redraws at 10 Hz and would otherwise
+   * have to either clear the rectangle — stealing it from anyone else who wanted it — or track its own
+   * high-water mark. A monotone number both can read costs nothing.
+   */
+  private revisionCount = 0;
 
   constructor(opts: FogMaskOpts) {
     this.size = opts.size;
@@ -157,6 +165,12 @@ export class FogMask {
           maxJ: Math.max(this.minimapDirty.maxJ, maxJ),
         }
       : { minI, minJ, maxI, maxJ };
+    this.revisionCount++;
+  }
+
+  /** Monotone counter, for anything that wants to redraw only when the fog moved. */
+  get revision(): number {
+    return this.revisionCount;
   }
 
   /** The whole map, for the first upload. */

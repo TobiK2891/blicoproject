@@ -12,6 +12,7 @@ import {
   type SimEvent,
   type SimRuntime,
 } from "@blico/shared";
+import type { MatchDriver } from "./driver";
 
 /**
  * A match running entirely in this tab: no server, no relay, no other peers.
@@ -27,10 +28,11 @@ import {
  * position on the unit, would put a presentation concern into simulation state and break the
  * rule that everything in `GameState` feeds the checksum.
  */
-export class LocalMatch {
+export class LocalMatch implements MatchDriver {
   readonly config: GameConfig = DEFAULT_GAME_CONFIG;
   readonly events: SimEvent[] = [];
   readonly runtime: SimRuntime;
+  readonly localSlot: number;
 
   private current: GameState;
   private previous: GameState;
@@ -38,7 +40,8 @@ export class LocalMatch {
   /** Bumped whenever the derived terrain changes, so the renderer knows to rebuild. */
   private terrainRevision = 0;
 
-  constructor(ctx: SimContext, players: readonly MatchPlayerSetup[]) {
+  constructor(ctx: SimContext, players: readonly MatchPlayerSetup[], localSlot = 0) {
+    this.localSlot = localSlot;
     this.runtime = runtimeFor(ctx);
     this.current = createInitialState(ctx, players);
     this.previous = this.current;
@@ -72,6 +75,11 @@ export class LocalMatch {
    */
   submit(command: Command): void {
     this.pending.push(command);
+  }
+
+  /** `MatchDriver.pump`: locally, exactly one tick per call. */
+  pump(): void {
+    this.tick();
   }
 
   /** Advance one tick, consuming whatever was queued. */

@@ -545,6 +545,7 @@ export class Hub {
       const target = seat.connId ? this.connection(seat.connId) : undefined;
       target?.send({
         t: "gameStarting",
+        code: lobby.code,
         config,
         players: match.matchPlayers(),
         firstTick: 0,

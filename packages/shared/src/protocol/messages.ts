@@ -122,6 +122,14 @@ export const S2CSchema = z.discriminatedUnion("t", [
 
   z.object({
     t: z.literal("gameStarting"),
+    /**
+     * The match's code — the lobby's own, which it keeps.
+     *
+     * Carried explicitly rather than left for the client to remember. The client clears its lobby
+     * state on this message, so inferring the code from what it used to hold would make correctness
+     * depend on the order two handlers happen to run in.
+     */
+    code: LobbyCodeSchema,
     config: MatchConfigSchema,
     players: z.array(MatchPlayerSchema),
     firstTick: z.literal(0),

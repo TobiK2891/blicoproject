@@ -6,7 +6,7 @@ import { screenToGround } from "../render/core/coords";
 import { pickAtScreen, pickInRect, type PickTarget } from "../render/core/pick";
 import { SETTLER_VISUAL_HEIGHT } from "../render/units/unitLayer";
 import type { MatchView } from "../render/MatchView";
-import type { LocalMatch } from "./localMatch";
+import type { MatchDriver } from "./driver";
 import {
   CLICK_TOL_PX,
   MARQUEE_MIN_PX,
@@ -38,7 +38,7 @@ export interface MatchInputOpts {
   camera: PerspectiveCamera;
   controls: MapControls;
   drive: CameraDrive;
-  match: LocalMatch;
+  match: MatchDriver;
   view: MatchView;
   selection: Selection;
   field: Heightfield;

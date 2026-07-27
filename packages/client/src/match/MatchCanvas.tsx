@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { useNavigate } from "@solidjs/router";
 import type { PerspectiveCamera } from "three";
 import type { MapControls } from "three/addons/controls/MapControls.js";
 import { extentOf, PAUSE_FREE_RESUME_TICKS, TICK_RATE } from "@blico/shared";
@@ -6,27 +7,33 @@ import { MatchView } from "../render/MatchView";
 import { createMatchControls, createViewCamera } from "../render/core/cameras";
 import { CameraDrive } from "../render/core/cameraDrive";
 import { detectAutoTier, type ResolvedTier } from "../render/core/quality";
-import type { UnitView } from "../render/units/unitLayer";
-import type { OrderMarker } from "../render/units/groundMarkers";
-import { buildSandbox, type Sandbox, type SandboxProgress } from "./sandbox";
-import { LocalMatch } from "./localMatch";
+import { sandboxSetup } from "./sandbox";
+import { joinMatch, type NetworkSetup } from "../net/matchSession";
+import { useSession } from "../net/session";
+import type { MatchSetup, SetupProgress } from "./setup";
 import { MatchClock } from "./clock";
 import { coloursForSlots, SELECTION_HEX } from "./palette";
 import { attachMatchInput } from "./input";
 import { Selection, type Rect } from "./selection";
+import { FrameDriver } from "./frame";
+import { Minimap } from "./minimap/minimapCanvas";
+import { Hud } from "./hud/Hud";
+import { createHudModel, type HudActions } from "./hud/model";
+import { pauseCooldownSeconds } from "./hud/StatusStrip";
+import { PauseOverlay, EndedOverlay, HotkeySheet } from "./hud/Overlays";
 import { useI18n } from "../i18n";
 
 /**
  * The in-match three.js host.
  *
  * Same lifecycle shape as the editor's `MapCanvas`: build in `onMount`, drive one
- * `requestAnimationFrame` loop, tear everything down in `onCleanup` — that last part
- * because browsers allow only a handful of live WebGL contexts, so a leaked one on every
- * route change silently kills the canvas.
+ * `requestAnimationFrame` loop, tear everything down in `onCleanup` — that last part because browsers
+ * allow only a handful of live WebGL contexts, so a leaked one on every route change silently kills the
+ * canvas.
  *
- * Everything else lives elsewhere on purpose: scene composition in `MatchView`, camera
- * behaviour in `CameraDrive`, input rules in `input.ts`, selection rules in `selection.ts`.
- * What stays here is the part that genuinely needs the framework and the DOM.
+ * Everything else lives elsewhere on purpose: scene composition in `MatchView`, camera behaviour in
+ * `CameraDrive`, input rules in `input.ts`, what a frame may show in `frame.ts`, and the simulation
+ * behind `MatchDriver` — so this component cannot tell a local sandbox from a networked match.
  */
 
 /** Largest frame step the camera acts on. A backgrounded tab returns with a huge gap. */
@@ -35,19 +42,13 @@ const MAX_FRAME_DT = 0.05;
 /** Selection ring radius in metres — a little wider than the unit's own footprint. */
 const SELECTION_RADIUS_M = 9;
 
-/**
- * Live match internals, exposed on `window` in development only.
- *
- * Camera and selection behaviour is state inside three.js objects, and this window does not
- * composite so a screenshot is not available either — this handle is how those checks are
- * made at all. The `F3` debug overlay will read the same values, so it is the beginning of
- * that panel rather than a throwaway.
- */
+const MINIMAP_KEY = "blico-minimap-open";
+
 export interface MatchDebugHandle {
   camera: PerspectiveCamera;
   controls: MapControls;
   drive: CameraDrive;
-  match: LocalMatch;
+  setup: MatchSetup;
   selection: Selection;
   clock: MatchClock;
 }
@@ -58,34 +59,48 @@ declare global {
   }
 }
 
-export function MatchCanvas() {
-  const { t, n } = useI18n();
+export function MatchCanvas(props: { code: string | null }) {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const session = useSession();
   let host!: HTMLDivElement;
 
-  const [progress, setProgress] = createSignal<SandboxProgress | null>({
+  const model = createHudModel();
+  const [progress, setProgress] = createSignal<SetupProgress | null>({
     phase: "generating",
     fraction: 0,
-    detail: "base",
   });
-  const [ready, setReady] = createSignal<Sandbox | null>(null);
+  const [ready, setReady] = createSignal<MatchSetup | null>(null);
   const [failed, setFailed] = createSignal<string | null>(null);
-  const [tick, setTick] = createSignal(0);
-  const [selectedCount, setSelectedCount] = createSignal(0);
-  const [orderState, setOrderState] = createSignal<"idle" | "moving">("idle");
   const [marquee, setMarquee] = createSignal<Rect | null>(null);
-  const [notice, setNotice] = createSignal<string | null>(null);
-  /** Pause view: who paused, and seconds until anyone may lift it (0 = now). */
-  const [paused, setPaused] = createSignal<{ by: number; freeIn: number; mine: boolean } | null>(
-    null,
-  );
+  const [minimapOpen, setMinimapOpen] = createSignal(readMinimapPref());
+  const [sheetOpen, setSheetOpen] = createSignal(false);
   /**
-   * Submits `foundSettlement`, wired once the match exists.
+   * The tick clock, published once the setup finishes.
    *
-   * A callback rather than reaching into the match from the markup: the HUD is rebuilt by Solid
-   * whenever a signal changes, and it must not close over objects that only exist after the async
-   * setup has finished.
+   * A signal rather than a plain variable, because the HUD reads it during render and Solid has to know
+   * when it appears. Constructing one inline in the markup would build a fresh clock on every re-render
+   * and report a nonsense interval.
    */
-  let foundSettlement: (() => void) | null = null;
+  const [clock, setClock] = createSignal<MatchClock | null>(null);
+
+  /**
+   * Actions the HUD can take, wired once the driver exists.
+   *
+   * Callbacks rather than reaching into the match from the markup: the HUD is rebuilt by Solid whenever
+   * a signal changes, and it must not close over objects that only exist after the async setup.
+   */
+  let actions: HudActions = {
+    foundSettlement: () => {},
+    centreCamera: () => {},
+    pause: () => {},
+    resume: () => {},
+    leave: () => navigate("/"),
+  };
+  let minimap: Minimap | null = null;
+  let minimapCanvas: HTMLCanvasElement | null = null;
+  let attachMinimap: (() => void) | null = null;
+  let onMinimapPointer: (event: PointerEvent) => void = () => {};
 
   onMount(() => {
     let disposed = false;
@@ -95,45 +110,53 @@ export function MatchCanvas() {
     let controls: MapControls | null = null;
     let pump: number | null = null;
     let detachInput: (() => void) | null = null;
+    let setup: MatchSetup | null = null;
 
     void (async () => {
-      let sandbox: Sandbox;
       try {
-        sandbox = await buildSandbox({ onProgress: setProgress });
-      } catch (err) {
-        if (!disposed) setFailed(err instanceof Error ? err.message : String(err));
+        setup = props.code
+          ? await joinMatch(props.code, session, setProgress)
+          : await sandboxSetup({ onProgress: (p) => setProgress({ phase: p.phase, fraction: p.fraction }) });
+      } catch (error) {
+        if (!disposed) setFailed(error instanceof Error ? error.message : String(error));
         return;
       }
-      if (disposed) return;
+      if (disposed) {
+        setup.dispose();
+        return;
+      }
 
+      const active = setup;
+      const driver = active.driver;
+      const network = props.code ? (active as NetworkSetup) : null;
       setProgress(null);
-      setReady(sandbox);
-
-      const extent = extentOf(sandbox.world.field);
-      // One player per spawn, all locally controlled. The sandbox has no opponent; slot 0 is
-      // "me" and the rest exist so unit colours and separation are exercised rather than
-      // merely theoretical.
-      const slots = sandbox.analysis.spawns.map((_, index) => index);
-      const localSlot = 0;
-      const match = new LocalMatch(
-        sandbox.simContext,
-        slots.map((slot) => ({ slot, spawnIndex: slot })),
+      setReady(active);
+      model.setPlayers(
+        active.players.map((player) => ({
+          slot: player.slot,
+          name: player.name,
+          color: player.color,
+          away: false,
+        })),
       );
+
+      const extent = extentOf(active.world.field);
       const selection = new Selection();
-      const clock = new MatchClock(TICK_RATE, performance.now());
+      const matchClock = new MatchClock(TICK_RATE, performance.now());
+      setClock(matchClock);
 
       let autoTier: ResolvedTier = "med";
       view = new MatchView({
         host,
-        world: sandbox.world,
-        size: sandbox.analysis.size,
+        world: active.world,
+        size: active.analysis.size,
         extent,
-        seed: sandbox.params.seed,
-        riverDensity: sandbox.params.hydrology.riverDensity,
-        rockSlope: sandbox.params.biome.rockSlope,
+        seed: active.render.seed,
+        riverDensity: active.render.riverDensity,
+        rockSlope: active.render.rockSlope,
         tier: "auto",
         autoTier,
-        colours: coloursForSlots(slots),
+        colours: coloursForSlots(active.players.map((player) => player.slot)),
         selectionColour: SELECTION_HEX,
         selectionRadius: SELECTION_RADIUS_M,
       });
@@ -155,29 +178,98 @@ export function MatchCanvas() {
       const activeControls = controls;
       const drive = new CameraDrive({ extent });
 
-      // Frame on the local player's own unit rather than the map centre — on a mostly
-      // oceanic map the centre is often open water, which reads as a broken load.
-      const own = match.state.units.find((u) => u.owner === localSlot);
-      if (own) {
-        camera.position.set(own.x, 420, own.z + 420);
-        activeControls.target.set(own.x, 0, own.z);
-        activeControls.update();
-      }
+      // Frame on the local player's own unit rather than the map centre — on a mostly oceanic map the
+      // centre is often open water, which reads as a broken load.
+      const own = driver.state.units.find((unit) => unit.owner === driver.localSlot);
+      if (own) drive.focusOn(own.x, own.z, camera, activeControls);
 
-      foundSettlement = () => {
-        const own = match.state.units.filter(
-          (u) => u.owner === localSlot && selection.has(u.id),
+      const centreOnSelection = () => {
+        const mine = driver.state.units.filter(
+          (unit) => unit.owner === driver.localSlot && (selection.size === 0 || selection.has(unit.id)),
         );
-        if (own.length === 0) return;
-        match.submit({ type: "foundSettlement", owner: localSlot, unitId: own[0]!.id });
+        if (mine.length === 0) return;
+        const x = mine.reduce((sum, unit) => sum + unit.x, 0) / mine.length;
+        const z = mine.reduce((sum, unit) => sum + unit.z, 0) / mine.length;
+        drive.focusOn(x, z, camera, activeControls);
       };
 
+      actions = {
+        foundSettlement: () => {
+          const mine = driver.state.units.filter(
+            (unit) => unit.owner === driver.localSlot && selection.has(unit.id),
+          );
+          if (mine.length === 0) return;
+          driver.submit({
+            type: "foundSettlement",
+            owner: driver.localSlot,
+            unitId: mine[0]!.id,
+          });
+        },
+        centreCamera: centreOnSelection,
+        pause: () => driver.submit({ type: "pauseMatch", owner: driver.localSlot }),
+        resume: () => driver.submit({ type: "resumeMatch", owner: driver.localSlot }),
+        leave: () => {
+          if (props.code) session.send({ t: "leaveMatch" });
+          navigate("/");
+        },
+      };
+
+      const bitmap = {
+        field: active.world.field,
+        biomeField: active.world.biomeField,
+        isWater: active.world.hydrology.isWater,
+        minHeight: -active.world.hydrology.maxLandHeight,
+      };
+
+      const frame = new FrameDriver({
+        view: activeView,
+        driver,
+        clock: matchClock,
+        selection,
+        camera,
+        minimap: () => minimap,
+        dom,
+        bitmap,
+      });
+
+      // Built lazily, because a collapsed minimap must cost nothing at all — not "be drawn and hidden".
+      attachMinimap = () => {
+        if (minimap || !minimapCanvas) return;
+        minimap = new Minimap(minimapCanvas, bitmap, active.world.hydrology.rivers);
+      };
+      onMinimapPointer = (event) => {
+        if (!minimap) return;
+        const world = minimap.pick(event.offsetX, event.offsetY);
+        if (event.buttons === 2 || event.button === 2) {
+          // Right-click orders there — free once `minimapToWorld` exists, and RTS standard.
+          const ids = driver.state.units
+            .filter((unit) => unit.owner === driver.localSlot && selection.has(unit.id))
+            .map((unit) => unit.id);
+          if (ids.length > 0) {
+            driver.submit({
+              type: "moveUnits",
+              owner: driver.localSlot,
+              unitIds: ids,
+              x: world.x,
+              z: world.z,
+              queue: false,
+            });
+          }
+          return;
+        }
+        drive.focusOn(world.x, world.z, camera, activeControls);
+      };
+      if (minimapOpen()) attachMinimap();
+
       const syncSelection = () => {
-        setSelectedCount(selection.size);
-        const moving = match.state.units.some(
-          (u) => u.owner === localSlot && selection.has(u.id) && u.path.length > u.pathSeg,
+        model.setSelectedCount(selection.size);
+        const moving = driver.state.units.some(
+          (unit) =>
+            unit.owner === driver.localSlot &&
+            selection.has(unit.id) &&
+            unit.path.length > unit.pathSeg,
         );
-        setOrderState(moving ? "moving" : "idle");
+        model.setOrder(moving ? "moving" : "idle");
       };
 
       detachInput = attachMatchInput({
@@ -185,14 +277,33 @@ export function MatchCanvas() {
         camera,
         controls: activeControls,
         drive,
-        match,
+        match: driver,
         view: activeView,
         selection,
-        field: sandbox.world.field,
-        localSlot,
+        field: active.world.field,
+        localSlot: driver.localSlot,
         onSelectionChange: syncSelection,
         onMarquee: setMarquee,
       });
+
+      const onKey = (event: KeyboardEvent) => {
+        if (event.target instanceof HTMLInputElement) return;
+        if (event.key === "F1") {
+          event.preventDefault();
+          setSheetOpen((open) => !open);
+        } else if (event.key === "m" || event.key === "M") {
+          toggleMinimap();
+        } else if (event.key === "Escape") {
+          setSheetOpen(false);
+        } else if (event.key === "p" || event.key === "P") {
+          if (driver.state.pause) actions.resume();
+          else actions.pause();
+        } else if (event.key === " ") {
+          event.preventDefault();
+          centreOnSelection();
+        }
+      };
+      window.addEventListener("keydown", onKey);
 
       const resize = () => {
         const w = host.clientWidth;
@@ -206,49 +317,73 @@ export function MatchCanvas() {
       observer.observe(host);
       resize();
 
-      // The 20 Hz simulation pump. A plain interval for now; the networked driver replaces
-      // it with a worker-pumped loop, because a backgrounded tab throttles page timers to
-      // once a minute while worker timers keep running at once a second.
+      /**
+       * The 20 Hz pump.
+       *
+       * A plain interval. The networked driver applies whatever has arrived and submits for a future
+       * tick, so a slow interval delays this client rather than the match — which is the correct
+       * failure mode and the reason the relay has a deadline at all.
+       */
       let lastNotice = 0;
+      let lastTick = driver.state.tick;
       pump = window.setInterval(() => {
-        match.tick();
-        clock.onTick(performance.now());
-        setTick(match.state.tick);
-        selection.retain(new Set(match.state.units.map((u) => u.id)));
+        driver.pump();
+        if (driver.state.tick !== lastTick) {
+          lastTick = driver.state.tick;
+          matchClock.onTick(performance.now());
+        }
+        model.setTick(driver.state.tick);
+        selection.retain(new Set(driver.state.units.map((unit) => unit.id)));
 
-        const pause = match.state.pause;
-        setPaused(
+        const pause = driver.state.pause;
+        model.setPause(
           pause
             ? {
                 by: pause.by,
-                // Counted in TICKS and converted here, because the rule lives in the
-                // simulation. Deriving it from a wall clock would drift from what the sim
-                // will actually allow.
+                // Counted in TICKS and converted here, because the rule lives in the simulation.
+                // Deriving it from a wall clock would drift from what the sim will actually allow.
                 freeIn: Math.max(
                   0,
                   Math.ceil(
-                    (PAUSE_FREE_RESUME_TICKS - (match.state.tick - pause.sinceTick)) / TICK_RATE,
+                    (PAUSE_FREE_RESUME_TICKS - (driver.state.tick - pause.sinceTick)) / TICK_RATE,
                   ),
                 ),
-                mine: pause.by === localSlot,
+                mine: pause.by === driver.localSlot,
               }
             : null,
         );
-        // Every tick, not only when the SELECTION changes: the selection can stay identical
-        // while what it is doing changes — an order arriving, a destination reached — and
-        // syncing only on selection changes left the panel claiming "holding position" about
-        // a unit that was visibly walking. Solid drops writes that do not change the value.
+
+        const me = driver.state.players.find((player) => player.slot === driver.localSlot);
+        model.setPauseCooldown(
+          me ? pauseCooldownSeconds(driver.state.tick, me.lastPauseTick) : 0,
+        );
+
+        if (network) {
+          model.setBehind(network.driver.behind);
+          model.setDesync(network.status.desync);
+          model.setEnded(network.status.ended);
+          model.setResends(network.status.resends);
+          const away = new Set(network.status.awaySlots);
+          model.setPlayers((players) =>
+            players.map((player) => ({ ...player, away: away.has(player.slot) })),
+          );
+        }
+
+        // Every tick, not only when the SELECTION changes: the selection can stay identical while what
+        // it is doing changes — an order arriving, a destination reached — and syncing only on selection
+        // changes left the panel claiming "holding position" about a unit that was visibly walking.
+        // Solid drops writes that do not change the value.
         syncSelection();
 
-        const latest = match.events.length;
+        const latest = driver.events.length;
         if (latest > lastNotice) {
           lastNotice = latest;
-          const event = match.events[latest - 1]!;
+          const event = driver.events[latest - 1]!;
           if (event.type === "commandRejected") {
             const key = `match.reject.${event.reason}`;
-            setNotice(key);
+            model.setNotice(key);
             window.setTimeout(
-              () => setNotice((current) => (current === key ? null : current)),
+              () => model.setNotice((current) => (current === key ? null : current)),
               1600,
             );
           }
@@ -256,14 +391,18 @@ export function MatchCanvas() {
       }, 1000 / TICK_RATE);
 
       if (import.meta.env.DEV) {
-        window.__blicoMatch = { camera, controls: activeControls, drive, match, selection, clock };
+        window.__blicoMatch = {
+          camera,
+          controls: activeControls,
+          drive,
+          setup: active,
+          selection,
+          clock: matchClock,
+        };
       }
 
       const started = performance.now();
       let last = started;
-      let seenTerrainVersion = -1;
-      let fogPrimed = false;
-      const unitViews: UnitView[] = [];
       const loop = () => {
         raf = requestAnimationFrame(loop);
         const now = performance.now();
@@ -272,87 +411,11 @@ export function MatchCanvas() {
 
         drive.update(dt, camera, activeControls);
         activeControls.update();
-
-        // Push the simulation's fog into the mask texture. Rate-limited to the tick, never per
-        // frame: we render at up to 144 Hz and a 51×51-cell dirty rect is ~10 KB of upload.
-        const fogState = match.runtime.fog.get(localSlot);
-        const localPlayer = match.state.players.find((p) => p.slot === localSlot);
-        if (fogState && localPlayer) {
-          if (!fogPrimed) {
-            // Once, at the start: the whole map, so unexplored terrain is washed out from the first
-            // frame rather than appearing and then being hidden.
-            activeView.fog.applyAll(localPlayer.explored, fogState.vision);
-            fogPrimed = true;
-          } else if (fogState.dirty) {
-            activeView.fog.apply(localPlayer.explored, fogState.vision, fogState.dirty);
-          }
-        }
-
-        // A settlement changed the terrain. Polled from a counter rather than driven by an event,
-        // so a frame that happens to fall between the tick and the event cannot render a levelled
-        // pad with the old ground under it.
-        if (match.terrainVersion !== seenTerrainVersion) {
-          seenTerrainVersion = match.terrainVersion;
-          activeView.setPads(
-            match.runtime.terrain.pads,
-            match.state.settlements.map((s) => ({
-              id: s.id,
-              owner: s.owner,
-              x: s.pad.x,
-              z: s.pad.z,
-              level: s.pad.level,
-            })),
-          );
-        }
-
-        // Pair each unit with where it was one tick ago, and filter by visibility HERE — once per
-        // frame, into one flat array. No layer below this reads the fog: a hidden unit is simply
-        // absent, never tinted, because a fog-coloured silhouette is still an intel leak. Doing it
-        // in one pass is also what avoids the predecessor's `O(entities × stamps)` cost, where six
-        // render memos each linearly scanned a list of reveal circles.
-        unitViews.length = 0;
-        const prev = match.prevState;
-        const cell = sandbox.world.field.cellSize;
-        for (const unit of match.state.units) {
-          if (unit.owner !== localSlot) {
-            const i = Math.round(unit.x / cell);
-            const j = Math.round(unit.z / cell);
-            // Enemies are drawn only where the local player can see RIGHT NOW. Remembered ground
-            // does not remember who was standing on it — that would be a "last known position",
-            // which is per-player path-dependent state and is deliberately not in this scope.
-            if (!activeView.fog.isVisible(i, j)) continue;
-          }
-          const before = prev.units.find((u) => u.id === unit.id);
-          unitViews.push({
-            id: unit.id,
-            owner: unit.owner,
-            x: unit.x,
-            z: unit.z,
-            prevX: before?.x ?? unit.x,
-            prevZ: before?.z ?? unit.z,
-          });
-        }
-
-        activeView.setFrame(
-          unitViews,
-          clock.alpha(now),
-          // Rings follow the INTERPOLATED position, so they do not trail the unit by a tick.
-          selection
-            .list()
-            .map((id) => activeView.unitPositions.get(id))
-            .filter((p): p is { x: number; y: number; z: number } => p !== undefined),
-          match.state.units
-            .filter((u) => u.owner === localSlot && selection.has(u.id))
-            .map<OrderMarker>((u) => ({
-              path: u.path.slice(u.pathSeg),
-              fromX: u.x,
-              fromZ: u.z,
-            })),
-        );
-
-        activeView.render(camera, activeControls.target, (now - started) / 1000);
+        frame.render(now, activeControls.target, (now - started) / 1000);
       };
       raf = requestAnimationFrame(loop);
+
+      onCleanup(() => window.removeEventListener("keydown", onKey));
     })();
 
     onCleanup(() => {
@@ -363,9 +426,29 @@ export function MatchCanvas() {
       observer?.disconnect();
       controls?.dispose();
       view?.dispose();
+      setup?.dispose();
       if (import.meta.env.DEV) delete window.__blicoMatch;
     });
   });
+
+  function toggleMinimap(): void {
+    setMinimapOpen((open) => {
+      const next = !open;
+      try {
+        localStorage.setItem(MINIMAP_KEY, next ? "1" : "0");
+      } catch {
+        /* preference only */
+      }
+      if (next) {
+        // Deferred one frame: the canvas element does not exist until Solid has rendered it.
+        queueMicrotask(() => attachMinimap?.());
+      } else {
+        // Dropped entirely rather than merely not drawn, so a collapsed panel costs nothing.
+        minimap = null;
+      }
+      return next;
+    });
+  }
 
   return (
     <div class="match">
@@ -385,37 +468,47 @@ export function MatchCanvas() {
         )}
       </Show>
 
-      {/*
-        A SIBLING of `.hud`, not a grid child: an overlay that let clicks through would let a
-        player keep issuing orders during a pause, and the simulation refusing them silently
-        would look like the game had frozen rather than paused.
-      */}
-      <Show when={paused()}>
-        {(p) => (
-          <div class="match-overlay">
-            <h1>{t("match.pause.title")}</h1>
-            <p>{t("match.pause.by", { name: t("match.pause.player", { slot: p().by + 1 }) })}</p>
-            <p class="hud-dim">
-              {p().mine || p().freeIn === 0
-                ? t("match.pause.canResume")
-                : t("match.pause.freeIn", { seconds: p().freeIn })}
-            </p>
-            <p class="hud-dim">{t("match.pause.hint")}</p>
-          </div>
-        )}
+      <Show when={ready() !== null && clock() !== null}>
+        <Hud
+            model={model}
+            actions={actions}
+            clock={clock()!}
+            localSlot={ready()!.driver.localSlot}
+            networked={props.code !== null}
+            bakeHash={ready()!.bakeHash}
+            minimapRef={(element) => {
+              minimapCanvas = element;
+              attachMinimap?.();
+            }}
+            minimapOpen={minimapOpen()}
+            onMinimapPointer={(event) => onMinimapPointer(event)}
+            onToggleMinimap={toggleMinimap}
+            onOpenMenu={() => setSheetOpen(true)}
+          />
       </Show>
+
+      {/*
+        Siblings of `.hud`, never grid children: the grid lets clicks through so the world stays
+        interactive, and an overlay inside it would inherit that — letting a player issue orders during a
+        pause while the simulation silently refused them, which reads as a freeze rather than a pause.
+      */}
+      <PauseOverlay model={model} actions={actions} />
+      <EndedOverlay model={model} actions={actions} />
+      <HotkeySheet open={sheetOpen()} onClose={() => setSheetOpen(false)} />
 
       <Show when={progress()}>
         {(p) => (
           <div class="match-loading">
             <h1>{t("match.loading.title")}</h1>
             <p>{t(`match.loading.${p().phase}`)}</p>
-            <div class="match-loading-bar">
-              <div
-                class="match-loading-fill"
-                style={{ width: `${Math.round(Math.max(0, p().fraction) * 100)}%` }}
-              />
-            </div>
+            <Show when={p().fraction >= 0}>
+              <div class="match-loading-bar">
+                <div
+                  class="match-loading-fill"
+                  style={{ width: `${Math.round(Math.max(0, p().fraction) * 100)}%` }}
+                />
+              </div>
+            </Show>
           </div>
         )}
       </Show>
@@ -425,64 +518,22 @@ export function MatchCanvas() {
           <div class="match-loading">
             <h1>{t("match.loading.failed")}</h1>
             <p class="selectable">{message()}</p>
-          </div>
-        )}
-      </Show>
-
-      <Show when={ready()}>
-        {(sandbox) => (
-          <div class="hud">
-            <div class="hud-panel hud-status" style={{ "grid-area": "top-center" }}>
-              <div>
-                {t("match.status.tick")} {n(tick(), 0)}
-              </div>
-              <div class="hud-dim">
-                {t("match.status.generated", { ms: n(sandbox().measurements.generateMs, 0) })} ·{" "}
-                {t("match.status.derived", { ms: n(sandbox().measurements.deriveMs, 0) })} ·{" "}
-                {t("match.status.bakeSize", {
-                  kib: n(sandbox().measurements.bakeBytes / 1024, 0),
-                })}
-              </div>
-              <div class="hud-dim selectable">{sandbox().bakeHash.slice(0, 16)}…</div>
-            </div>
-
-            {/* One grid cell, two stacked children: two elements claiming the same
-                `grid-area` would overlap, and the toast has to sit above the panel. */}
-            <div class="hud-bottom-stack" style={{ "grid-area": "bottom-center" }}>
-              <Show when={notice()}>
-                {(key) => <div class="hud-panel hud-toast">{t(key())}</div>}
-              </Show>
-              <div class="hud-panel hud-selection">
-                <Show
-                  when={selectedCount() > 0}
-                  fallback={<span class="hud-dim">{t("match.selection.empty")}</span>}
-                >
-                  <div>
-                    {t("match.unit.settlers", { count: selectedCount() })} ·{" "}
-                    <span class="hud-dim">{t(`match.selection.order.${orderState()}`)}</span>
-                  </div>
-                  <div class="hud-actions">
-                    {/*
-                      Enabled whenever something is selected and idle. The full rule set — clear of
-                      other settlements, suitable ground, one per tick — lives in the simulation,
-                      and mirroring it here would be a second set of rules that could disagree with
-                      the first. A refused attempt surfaces as a toast that says why.
-                    */}
-                    <button
-                      type="button"
-                      class="hud-button"
-                      disabled={orderState() === "moving"}
-                      onClick={() => foundSettlement?.()}
-                    >
-                      {t("match.selection.found")}
-                    </button>
-                  </div>
-                </Show>
-              </div>
-            </div>
+            <button type="button" class="ed-primary" onClick={() => navigate("/")}>
+              {t("common.back")}
+            </button>
           </div>
         )}
       </Show>
     </div>
   );
+}
+
+function readMinimapPref(): boolean {
+  try {
+    // Default OPEN: the minimap is the answer to "where are my units", and a new player who has to
+    // discover a toggle first does not have that answer.
+    return localStorage.getItem(MINIMAP_KEY) !== "0";
+  } catch {
+    return true;
+  }
 }

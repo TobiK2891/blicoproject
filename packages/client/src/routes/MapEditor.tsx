@@ -27,6 +27,8 @@ import {
   saveAutosave,
   type BakeInfo,
 } from "../editor/storage";
+import { putBake } from "../game/bakeStore";
+import { rememberMap } from "../game/mapLibrary";
 import { playDone, playError } from "../audio/sound";
 
 /**
@@ -123,6 +125,16 @@ export function MapEditor() {
     try {
       const info = await bake(current.field, editor.params(), current.spawns, editor.overrides);
       setBakeInfo(info);
+      // Baking is what makes a map hostable, so the bytes go into the cache and the name into the
+      // library here. Keeping the buffer was already deliberate (`BakeInfo.buffer`); this is the
+      // caller that uses it.
+      await putBake(info.hash, info.buffer);
+      rememberMap({
+        bakeHash: info.hash,
+        name: editor.mapName(),
+        size: MAP_SIZES[editor.params().sizeKey].size,
+        bytes: info.bytes,
+      });
       playDone();
     } catch {
       playError();

@@ -1,0 +1,93 @@
+import { Show } from "solid-js";
+import { useI18n } from "../../i18n";
+import { PlayerList } from "./PlayerList";
+import { SelectionPanel } from "./SelectionPanel";
+import { StatusStrip } from "./StatusStrip";
+import { DesyncBanner } from "./Overlays";
+import type { HudActions, HudModel } from "./model";
+import type { MatchClock } from "../clock";
+
+/**
+ * The HUD: one CSS grid with named areas, and `pointer-events: none` on the grid itself.
+ *
+ * That one line replaces the predecessor's positioning arithmetic — seventeen hard-placed panels and a
+ * `left: 252px` — because the world stays clickable straight THROUGH the layout. Panels claim a grid
+ * area and never `position: absolute` inside `.hud`; full-screen overlays are siblings of it, so a
+ * player cannot issue orders through a pause screen.
+ *
+ * `mid-left` and `mid-right` are deliberately empty and reserved: a command card and a build palette go
+ * there, and leaving the areas named means adding them touches CSS rather than the layout.
+ */
+export function Hud(props: {
+  model: HudModel;
+  actions: HudActions;
+  clock: MatchClock;
+  localSlot: number;
+  networked: boolean;
+  bakeHash: string;
+  /** Set by the canvas once the minimap canvas is mounted. */
+  minimapRef: (element: HTMLCanvasElement) => void;
+  minimapOpen: boolean;
+  onMinimapPointer: (event: PointerEvent) => void;
+  onToggleMinimap: () => void;
+  onOpenMenu: () => void;
+}) {
+  const { t } = useI18n();
+
+  return (
+    <div class="hud">
+      <PlayerList model={props.model} localSlot={props.localSlot} />
+
+      {/* One grid cell, two stacked children: two elements claiming the same area would overlap, and a
+          desync banner has to sit under the status rather than on top of it. */}
+      <div class="hud-top-stack" style={{ "grid-area": "top-center" }}>
+        <StatusStrip model={props.model} clock={props.clock} networked={props.networked} />
+        <DesyncBanner model={props.model} />
+      </div>
+
+      <div class="hud-panel hud-topright" style={{ "grid-area": "top-right" }}>
+        <button type="button" class="hud-button" onClick={() => props.onOpenMenu()}>
+          {t("match.menu.open")}
+        </button>
+        <button type="button" class="hud-button" onClick={() => props.onToggleMinimap()}>
+          {props.minimapOpen ? t("match.minimap.hide") : t("match.minimap.show")}
+        </button>
+      </div>
+
+      <div class="hud-bottom-stack" style={{ "grid-area": "bottom-center" }}>
+        <Show when={props.model.notice()}>
+          {(key) => <div class="hud-panel hud-toast">{t(key())}</div>}
+        </Show>
+        <SelectionPanel model={props.model} actions={props.actions} />
+      </div>
+
+      <div class="hud-minimap" style={{ "grid-area": "bottom-right" }}>
+        <Show when={props.minimapOpen}>
+          <div class="hud-panel">
+            {/*
+              A fixed backing-store size independent of the CSS size: the composite is drawn at cell
+              resolution and scaled, so a larger panel costs nothing and the fog edge stays soft.
+            */}
+            <canvas
+              ref={props.minimapRef}
+              class="hud-minimap-canvas"
+              width={256}
+              height={256}
+              onPointerDown={(event) => {
+                // Captured, so a drag that leaves the widget keeps panning rather than stopping dead at
+                // the border.
+                event.currentTarget.setPointerCapture(event.pointerId);
+                props.onMinimapPointer(event);
+              }}
+              onPointerMove={(event) => {
+                if (event.buttons !== 0) props.onMinimapPointer(event);
+              }}
+              onContextMenu={(event) => event.preventDefault()}
+            />
+            <div class="hud-dim selectable">{props.bakeHash.slice(0, 12)}…</div>
+          </div>
+        </Show>
+      </div>
+    </div>
+  );
+}

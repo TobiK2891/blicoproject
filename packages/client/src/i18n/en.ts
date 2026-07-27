@@ -216,6 +216,50 @@ export const en = {
       generated: "generated in {ms} ms",
       derived: "derived in {ms} ms",
       bakeSize: "{kib} KiB",
+      // Measured tick interval against the nominal 50 ms. Not a frame rate: this window does not
+      // composite reliably, so an fps figure would be fiction.
+      interval: "{ms} ms per tick",
+      behind: "Catching up — {ticks} ticks behind",
+      pauseReady: "Pause ready in {seconds} s",
+      // The visible half of the relay's drop rule. Without this line a discarded command would look
+      // like an ignored click.
+      resent: {
+        one: "{count} order re-sent — connection slow",
+        other: "{count} orders re-sent — connection slow",
+      },
+    },
+    player: {
+      // No countdown, on purpose: a seat is never given up, so there is nothing to count down to.
+      away: "away",
+    },
+    minimap: {
+      show: "Minimap",
+      hide: "Hide map",
+    },
+    menu: {
+      open: "Menu",
+      leave: "Leave match",
+    },
+    desync: {
+      title: "Out of sync",
+      // The checksum is selectable so a bug report can carry it.
+      detail: "Diverged at tick {tick} — server {hash}",
+    },
+    ended: {
+      title: "Match over",
+      "server-shutdown": "The server shut down",
+      replaced: "The match was replaced",
+      "sim-bump": "The game rules changed — this match cannot continue",
+    },
+    join: {
+      noToken: "No resume token for this match in this browser",
+      timeout: "The server did not answer",
+      "not-found": "No such match",
+      "bad-token": "This browser is not entitled to that seat",
+      "sim-mismatch": "This version cannot play that match",
+      "context-mismatch": "This build derives a different map from those bytes",
+      noBiomes: "The map could not be read",
+      contextMismatch: "This build derives a different map from those bytes",
     },
     unit: {
       // Plural categories; `t()` picks by `params.count`.
@@ -227,6 +271,7 @@ export const en = {
     selection: {
       empty: "Nothing selected",
       found: "Found settlement",
+      centre: "Centre camera",
       order: {
         idle: "holding position",
         // ONE key, not "Moving to " stitched to a coordinate at the call site: German
@@ -264,6 +309,7 @@ export const en = {
       canResume: "Press P to resume",
       freeIn: "Anyone may resume in {seconds} s",
       hint: "Orders are not accepted while paused",
+      resume: "Resume",
     },
     keys: {
       title: "Controls",
@@ -281,7 +327,105 @@ export const en = {
       rotate: "Rotate — middle drag",
       resetRotation: "Face north — Home",
       focus: "Centre on your units — Space",
+      minimap: "Show or hide the minimap — M",
+      help: "This list — F1",
     },
+  },
+
+  lobby: {
+    title: "Multiplayer",
+    yourName: "Your name",
+    defaultName: "Blico match",
+    lobbyName: "Lobby name",
+    join: "Join",
+    joinByCode: "Join",
+    codePlaceholder: "CODE",
+    publicList: "Open lobbies",
+    noneOpen: "Nothing open right now",
+    host: "Host",
+    // Distinct from the "Host" heading: this is the badge beside a player's name.
+    isHost: "host",
+    fromLibrary: "One of your maps",
+    noMaps: "No baked maps yet — make one in the editor, or generate one below",
+    generate: "Generate a map",
+    generateAndHost: "Generate and host",
+    generateHint:
+      "The full editor is where maps are designed. This is a seed and a size, for a group that just wants to play.",
+    generatedName: "Seed {seed}",
+    seed: "Seed",
+    reroll: "Reroll",
+    size: "Size",
+    players: "Players",
+    mapLine: "{name} · {spawns} start positions",
+    noMap: "No map chosen yet",
+    setReady: "Ready",
+    unready: "Not ready",
+    ready: "ready",
+    notReady: "not ready",
+    downloading: "downloading…",
+    start: "Start match",
+    // Deliberately vague about WHICH condition: the panel already shows ready and download state per
+    // player, and repeating it in prose would be a second copy that could disagree.
+    startBlocked: "Everyone has to be ready and hold the map first",
+    leave: "Leave lobby",
+    chat: "Chat",
+    chatPlaceholder: "Say something…",
+    link: {
+      connecting: "connecting…",
+      open: "connected",
+      closed: "offline",
+    },
+    busy: {
+      generating: "Generating the map",
+      // From `TransferPhase`.
+      cached: "Map already here",
+      downloading: "Downloading the map",
+      verifying: "Checking the map",
+      uploading: "Uploading the map",
+      done: "Ready",
+    },
+    incompatible: {
+      transport: "This client speaks a different protocol (server: {server}). Update required.",
+      sim: "This client runs different game rules (server: {server}). You can look around, but not play.",
+      mapFormat: "This client reads a different map format (server: {server}).",
+    },
+    error: {
+      "already-in-lobby": "You are already in a lobby",
+      "not-in-lobby": "You are not in a lobby",
+      "not-host": "Only the host can do that",
+      "no-map": "Choose a map first",
+      "not-ready": "Not everyone is ready",
+      "too-many-players": "More players than the map has start positions",
+      "unknown-bake": "The server does not have that map",
+      "sim-mismatch": "This client cannot start a match",
+      "map-format-mismatch": "This client reads a different map format",
+      "bad-message": "The server did not understand this client",
+      "rate-limited": "Slow down",
+      internal: "Something went wrong on the server",
+      "join.not-found": "No lobby with that code",
+      "join.full": "That lobby is full",
+      "join.in-game": "That match has already started",
+      "join.already-in-lobby": "Leave your lobby first",
+      "lobby.host-left": "The host left",
+      "lobby.server-shutdown": "The server shut down",
+      "lobby.started": "The match started",
+    },
+  },
+
+  myGames: {
+    resumable: "On the server",
+    saved: "Saved in this browser",
+    none: "Nothing to resume",
+    noneSaved: "No saved matches",
+    atTick: "tick {tick}",
+    players: {
+      one: "{count} player",
+      other: "{count} players",
+    },
+    // The seat is still ours on the server, but the token that proves it is gone from this browser.
+    noToken: "no resume token here",
+    notListed: "not on the server right now",
+    forget: "Forget",
   },
 };
 

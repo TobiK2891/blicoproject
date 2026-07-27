@@ -1,14 +1,18 @@
+import { useParams } from "@solidjs/router";
 import { MatchCanvas } from "../match/MatchCanvas";
 
 /**
  * The match route.
  *
- * Currently only the local sandbox (`/match/sandbox`): it builds a map, bakes it, and
- * derives the world back out of the bytes exactly as a joining peer would. Once the
- * server exists this route gains a `/match/:code` sibling that takes its bake from a
- * lobby instead of generating one — the renderer and HUD below do not change, because
- * neither knows where the bytes came from.
+ * Two entry points, one component. `/match/sandbox` runs entirely in this tab; `/match/:code` joins a
+ * real match. The canvas below is handed a `MatchSetup` either way and cannot tell them apart — which is
+ * what keeps single-player and multiplayer behaviour from drifting.
+ *
+ * `sandbox` is not a legal lobby code (lowercase, and the alphabet excludes it), so the two cannot
+ * collide.
  */
 export function Match() {
-  return <MatchCanvas />;
+  const params = useParams<{ code?: string }>();
+  const code = params.code && params.code !== "sandbox" ? params.code.toUpperCase() : null;
+  return <MatchCanvas code={code} />;
 }
