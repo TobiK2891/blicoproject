@@ -234,8 +234,12 @@ export const BIOME_RANGES: Record<keyof BiomeParams, Range> = {
   forestMoisture: { min: 0, max: 1, step: 0.01 },
   // Capped below 0.45 by design: above it, cells adjacent to water would qualify.
   desertMoisture: { min: 0, max: 0.44, step: 0.01 },
-  vegetationDensity: { min: 0, max: 1, step: 0.01 },
-  rockDensity: { min: 0, max: 1, step: 0.01 },
+  // Allowed above 1 on purpose. The per-biome figures in `buildBiomeField` are shares of "as
+  // dense as this biome gets", and this is the multiplier on top — so a ceiling of 1 quietly made
+  // those per-biome numbers the hard maximum. Raising it lets the author pass them, at the cost
+  // that closed forest saturates its density byte before the slider runs out.
+  vegetationDensity: { min: 0, max: 2, step: 0.01 },
+  rockDensity: { min: 0, max: 2, step: 0.01 },
 };
 
 export const BIOME_DEFAULTS: BiomeParams = {
@@ -254,7 +258,12 @@ export const BIOME_DEFAULTS: BiomeParams = {
   // subtle to read as a feature; 0.42 started eating the steppe (down to 11–13 %).
   // 0.38 gives desert 3–7 % and keeps steppe at 13–17 %, with forest unchanged.
   desertMoisture: 0.38,
-  vegetationDensity: 0.6,
+  // Doubled from 0.6. It was set when trees stood ~16 m tall, where that spacing already read as
+  // closed canopy; at roughly half that height the same instance count reads as scrubland, so the
+  // density has to come up with the size coming down. Roughly twice the instances, hence roughly
+  // twice the scatter draw cost — which is what the distance bands and the tighter zoom cap exist
+  // to absorb.
+  vegetationDensity: 1.2,
   rockDensity: 0.4,
 };
 

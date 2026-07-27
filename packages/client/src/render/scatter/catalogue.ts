@@ -38,23 +38,29 @@ function v(dir: string, name: string, height: number): VariantDef {
 
 export const CATALOGUE: Record<ScatterKind, KindDef> = {
   tree: {
-    // Heights are 25 % below the first pass, which read as oversized against the
-    // 16 m terrain grid.
+    // Halved again, so about 5–9 m — roughly half a terrain cell rather than a full one.
+    //
+    // Twice now the first guess has been too large, and the reason is a scale illusion rather than
+    // bad arithmetic: these are believable tree heights in isolation, but a 16 m cell is the unit
+    // the eye actually calibrates against, and a tree as tall as a cell is wide reads as a
+    // redwood. What settles it is the ratio to the grid, not the number in metres.
     variants: [
       // Conifers: tall and narrow.
-      v("forest", "pine1", 16.5),
-      v("forest", "pine2", 18),
-      v("forest", "pine3", 15),
-      v("forest", "pine4", 17.25),
-      v("forest", "pine5", 15.75),
+      v("forest", "pine1", 8.25),
+      v("forest", "pine2", 9),
+      v("forest", "pine3", 7.5),
+      v("forest", "pine4", 8.6),
+      v("forest", "pine5", 7.9),
       // Broadleaves: shorter and broader.
-      v("forest", "tree1", 12),
-      v("forest", "tree2", 11.25),
-      v("forest", "tree3", 12.75),
-      v("forest", "tree4", 10.5),
-      v("forest", "tree5", 12),
+      v("forest", "tree1", 6),
+      v("forest", "tree2", 5.6),
+      v("forest", "tree3", 6.4),
+      v("forest", "tree4", 5.25),
+      v("forest", "tree5", 6),
     ],
-    groundOffset: -0.5, // bed the trunk slightly into the ground
+    // Halved with the models: the previous bedding was tuned to trunks twice this size and would
+    // now swallow an eighth of the tree.
+    groundOffset: -0.25,
     heightSquash: 1,
     maxDistance: Infinity, // clamped by the quality preset
     shadows: true,
