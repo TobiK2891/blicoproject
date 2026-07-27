@@ -18,6 +18,7 @@ import {
   DEFAULT_GAME_CONFIG,
   FAMILIES_PER_PARTY,
   MAX_SITES_PER_SETTLEMENT,
+  TICK_RATE,
   TRANSFER_TICKS,
   ZONE_RADIUS,
 } from "./config";
@@ -28,7 +29,7 @@ import { buildSimContext, type SimContext, type SimTerrain } from "./context";
 import { runtimeFor } from "./runtime";
 import { fromSnapshot, toSnapshot } from "./snapshot";
 import { createInitialState } from "./step/init";
-import { buildStateOf } from "./step/construction";
+import { buildStateOf, haulPhaseTicks } from "./step/construction";
 import { step, type SimEvent } from "./step/step";
 import { BuildPhase, type Building, type GameState } from "./types";
 import type { Command } from "./commands/types";
@@ -303,6 +304,34 @@ describe("hauling and building", () => {
     // either clock shows up here as a number rather than as a drifting animation.
     expect(held.get("stage3")).toBe(third + 1);
     expect(held.get("finished")).toBeUndefined();
+  });
+
+  it("gives every leg of the haul a duration the renderer can walk along", () => {
+    // The figure interpolates `phaseTicks` against `haulPhaseTicks`, and it used to read the WORK cycle's
+    // `workTicks`/`travelTicks` instead — which are 0 and 1 for a builder. So the fraction walked came out
+    // as 1 on every tick and the figure sat at its destination for the whole leg, snapping between store
+    // and site rather than walking. Asserted as the two properties that made it visible: a walking leg is
+    // longer than a tick, and the timer actually moves through it.
+    const { runtime, state } = settled();
+    let current = run(state, runtime, [place(near(state, CLEAR).x, near(state, CLEAR).z)]);
+    const site0 = site(current)!;
+    const store = current.buildings.find((b) => b.id === site0.sourceId);
+    expect(store, "the wood came from somewhere").toBeDefined();
+
+    const legs = [BuildPhase.ToSource, BuildPhase.ToSite] as const;
+    for (const phase of legs) {
+      const total = haulPhaseTicks(phase, site0, store, TICK_RATE);
+      expect(total, `${phase} should take more than a tick to walk`).toBeGreaterThan(1);
+    }
+
+    // And the timer sweeps the whole range rather than sitting at either end. Sampled across one leg.
+    const seen = new Set<number>();
+    for (let k = 0; k < 4000 && seen.size < 3; k++) {
+      const builder = current.families.find((f) => f.siteId !== 0);
+      if (builder && builder.phase === BuildPhase.ToSite) seen.add(builder.phaseTicks);
+      current = run(current, runtime);
+    }
+    expect(seen.size, "the loaded leg should pass through several distinct timer values").toBe(3);
   });
 
   it("reports the finished building once", () => {

@@ -406,7 +406,6 @@ function measure(sizeKey: MapSizeKey): Measured {
         settlementId: 1,
         kind: ZoneKind.Deforestation,
         cells: Array.from({ length: 770 }, (_, k) => centreCell * ctx.size + k),
-        count: 0,
         stage: FieldStage.Unsown,
         stageTicks: 0,
       },

@@ -102,7 +102,53 @@ function straightTicks(
  * happens to be in, which is stable but not obviously so — and "obviously so" is the standard for
  * anything two peers compute separately.
  */
-export function pickWorkCell(ctx: SimContext, zone: Zone, toX: number, toZ: number): number {
+export function pickWorkCell(
+  ctx: SimContext,
+  zone: Zone,
+  /**
+   * Cells this zone's other families already hold.
+   *
+   * Skipped, so two workers on one zone never stand in the same 8 m square. Every family used to get the
+   * single cell nearest the store, so a zone with four foragers had four figures inside each other.
+   */
+  taken: ReadonlySet<number>,
+  toX: number,
+  toZ: number,
+): number {
+  const free = nearestCell(ctx, freeCells(zone, taken), toX, toZ);
+  // Sharing beats stalling when a zone genuinely has fewer cells than workers — a three-cell wood with
+  // four lumberjacks should still produce, and refusing would be a rule the player cannot see.
+  return free >= 0 ? free : nearestCell(ctx, zone.cells, toX, toZ);
+}
+
+/** The cells of `zone` that nobody else is working. */
+export function freeCells(zone: Zone, taken: ReadonlySet<number>): number[] {
+  const out: number[] = [];
+  for (const cell of zone.cells) if (!taken.has(cell)) out.push(cell);
+  return out;
+}
+
+/**
+ * The work cells this zone's families occupy, excluding `exceptId`.
+ *
+ * Excluding the family being placed, so re-issuing its own job does not make it avoid itself.
+ */
+export function takenCells(
+  state: GameState,
+  zoneId: number,
+  exceptId: number,
+): ReadonlySet<number> {
+  const out = new Set<number>();
+  for (const family of state.families) {
+    if (family.zoneId !== zoneId || family.id === exceptId) continue;
+    if (family.job === JobKind.None) continue;
+    out.add(family.workCell);
+  }
+  return out;
+}
+
+/** Nearest of `cells` to a point, ties broken by the lower cell index. */
+function nearestCell(ctx: SimContext, cells: readonly number[], toX: number, toZ: number): number {
   // A zone's cells are ZONE cells (8 m). Taking the context rather than a size and a cell size means a
   // caller cannot pass the nav grid's numbers by mistake, which is exactly the error that would put
   // every worker at a quarter of its intended distance from the store.
@@ -110,7 +156,7 @@ export function pickWorkCell(ctx: SimContext, zone: Zone, toX: number, toZ: numb
   const step = zoneCellSize(ctx);
   let best = -1;
   let bestDistance = 0;
-  for (const cell of zone.cells) {
+  for (const cell of cells) {
     const i = cell % span;
     const j = (cell - i) / span;
     const dx = i * step - toX;
@@ -137,25 +183,17 @@ export function pickPlantingCell(
   ctx: SimContext,
   zone: Zone,
   planted: ReadonlySet<number>,
+  /** Cells another forester on this zone is already walking to, so two never aim at the same hole. */
+  taken: ReadonlySet<number>,
   toX: number,
   toZ: number,
 ): number {
-  const span = zoneSize(ctx);
-  const step = zoneCellSize(ctx);
-  let best = -1;
-  let bestDistance = 0;
+  const open: number[] = [];
   for (const cell of zone.cells) {
-    if (planted.has(cell)) continue;
-    const i = cell % span;
-    const j = (cell - i) / span;
-    const dx = i * step - toX;
-    const dz = j * step - toZ;
-    const distance = dx * dx + dz * dz;
-    if (best >= 0 && distance >= bestDistance) continue;
-    best = cell;
-    bestDistance = distance;
+    if (planted.has(cell) || taken.has(cell)) continue;
+    open.push(cell);
   }
-  return best;
+  return nearestCell(ctx, open, toX, toZ);
 }
 
 /** Families already working a zone, not counting `exceptId`. */

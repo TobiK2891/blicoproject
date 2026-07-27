@@ -17,6 +17,7 @@ import {
   pickWorkCell,
   storeForJob,
   buildingById,
+  takenCells,
   workersOnZone,
   zoneById,
 } from "../jobs/assign";
@@ -155,7 +156,15 @@ export function validateSetJob(
     const anchor =
       store >= 0 ? state.buildings[store]! : buildingById(state.buildings, family.homeId);
     if (!anchor) return { ok: false, reason: "no-housing", command };
-    workCell = pickWorkCell(runtime.ctx, zone, anchor.x, anchor.z);
+    // Avoiding the cells this zone's other families hold, so a second worker starts somewhere else rather
+    // than inside the first.
+    workCell = pickWorkCell(
+      runtime.ctx,
+      zone,
+      takenCells(state, zone.id, family.id),
+      anchor.x,
+      anchor.z,
+    );
     if (workCell < 0) return { ok: false, reason: "no-such-zone", command };
     targetId = anchor.id;
     fromX = anchor.x;

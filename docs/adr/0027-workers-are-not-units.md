@@ -41,6 +41,17 @@ at home. That reading happens to be the measured choice too: at the ten skinned 
 calls a figure costs (`characterLayer.ts`), three per family would put a two-settlement
 player at ~1 200 draws, which is the same order as the entire banded terrain.
 
+**One walk has exactly one clock, and it is the leg's own.** A figure's position is
+`phaseTicks` measured against how long THIS leg lasts, and the bug that made the rule
+explicit is worth recording: a builder's haul read the work cycle's `travelTicks` and
+`workTicks`, which for a builder are 1 and 0, so the fraction walked was always 1 and the
+figure sat at its destination for the whole leg. The haul looked like teleporting between
+the store and the site — the same mechanism as every other job, drawn from the wrong
+numbers. `haulPhaseTicks` is now exported from `step/construction.ts` and the renderer
+divides by it, so the animation and the phase advance cannot disagree about how long the
+walk is. Two clocks for one motion is the defect; one clock, owned by the simulation, is
+the rule.
+
 ## Consequences
 
 The route the client draws is **not** stored and not checksummed, so a peer that

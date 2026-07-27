@@ -91,6 +91,20 @@ export const MAX_ZONE_CELLS = 4096;
  */
 export const MAX_PLANTED_CELLS = MAX_ZONE_CELLS * 16;
 
+/**
+ * Trees the match may have felled, and the highest packed tree key.
+ *
+ * A lumberjack takes one per work cycle — about forty an hour — so sixteen of them going for a full day is
+ * ~15 000. The bound is generous against that and, like every other array on the wire, exists because the
+ * value drives an allocation before the simulation has seen it.
+ *
+ * The key bound follows `TREE_SLOTS` in `sim/zones/trees.ts` and the largest chunk grid the bake format
+ * allows: 1 024 chunks × 4 096 slots. Stated as arithmetic rather than a literal so the two cannot drift
+ * without this line becoming visibly wrong.
+ */
+export const MAX_FELLED_TREES = 65_536;
+export const MAX_TREE_KEY = 1024 * 4096;
+
 /** Zones one settlement may hold, across every kind. */
 export const MAX_ZONES_PER_SETTLEMENT = 12;
 
@@ -114,14 +128,6 @@ export const MAX_ZONE_RECTS_PER_COMMAND = 160;
  * claiming a 100 000-cell edge would be rejected only after the validator had tried to expand it.
  */
 export const MAX_ZONE_RECT_EDGE = 128;
-
-/**
- * Trees one zone may record as felled or planted.
- *
- * A counter, so it needs a ceiling for the same reason `MAX_TIMER_TICKS` does — a hostile snapshot
- * must not be able to claim a zone has planted four billion trees.
- */
-export const MAX_ZONE_COUNT = 4096;
 
 /**
  * Ticks any single timer in the snapshot may carry.

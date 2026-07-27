@@ -8,9 +8,9 @@ import { CARRY_PER_TRIP } from "../../config";
 import { JOB_PRODUCES, JobKind, type GoodId } from "../../econ/goods";
 import { acceptableAmount } from "../../econ/stock";
 import { CARRYING_NONE, WorkPhase } from "../../jobs/types";
-import { zoneById } from "../../jobs/assign";
+import { buildingById, zoneById } from "../../jobs/assign";
 import { fellsTrees, FieldStage, growsCrop, plantsTrees, ZONE_JOB } from "../../zones/types";
-import { fellableOn } from "../../zones/trees";
+import { felledSetFor, fellTree, nextFelling, treeKey } from "../../zones/trees";
 import { plantCell, plantedSetFor, unplantCell } from "../../zones/planting";
 import type { SimRuntime } from "../../runtime";
 import type { Family, GameState } from "../../types";
@@ -27,6 +27,7 @@ import {
   type Writer,
 } from "./writer";
 import { carryAmount, finishBake } from "./bakery";
+import { cellX, cellZ } from "./where";
 import { pickTransportLoad } from "./begin";
 
 /** The work is done. Produce something, fell or plant or sow, then head back. */
@@ -65,17 +66,36 @@ export function finishWork(
 
   if (fellsTrees(zone.kind)) {
     const planted = plantedSetFor(state, runtime);
-    const fellable = fellableOn(runtime.ctx, runtime.trees, planted, zone.cells);
-    // Natural trees first, then the plantation. Two different mechanisms because the two sets are
-    // different kinds of thing: the scatter set is derived and immutable, so a felled natural tree is a
-    // counter; `state.planted` IS state, so a felled planted tree is a cell removed.
-    if (zone.count < fellable.natural) {
-      writeZone(state, w, zone.id, (z) => ({ ...z, count: z.count + 1 }));
-    } else if (fellable.plantedCells.length > 0) {
-      state.planted = unplantCell(state.planted, fellable.plantedCells[0]!);
-    } else {
+    const felled = felledSetFor(state, runtime);
+    const store = buildingById(currentBuildings(state, w), family.targetId);
+    const toX = store?.x ?? cellX(runtime, family.workCell);
+    const toZ = store?.z ?? cellZ(runtime, family.workCell);
+
+    // The tree in the cell this family actually walked to, first. It picked that cell because a tree stood
+    // in it, so taking that one is what makes the tree that vanishes the tree the worker is standing at —
+    // and only if another lumberjack got there first does it fall back to the zone at large.
+    const here = nextFelling(
+      runtime.ctx,
+      runtime.trees,
+      felled,
+      planted,
+      [family.workCell],
+      toX,
+      toZ,
+    );
+    const taken =
+      here ?? nextFelling(runtime.ctx, runtime.trees, felled, planted, zone.cells, toX, toZ);
+    if (!taken) {
       stall(state, w, index, family, Stall.NoTrees);
       return;
+    }
+    // Two sets rather than two mechanisms: a natural tree is added to `felled`, a planted one removed from
+    // `planted`. Both are things that exist rather than counters, which is what lets the tree be chosen by
+    // GEOGRAPHY — nearest the store — instead of by an order that would have to stay fixed.
+    if ("natural" in taken) {
+      state.felled = fellTree(state.felled, treeKey(taken.natural.chunkKey, taken.natural.index));
+    } else {
+      state.planted = unplantCell(state.planted, taken.plantedCell);
     }
     events?.push({ type: "treeFelled", tick: state.tick, owner: family.owner, zoneId: zone.id });
   } else if (plantsTrees(zone.kind)) {

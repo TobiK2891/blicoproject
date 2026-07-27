@@ -165,6 +165,20 @@ export interface GameState {
    * See `zones/planting.ts` for the design this replaced and why it could not close that loop.
    */
   planted: number[];
+  /**
+   * Natural trees that have been cut down, as packed `(chunkKey, index)` keys, ascending and unique.
+   *
+   * The counterpart to `planted`: one is trees added to the world, the other trees taken out of it, and
+   * both are sets of things rather than counters. A felling zone used to keep `count` and "the first n in
+   * canonical order are gone" — which worked and had two prices. It made the FELLING ORDER load-bearing,
+   * so choosing a sensible order (nearest the store) would have made building a store move existing
+   * stumps; and extending a zone could resurrect trees, because new cells may hold trees earlier in the
+   * order. Storing the trees themselves removes both.
+   *
+   * Not derivable — which tree a lumberjack took is path-dependent over the whole match, the same argument
+   * `explored` and `planted` make.
+   */
+  felled: number[];
   nextUnitId: number;
   nextSettlementId: number;
   nextBuildingId: number;
@@ -358,15 +372,6 @@ export interface Zone {
   kind: ZoneKindId;
   /** Navigation cell indices, ascending and unique. */
   cells: readonly number[];
-  /**
-   * NATURAL trees this zone has felled. Zero for every other kind, including Reforestation.
-   *
-   * It used to mean "felled or planted" — planting no longer touches it, because a planted tree is a cell
-   * in `state.planted` and how many a nursery holds is therefore derived from that. A felled PLANTED tree
-   * is not counted here either: it is removed from the list, because that list is state and a removed tree
-   * is simply gone.
-   */
-  count: number;
   /**
    * What is growing here — `FieldStage`. Agriculture only; zero for every other kind.
    *

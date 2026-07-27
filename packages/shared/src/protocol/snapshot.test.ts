@@ -125,7 +125,8 @@ const FAMILY_JOB = 7;
 const FAMILY_WORK_PHASE = 13;
 const FAMILY_STALL = 15;
 const ZONE_KIND_SLOT = 3;
-const ZONE_STAGE = 6;
+// Slot 5, not 6: the zone tuple lost its `count` when felling became a set of trees.
+const ZONE_STAGE = 5;
 
 describe("the wire's enum bounds", () => {
   it("accepts what the encoder produces, so the assertions below are not vacuous", () => {

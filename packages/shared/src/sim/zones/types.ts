@@ -161,6 +161,40 @@ export function workerCapOf(kind: ZoneKindId, cells: number): number {
   return Math.floor(cells / per);
 }
 
+/**
+ * May these two kinds share the same ground?
+ *
+ * ## Planting is a layer, not a land use
+ *
+ * Every other zone kind says what a piece of ground IS FOR, and two of those cannot both be true — a cell
+ * is a wood or a field, not both. Planting is different in kind: it is something done TO ground that is
+ * already being used, and the case that makes it obvious is the one this exists for. A managed wood is a
+ * Deforestation zone and a Reforestation zone on the same cells: a lumberjack fells, a forester replants,
+ * and the wood sustains itself. Forcing them apart made that arrangement impossible to express.
+ *
+ * So a nursery may share with any kind whose own rules do not contradict a tree standing there:
+ *
+ * | with | shares | why |
+ * | --- | --- | --- |
+ * | Deforestation | yes | the managed wood this exists for |
+ * | Foraging | yes | foraging needs a tree within reach; planting provides one |
+ * | Meadow | yes | pasture with standing timber is a real thing, and neither rule excludes the other |
+ * | Agriculture | **no** | a field's own rule is "no tree within 20 m", so this would contradict itself |
+ * | Fishing | **no** | water. A nursery's ground rule already refuses it; stated so the table is total |
+ * | Reforestation | **no** | one tree per cell is the density cap (ADR 0028) |
+ *
+ * Symmetric, so the paint validator asks the same question whichever kind arrives second — which matters,
+ * because otherwise a field could be brushed over an empty nursery that a tree was about to appear in.
+ */
+export function mayShare(a: ZoneKindId, b: ZoneKindId): boolean {
+  const aNursery = a === ZoneKind.Reforestation;
+  const bNursery = b === ZoneKind.Reforestation;
+  // Exactly one of the two must be the layer. Two nurseries collide, and two land uses collide.
+  if (aNursery === bNursery) return false;
+  const other = aNursery ? b : a;
+  return other !== ZoneKind.Agriculture && other !== ZoneKind.Fishing;
+}
+
 /** Does this kind's work consume the trees it stands on? Only felling does. */
 export function fellsTrees(kind: ZoneKindId): boolean {
   return kind === ZoneKind.Deforestation;

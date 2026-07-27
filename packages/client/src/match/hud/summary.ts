@@ -188,6 +188,7 @@ export function zoneRows(
 ): ZoneRowView[] {
   const rows: ZoneRowView[] = [];
   const planted = new Set(state.planted);
+  const felled = new Set(state.felled);
   for (const zone of state.zones) {
     if (zone.settlementId !== settlement.id) continue;
     let workers = 0;
@@ -200,9 +201,9 @@ export function zoneRows(
       cells: zone.cells.length,
       // Trees in the ground, for a nursery. Derived from the world's planted set rather than from a
       // counter on the zone, which is the change that let a plantation outlive its zone.
-      count: plantsTrees(zone.kind) ? plantedOn(planted, zone.cells).length : zone.count,
+      count: plantsTrees(zone.kind) ? plantedOn(planted, zone.cells).length : 0,
       treesLeft: fellsTrees(zone.kind)
-        ? treesLeft(runtime.ctx, runtime.trees, zone.cells, zone.count, planted)
+        ? treesLeft(runtime.ctx, runtime.trees, zone.cells, felled, planted)
         : null,
       workers,
       // `Infinity` does not survive `JSON.stringify` — which the sync uses as its change fingerprint — so

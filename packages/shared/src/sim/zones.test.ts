@@ -414,6 +414,123 @@ describe("how a stroke lands", () => {
   });
 });
 
+describe("a nursery layers over other ground", () => {
+  /** Grass with trees, so every fertile kind is legal and the wood has something in it. */
+  function wooded() {
+    const ctx = fixture({ biomeAt: () => Biome.Grass, densityAt: () => 255 });
+    const { runtime, state } = settled(ctx);
+    return { ctx, runtime, state, core: coreCell(state) };
+  }
+
+  const patch = (core: { i: number; j: number }) => ({ i: core.i + 4, j: core.j, w: 4, h: 4 });
+
+  it("shares ground with a deforestation zone — the managed wood", () => {
+    // THE case this exists for: a lumberjack fells and a forester replants the SAME cells, so the wood
+    // sustains itself. Strict one-owner-per-cell made that impossible to express at all.
+    const { ctx, runtime, state, core } = wooded();
+    let current = attempt(state, runtime, [paint(ZoneKind.Deforestation, [patch(core)])]).state;
+    expect(current.zones).toHaveLength(1);
+    const wood = current.zones[0]!;
+
+    current = attempt(current, runtime, [paint(ZoneKind.Reforestation, [patch(core)])]).state;
+    expect(current.zones).toHaveLength(2);
+    const nursery = current.zones.find((z) => z.kind === ZoneKind.Reforestation)!;
+    // Both hold the same cells — not a subset, the same ones.
+    expect(nursery.cells).toEqual(wood.cells);
+
+    // And the map keeps them on separate layers, which is what lets both answers be true at once.
+    const map = zoneMapFor(ctx, current, runtime);
+    for (const cell of wood.cells) {
+      expect(map.owner[cell]).toBe(wood.id);
+      expect(map.nursery.get(cell)).toBe(nursery.id);
+    }
+  });
+
+  it("shares ground the other way round too", () => {
+    // Symmetric, so it does not matter which kind the player brushes first.
+    const { runtime, state, core } = wooded();
+    let current = attempt(state, runtime, [paint(ZoneKind.Reforestation, [patch(core)])]).state;
+    current = attempt(current, runtime, [paint(ZoneKind.Deforestation, [patch(core)])]).state;
+    expect(current.zones).toHaveLength(2);
+    expect(current.zones[0]!.cells).toEqual(current.zones[1]!.cells);
+  });
+
+  it("shares with foraging and pasture", () => {
+    const { runtime, state, core } = wooded();
+    for (const other of [ZoneKind.Foraging, ZoneKind.Meadow]) {
+      let current = attempt(state, runtime, [paint(other, [patch(core)])]).state;
+      expect(current.zones, `${other} should paint`).toHaveLength(1);
+      current = attempt(current, runtime, [paint(ZoneKind.Reforestation, [patch(core)])]).state;
+      expect(current.zones, `a nursery should share with ${other}`).toHaveLength(2);
+    }
+  });
+
+  it("refuses to share with a field, in both directions", () => {
+    // A field's own rule is "no tree within 20 m", so a nursery on it would contradict itself. The
+    // interesting direction is the second one: an EMPTY nursery has no trees yet, so the ground rule alone
+    // would let a field be painted over it and a tree would appear in the field a minute later.
+    const ctx = fixture({ biomeAt: () => Biome.Grass, densityAt: () => 0 });
+    const { runtime, state } = settled(ctx);
+    const core = coreCell(state);
+
+    let current = attempt(state, runtime, [paint(ZoneKind.Reforestation, [patch(core)])]).state;
+    expect(current.zones).toHaveLength(1);
+    const blocked = attempt(current, runtime, [paint(ZoneKind.Agriculture, [patch(core)])]);
+    expect(blocked.state.zones).toHaveLength(1);
+    expect(blocked.reason).toBe("no-zonable-cells");
+
+    current = attempt(state, runtime, [paint(ZoneKind.Agriculture, [patch(core)])]).state;
+    expect(current.zones).toHaveLength(1);
+    expect(attempt(current, runtime, [paint(ZoneKind.Reforestation, [patch(core)])]).reason).toBe(
+      "no-zonable-cells",
+    );
+  });
+
+  it("refuses to share with another nursery", () => {
+    // One tree per cell is the density cap, so two nurseries on one cell would have nothing to mean.
+    const { runtime, state, core } = wooded();
+    const current = attempt(state, runtime, [paint(ZoneKind.Reforestation, [patch(core)])]).state;
+    // A second stroke on the same cells EXTENDS the first rather than making a second zone — that is
+    // merge-on-contact, and it is the correct outcome here.
+    const again = attempt(current, runtime, [paint(ZoneKind.Reforestation, [patch(core)])]);
+    expect(again.state.zones).toHaveLength(1);
+  });
+
+  it("keeps two land uses apart, which was the rule all along", () => {
+    const { runtime, state, core } = wooded();
+    const current = attempt(state, runtime, [paint(ZoneKind.Deforestation, [patch(core)])]).state;
+    expect(attempt(current, runtime, [paint(ZoneKind.Foraging, [patch(core)])]).reason).toBe(
+      "no-zonable-cells",
+    );
+  });
+
+  it("merges a nursery with a nursery, not with the wood underneath it", () => {
+    // `touches` asks on the zone's OWN layer. Reading both would make a nursery brushed beside a wood
+    // "touch" it and try to extend a zone of a different kind.
+    const { runtime, state, core } = wooded();
+    let current = attempt(state, runtime, [paint(ZoneKind.Deforestation, [patch(core)])]).state;
+    current = attempt(current, runtime, [paint(ZoneKind.Reforestation, [patch(core)])]).state;
+    // A nursery stroke adjacent to the first extends it — one nursery, not two.
+    current = attempt(current, runtime, [
+      paint(ZoneKind.Reforestation, [{ i: core.i + 8, j: core.j, w: 2, h: 4 }]),
+    ]).state;
+    expect(current.zones.filter((z) => z.kind === ZoneKind.Reforestation)).toHaveLength(1);
+    expect(current.zones).toHaveLength(2);
+  });
+
+  it("rubs out both layers at once", () => {
+    // The rubber has no kind of its own, so "clear this ground" is the only meaning a player can predict.
+    const { runtime, state, core } = wooded();
+    let current = attempt(state, runtime, [paint(ZoneKind.Deforestation, [patch(core)])]).state;
+    current = attempt(current, runtime, [paint(ZoneKind.Reforestation, [patch(core)])]).state;
+    expect(current.zones).toHaveLength(2);
+    current = attempt(current, runtime, [
+      { type: "eraseZone", owner: 0, settlementId: 1, rects: [patch(core)] },
+    ]).state;
+    expect(current.zones).toHaveLength(0);
+  });
+});
+
 describe("the derived owner map", () => {
   it("is rebuilt when the zone array is replaced, not when its length changes", () => {
     // THE property the cache rests on. Extending a zone leaves the COUNT identical, so a
@@ -513,10 +630,8 @@ describe("zones survive the wire", () => {
       paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j, w: 4, h: 4 }]),
     ]);
     const original = checksumState(painted.state, ctx, SIM_VERSION);
-    const felled: GameState = {
-      ...painted.state,
-      zones: [{ ...painted.state.zones[0]!, count: 3 }],
-    };
+    // Felling is a set of trees now, not a counter on the zone — so this mutates what actually records it.
+    const felled: GameState = { ...painted.state, felled: [12345] };
     expect(checksumState(felled, ctx, SIM_VERSION)).not.toBe(original);
   });
 
@@ -529,7 +644,8 @@ describe("zones survive the wire", () => {
     ]);
     const snapshot = toSnapshot(painted.state);
     // A run claiming a length past the raster's end, which the schema's bounds alone would admit.
-    snapshot.zones[0]![5] = [zoneSizeOf(SIZE) * zoneSizeOf(SIZE) - 2, 500];
+    // Slot 4, not 5: the zone tuple lost its `count` when felling became a set of trees.
+    snapshot.zones[0]![4] = [zoneSizeOf(SIZE) * zoneSizeOf(SIZE) - 2, 500];
     const back = fromSnapshot(snapshot, SIZE);
     for (const cell of back.zones[0]!.cells) {
       expect(cell).toBeLessThan(zoneSizeOf(SIZE) * zoneSizeOf(SIZE));

@@ -22,7 +22,7 @@ import { Good, JobKind } from "./econ/goods";
 import { CARRYING_NONE, Stall, WorkPhase } from "./jobs/types";
 import { ZoneKind } from "./zones/types";
 import { ZONE_SUBDIV, zoneSizeOf } from "./zones/grid";
-import { treesOnCells } from "./zones/trees";
+import { cellIndexAt, treeKey, treesOnCells } from "./zones/trees";
 import type { Command, RejectReason, ZoneRect } from "./commands/types";
 import type { Building, Family, GameState } from "./types";
 
@@ -154,6 +154,14 @@ function withWoodyard(context = ctx) {
   return { runtime, state: current, zoneId: zone.id };
 }
 
+/** World position of a zone cell, for placing a building beside one. */
+function zoneCellWorldOf(runtime: Runtime, cell: number): { x: number; z: number } {
+  const span = zoneSizeOf(runtime.ctx.size);
+  const i = cell % span;
+  const step = CELL_SIZE / ZONE_SUBDIV;
+  return { x: i * step, z: ((cell - i) / span) * step };
+}
+
 const logStore = (s: GameState): Building =>
   s.buildings.find((b) => b.kind === BuildingKind.LogStorage)!;
 
@@ -243,10 +251,10 @@ describe("a lumberjack", () => {
     const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
     const events: SimEvent[] = [];
     let current = assigned;
-    for (let k = 0; k < 8000 && current.zones[0]!.count < 2; k++) {
+    for (let k = 0; k < 8000 && current.felled.length < 2; k++) {
       current = run(current, runtime, [], events);
     }
-    expect(current.zones[0]!.count).toBe(2);
+    expect(current.felled).toHaveLength(2);
     expect(events.filter((e) => e.type === "treeFelled")).toHaveLength(2);
   });
 
@@ -280,7 +288,7 @@ describe("a lumberjack", () => {
 
     const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
     const done = until(assigned, runtime, (s) => first(s).stall === Stall.NoTrees, 40000);
-    expect(done.zones[0]!.count).toBe(total);
+    expect(done.felled).toHaveLength(total);
     expect(first(done).workPhase).toBe(WorkPhase.Idle);
   });
 
@@ -359,7 +367,7 @@ describe("a lumberjack", () => {
     const assigned = run(full, runtime, [assign(first(full).id, JobKind.Lumberjack, zoneId)]);
     const stalled = until(assigned, runtime, (s) => first(s).stall === Stall.StoreFull, 400);
     expect(first(stalled).carrying).toBe(CARRYING_NONE);
-    expect(stalled.zones[0]!.count).toBe(0);
+    expect(stalled.felled).toHaveLength(0);
   });
 });
 
@@ -504,7 +512,7 @@ describe("a forester", () => {
     const planted = until(assigned, runtime, (s) => s.planted.length >= 1, 8000);
     expect(planted.planted).toHaveLength(1);
     expect(planted.zones[0]!.cells).toContain(planted.planted[0]!);
-    expect(planted.zones[0]!.count).toBe(0);
+    expect(planted.felled).toHaveLength(0);
     expect(first(planted).carrying).toBe(CARRYING_NONE);
   });
 
@@ -550,6 +558,116 @@ describe("a forester", () => {
     let current = run(painted, runtime, [assign(first(painted).id, JobKind.Forester, zoneId)]);
     current = until(current, runtime, (s) => first(s).stall === Stall.NoSpace, 20_000);
     expect(current.planted).toHaveLength(2);
+  });
+});
+
+describe("workers keep out of each other's way", () => {
+  it("gives each family on a zone its own cell", () => {
+    // Every family used to get the single cell nearest the store, so four lumberjacks stood inside each
+    // other in one 8 m square. `pickWorkCell` now skips what the others hold.
+    const { runtime, state, zoneId } = withWoodyard();
+    let current = state;
+    for (const familyId of [1, 2, 3]) {
+      current = run(current, runtime, [assign(familyId, JobKind.Lumberjack, zoneId)]);
+    }
+    const cells = current.families
+      .filter((f) => f.job === JobKind.Lumberjack)
+      .map((f) => f.workCell);
+    expect(cells).toHaveLength(3);
+    expect(new Set(cells).size).toBe(3);
+  });
+
+  it("shares a cell rather than refusing when a zone has fewer cells than workers", () => {
+    // A three-cell wood with four lumberjacks should still produce. Stalling would be a rule the player
+    // cannot see, and the cap that DOES exist is the area one, which is a different mechanism.
+    const { runtime, state } = settled();
+    const core = coreCell(state);
+    let current = run(state, runtime, [
+      paint(ZoneKind.Deforestation, [{ i: core.i + 8, j: core.j, w: 2, h: 1 }]),
+    ]);
+    const zoneId = current.zones[0]!.id;
+    expect(current.zones[0]!.cells).toHaveLength(2);
+    for (const familyId of [1, 2, 3]) {
+      current = run(current, runtime, [assign(familyId, JobKind.Lumberjack, zoneId)]);
+    }
+    const working = current.families.filter((f) => f.job === JobKind.Lumberjack);
+    expect(working).toHaveLength(3);
+    for (const family of working) expect(current.zones[0]!.cells).toContain(family.workCell);
+  });
+
+  it("lets a family keep its own cell when its job is re-issued", () => {
+    const { runtime, state, zoneId } = withWoodyard();
+    const one = run(state, runtime, [assign(1, JobKind.Lumberjack, zoneId)]);
+    const cell = one.families[0]!.workCell;
+    const again = run(one, runtime, [assign(1, JobKind.Lumberjack, zoneId)]);
+    expect(again.families[0]!.workCell).toBe(cell);
+  });
+});
+
+describe("the tree that vanishes", () => {
+  it("is the one nearest the store the wood goes to", () => {
+    // Felling used to walk the generator's own `(chunk, index)` order, which has nothing to do with
+    // geography — so a lumberjack standing beside one tree would fell another across the zone. Asserted by
+    // measuring: the tree that goes must be no further from the store than any other still standing.
+    const { runtime, state, zoneId } = withWoodyard();
+    const store = logStore(state);
+    const zone = state.zones.find((z) => z.id === zoneId)!;
+    const before = treesOnCells(runtime.ctx, runtime.trees, zone.cells);
+    expect(before.length).toBeGreaterThan(3);
+
+    let current = run(state, runtime, [assign(1, JobKind.Lumberjack, zoneId)]);
+    current = until(current, runtime, (s) => s.felled.length >= 1, 8000);
+
+    const goneKey = current.felled[0]!;
+    const gone = before.find((t) => treeKey(t.chunkKey, t.index) === goneKey)!;
+    expect(gone).toBeDefined();
+    const distance = (t: { x: number; z: number }) =>
+      (t.x - store.x) * (t.x - store.x) + (t.z - store.z) * (t.z - store.z);
+    for (const tree of before) {
+      if (treeKey(tree.chunkKey, tree.index) === goneKey) continue;
+      expect(distance(gone)).toBeLessThanOrEqual(distance(tree));
+    }
+  });
+
+  it("is the tree the worker actually walked to", () => {
+    // The other half: the work cell is chosen as the cell of the tree about to be felled, so the figure is
+    // standing where the stump appears rather than chopping air on the far side of the zone.
+    const { runtime, state, zoneId } = withWoodyard();
+    let current = run(state, runtime, [assign(1, JobKind.Lumberjack, zoneId)]);
+    const zone = current.zones.find((z) => z.id === zoneId)!;
+    const before = treesOnCells(runtime.ctx, runtime.trees, zone.cells);
+    const workCell = current.families[0]!.workCell;
+
+    current = until(current, runtime, (s) => s.felled.length >= 1, 8000);
+    const goneKey = current.felled[0]!;
+    const gone = before.find((t) => treeKey(t.chunkKey, t.index) === goneKey)!;
+    expect(cellIndexAt(runtime.ctx, gone.x, gone.z)).toBe(workCell);
+  });
+
+  it("survives a store being built, because felled trees are stored rather than counted", () => {
+    // The reason `state.felled` is a set. With a COUNT and a store-relative order, building a nearer store
+    // would re-order the remaining trees and change which ones were gone — stumps would move.
+    const { runtime, state, zoneId } = withWoodyard();
+    let current = run(state, runtime, [assign(1, JobKind.Lumberjack, zoneId)]);
+    current = until(current, runtime, (s) => s.felled.length >= 1, 8000);
+    const goneBefore = [...current.felled];
+
+    // A second store, right beside the wood, which would have re-anchored any order.
+    const zone = current.zones.find((z) => z.id === zoneId)!;
+    const at = zoneCellWorldOf(runtime, zone.cells[0]!);
+    current = run(current, runtime, [
+      {
+        type: "placeBuilding",
+        owner: 0,
+        settlementId: 1,
+        kind: BuildingKind.LogStorage,
+        x: at.x,
+        z: at.z + 24,
+        rot: 0,
+      },
+    ]);
+    // Whatever the placement did, the trees already taken are exactly the ones still taken.
+    expect(current.felled).toEqual(goneBefore);
   });
 });
 
@@ -599,8 +717,9 @@ describe("wood is renewable", () => {
     expect(current.planted).toHaveLength(1);
     current = until(current, runtime, (s) => camp(s).stock[Good.Wood]! > woodBefore, 20_000);
     expect(camp(current).stock[Good.Wood]).toBe(woodBefore + 1);
-    // A felled planted tree is REMOVED rather than counted, so the zone's natural counter never moved.
-    expect(current.zones[0]!.count).toBe(0);
+    // A felled PLANTED tree is removed from `planted`; a natural one would be added to `felled`. There was
+    // no natural tree here, so that set stayed empty — which is what proves the planted one was taken.
+    expect(current.felled).toHaveLength(0);
   });
 
   it("makes planted ground count as woodland for the rules that ask about trees", () => {

@@ -190,6 +190,24 @@ export function advanceConstruction(state: GameState, tickRate: number, events?:
   if (buildings) state.buildings = buildings;
 }
 
+/**
+ * How long a hauling family's current phase lasts, in ticks.
+ *
+ * Exported so the RENDERER can drive its figure from the same number the simulation counts down. It used to
+ * interpolate against `travelTicks`, which belongs to the WORK cycle and is meaningless for a builder — so
+ * the fraction walked came out as 1 on every tick and the figure sat at the destination for the whole leg,
+ * snapping between store and site instead of walking. Two clocks for one walk is how that happens; there is
+ * now one, and it lives here.
+ */
+export function haulPhaseTicks(
+  phase: Family["phase"],
+  site: Building,
+  source: Building | undefined,
+  tickRate: number,
+): number {
+  return durationOf(phase, site, source, tickRate);
+}
+
 /** How long a phase lasts, in ticks. */
 function durationOf(
   phase: Family["phase"],

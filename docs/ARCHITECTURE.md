@@ -276,18 +276,31 @@ kinds, six kinds of work zone, nine jobs.
   ([ADR 0030](adr/0030-zones-are-brushed-cell-sets.md))
 - **The people who work are not units.** An employed family is a record with a phase and two
   timers — no position, no vision, no per-tick path query. Its figure is an animation the
-  client interpolates along a route it re-derives from the two stored endpoints.
+  client interpolates along a route it re-derives from the two stored endpoints. One walk has
+  exactly one clock — the leg's own duration, which the simulation exports rather than the
+  renderer guessing, because reading a second clock is what made a build haul teleport.
   ([ADR 0027](adr/0027-workers-are-not-units.md))
-- **A felled tree is gone without being stored.** A natural tree's identity is
-  `(chunk, index)` in the generator's own output, and a zone keeps one integer: the trees gone
-  are the first `n` in canonical order. This is what forced the scatter LOD to become an index
-  stride rather than a wider spacing.
-  ([ADR 0028](adr/0028-trees-stay-derived-felling-is-a-counter.md))
-- **Wood is renewable, and a planted tree belongs to the land.** A forester's tree is a cell
-  in `state.planted`, not a counter on its nursery — so it survives the zone being erased, a
-  felling zone painted over the same ground can take it, and `treeWithin` sees it, which makes
-  planted ground legal to forage and illegal to plough. Felling eats the natural trees first
-  and then the plantation.
+- **Two workers on one zone stand on different cells.** Each family takes the free cell nearest
+  its store, so a wood with four lumberjacks has four figures in four places rather than four
+  inside each other. Sharing is the fallback when a zone has fewer cells than workers, because
+  refusing to work would be a rule the player cannot see.
+- **A forest is derived; only the trees that changed are stored.** A natural tree's identity is
+  `(chunk, index)` in the generator's own output, packed into one integer, and `state.felled` is
+  the sorted set of the ones taken. This is what forced the scatter LOD to become an index
+  stride rather than a wider spacing: a distant band has to be a SUBSET of what the simulation
+  knows, or the tree you see is not the tree it has.
+  ([ADR 0028](adr/0028-trees-stay-derived.md))
+- **Wood is renewable, and a planted tree belongs to the land.** A forester's tree is a cell in
+  `state.planted`, not a counter on its nursery — so it survives the zone being erased, and
+  `treeWithin` sees it, which makes planted ground legal to forage and illegal to plough.
+- **A managed wood is two zones on one patch of ground.** Planting is a LAYER, not a land use, so a
+  Reforestation zone may sit on a Deforestation zone (or foraging ground, or pasture) and the two
+  sustain each other: the forester replants what the lumberjack takes. Everything else stays
+  exclusive; a field is the one refusal, because its own rule forbids a tree within 20 m.
+  ([ADR 0030](adr/0030-zones-are-brushed-cell-sets.md))
+- **The tree that vanishes is the one nearest the store**, and the worker is standing at it. That is
+  affordable only because felled trees are a SET (`state.felled`) rather than a count: with a count,
+  the felling order would be load-bearing and building a nearer store would move existing stumps.
 - **Gathering is capped by area**: one forager per 100 zone cells, one fisher per 50. Foraging
   and fishing draw on a stock nothing models, so the cap is what makes more food mean more
   ground rather than more families in one place.
@@ -354,15 +367,16 @@ Things deliberately left unfinished, so nobody has to rediscover them:
 - **A plantation cannot be denser than 8 m.** One planted tree per zone cell is the only
   density control there is; a player who wants more trees paints more ground. Natural forest
   reaches ~13 m spacing, so a plantation is deliberately the denser of the two.
-  ([ADR 0028](adr/0028-trees-stay-derived-felling-is-a-counter.md))
+  ([ADR 0028](adr/0028-trees-stay-derived.md))
 - **A planted tree never grows.** Its size is drawn once from its cell, because a size that
   changed with time would need an age per tree — the per-tree state the whole design avoids.
 - **A brush stroke is the most expensive command in the game**, at 5.5–8.2 ms — about a sixth
   of a tick, and four times what it cost on the 16 m grid. It is bounded and it is measured;
   it is also the number to watch if the zone grid is ever subdivided again.
   ([ADR 0030](adr/0030-zones-are-brushed-cell-sets.md))
-- **Worker figures do not separate.** Two families walking the same route overlap, because
-  separation is simulation state and a figure's position is not.
+- **Worker figures do not separate.** Two families are given different work CELLS, but their
+  routes to it are not deconflicted, so figures walking the same corridor still pass through
+  each other. Separation is simulation state and a figure's position is not.
   ([ADR 0027](adr/0027-workers-are-not-units.md))
 - **Hunger has no consequence.** A family that cannot be fed is flagged and keeps working:
   no death, no work stoppage. There is nothing to lose in this scope, and a settlement whose

@@ -56,6 +56,8 @@ export interface SimRuntime {
    * milliseconds. Null until something asks, which on a match with no forester is forever.
    */
   plantedSet: { readonly cells: ReadonlySet<number>; readonly builtFrom: readonly number[] } | null;
+  /** The felled tree keys as a set, cached the same way and for the same reason. */
+  felledSet: { readonly keys: ReadonlySet<number>; readonly builtFrom: readonly number[] } | null;
 }
 
 /** Build a runtime for a match. `scratch` may be shared across matches in one process. */
@@ -73,6 +75,7 @@ export function createRuntime(
     trees: createTreeIndex(ctx),
     zoneMap: null,
     plantedSet: null,
+    felledSet: null,
   };
 }
 
@@ -86,6 +89,7 @@ export function runtimeFor(ctx: SimContext, scratch?: PathScratch): SimRuntime {
     trees: createTreeIndex(ctx),
     zoneMap: null,
     plantedSet: null,
+    felledSet: null,
   };
 }
 

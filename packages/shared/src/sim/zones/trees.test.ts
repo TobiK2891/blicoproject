@@ -15,6 +15,8 @@ import {
   cellIndexAt,
   createTreeIndex,
   deriveChunk,
+  TREE_SLOTS,
+  treeKey,
   treeWithin,
   treesLeft,
   treesOnCells,
@@ -195,18 +197,49 @@ describe("canonical trees", () => {
     expect(treeWithin(ctx, index, x, z, nearest + 0.5)).toBe(true);
   });
 
-  it("counts what a deforestation zone has left, and never goes below zero", () => {
+  it("counts what a deforestation zone has left, natural and planted", () => {
     const ctx = fixture();
     const index = createTreeIndex(ctx);
     const cells = chunkCells(ctx, 0, 0);
-    const total = treesOnCells(ctx, index, cells).length;
-    expect(total).toBeGreaterThan(0);
-    expect(treesLeft(ctx, index, cells, 0)).toBe(total);
-    expect(treesLeft(ctx, index, cells, 1)).toBe(total - 1);
-    expect(treesLeft(ctx, index, cells, total)).toBe(0);
-    // A zone whose trees were re-derived smaller — a density brush in the editor, say — must clamp
-    // rather than report a negative count that a job loop would then treat as work available.
-    expect(treesLeft(ctx, index, cells, total + 50)).toBe(0);
+    const trees = treesOnCells(ctx, index, cells);
+    expect(trees.length).toBeGreaterThan(0);
+    const none = new Set<number>();
+    expect(treesLeft(ctx, index, cells, none, none)).toBe(trees.length);
+
+    // Felling now REMOVES trees from a set rather than advancing a counter, so there is nothing left to
+    // clamp: the answer is how many things are in the set, which cannot go negative.
+    const oneGone = new Set([treeKey(trees[0]!.chunkKey, trees[0]!.index)]);
+    expect(treesLeft(ctx, index, cells, oneGone, none)).toBe(trees.length - 1);
+    const allGone = new Set(trees.map((t) => treeKey(t.chunkKey, t.index)));
+    expect(treesLeft(ctx, index, cells, allGone, none)).toBe(0);
+
+    // And a planted tree on the same ground is one more thing to fell.
+    expect(treesLeft(ctx, index, cells, allGone, new Set([cells[0]!]))).toBe(1);
+  });
+
+  it("packs a tree's identity without two trees ever colliding", () => {
+    // `state.felled` holds packed `(chunkKey, index)` keys, so `TREE_SLOTS` has to exceed the most trees
+    // the generator will ever put in one chunk. An overflow would silently give two different trees the
+    // same identity — felling one would remove the other — and no type could catch it.
+    const ctx = fixture();
+    const index = createTreeIndex(ctx);
+    let most = 0;
+    for (const [cx, cy] of [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1],
+    ] as const) {
+      deriveChunk(ctx, index, cx, cy);
+      const trees = index.chunks.get(cy * index.chunksPerAxis + cx);
+      if (trees && trees.length > most) most = trees.length;
+    }
+    // A real number from a full-density fixture, not a guess: the assertion is that the headroom is real.
+    expect(most).toBeGreaterThan(100);
+    expect(most).toBeLessThan(TREE_SLOTS);
+
+    // And the packing is injective across chunks.
+    expect(treeKey(0, TREE_SLOTS - 1)).toBeLessThan(treeKey(1, 0));
   });
 
   it("returns nothing for an empty cell set without deriving anything", () => {

@@ -42,6 +42,14 @@ The radii are rounded UP to the 0.25 m pad quantum. Up rather than to-nearest: t
 circle must never be smaller than the box it stands for, or two buildings could both pass
 the overlap test and still intersect on screen.
 
+**The five authored states are two things, not one gradient.** `foundation` means "paid for,
+nothing delivered yet" and `finished` means built; the three between them are the build clock
+in **even thirds**, one state change every 20 s. The first version cut the clock into quarters
+and showed `foundation` for the first of them, which read as a stalled site — the player had
+watched every log arrive and the hole in the ground had not changed. Splitting waiting from
+working is what makes the model legible: while `owed > 0` a site is a foundation with a builder
+walking logs to it, and the moment the last log lands it starts rising and does not stop.
+
 ## Consequences
 
 A building on a slope sits on a plinth rather than on a shelf. That is visible, and it is

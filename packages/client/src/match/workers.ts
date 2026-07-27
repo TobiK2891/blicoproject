@@ -31,6 +31,8 @@
 
 import {
   COST_WOOD,
+  haulPhaseTicks,
+  TICK_RATE,
   findPath,
   pathBudgetFor,
   snapToWalkable,
@@ -174,17 +176,22 @@ export class WorkerFigures {
     const firstTrip = site.owed >= woodCostOf(site.kind);
     const outbound = firstTrip ? home : site;
 
+    // The fraction of THIS phase that has elapsed, from the simulation's own duration for it. A builder
+    // runs on `phaseTicks`, not on the work cycle's `workTicks`/`travelTicks` — reading the wrong pair is
+    // what pinned the figure at its destination for every leg and made the whole haul look like teleporting.
+    const total = haulPhaseTicks(family.phase, site, store ?? undefined, TICK_RATE);
+    const t = phaseProgress(total, family.phaseTicks);
+
     switch (family.phase) {
       case BuildPhase.ToSource:
         // TOWARDS the store, which is the direction the phase is named for. This was drawn store → site,
-        // so the figure walked the loaded leg twice and never once walked back — which read as it
-        // teleporting to the store between trips.
-        return this.walk(deps, family, outbound, from, true, "Inhabitant");
+        // so the figure walked the loaded leg twice and never once walked back.
+        return this.leg(deps, family, outbound, from, true, "Inhabitant", t);
       case BuildPhase.Loading:
         return { ...at(from, index), yaw: 0, role: "Inhabitant", activity: "work" };
       case BuildPhase.ToSite:
         // Loaded, so the log rides a shoulder — the one authored posture that shows it.
-        return this.walk(deps, family, from, site, false, "LumberjackTransporter");
+        return this.leg(deps, family, from, site, false, "LumberjackTransporter", t);
       case BuildPhase.Unloading:
         // Putting the log DOWN, so back to the unencumbered figure. Carrying it through the unload is
         // what made a delivery look like a pause rather than a hand-over.
@@ -290,7 +297,13 @@ export class WorkerFigures {
     return false;
   }
 
-  /** Place a figure part-way along a leg, facing the way it is going. */
+  /**
+   * Place a figure part-way along a WORK cycle's leg.
+   *
+   * The work cycle counts `workTicks` down from `travelTicks`; the build cycle counts `phaseTicks` down from
+   * the phase's own duration. Both end up in `leg`, but which pair of numbers to read is the thing that has
+   * to be right — see `locateBuilder` for what happens when it is not.
+   */
   private walk(
     deps: WorkerDeps,
     family: Family,
@@ -299,11 +312,20 @@ export class WorkerFigures {
     outbound: boolean,
     role: CharacterRole,
   ): { x: number; z: number; yaw: number; role: CharacterRole; activity: CharacterActivity } {
-    // `workTicks` counts DOWN, so the fraction walked is what is gone rather than what is left.
     const total = family.travelTicks > 0 ? family.travelTicks : 1;
-    const done = total - family.workTicks;
-    const t = done <= 0 ? 0 : done >= total ? 1 : done / total;
+    return this.leg(deps, family, from, to, outbound, role, phaseProgress(total, family.workTicks));
+  }
 
+  /** Place a figure `t` of the way along a leg, facing the way it is going. */
+  private leg(
+    deps: WorkerDeps,
+    family: Family,
+    from: { x: number; z: number },
+    to: { x: number; z: number },
+    outbound: boolean,
+    role: CharacterRole,
+    t: number,
+  ): { x: number; z: number; yaw: number; role: CharacterRole; activity: CharacterActivity } {
     const route = this.routeFor(deps, `${family.id}:${outbound ? "o" : "b"}`, from, to);
     const spot = pointAlong(route, t);
     return { x: spot.x, z: spot.z, yaw: spot.yaw, role, activity: "walk" };
@@ -375,6 +397,19 @@ export class WorkerFigures {
     this.routes.set(key, route);
     return route;
   }
+}
+
+/**
+ * How far through a phase, from its total and the ticks it has left.
+ *
+ * Every timer in the simulation counts DOWN, so the fraction elapsed is what is gone rather than what
+ * remains. Clamped at both ends because a phase that has just been entered carries a zero timer for one tick
+ * before the simulation gives it its duration.
+ */
+function phaseProgress(total: number, left: number): number {
+  if (total <= 0) return 1;
+  const done = total - left;
+  return done <= 0 ? 0 : done >= total ? 1 : done / total;
 }
 
 /** A point `t` of the way along a route, with the heading of the segment it lands on. */

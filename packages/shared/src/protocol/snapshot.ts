@@ -23,7 +23,8 @@ import {
   MAX_TIMER_TICKS,
   MAX_PLANTED_CELLS,
   MAX_ZONE_CELLS,
-  MAX_ZONE_COUNT,
+  MAX_FELLED_TREES,
+  MAX_TREE_KEY,
   MAX_ZONES_PER_MATCH,
 } from "./limits";
 
@@ -186,8 +187,6 @@ const SnapshotZoneSchema = z.tuple([
   Id,
   /** kind */
   z.number().int().nonnegative().max(ZONE_KIND_MAX),
-  /** count — trees felled or planted */
-  z.number().int().nonnegative().max(MAX_ZONE_COUNT),
   /** cells as `[start, length, …]`, over ZONE cell indices. */
   z.array(z.number().int().nonnegative().max(MAX_ZONE_INDEX)).max(MAX_ZONE_CELLS * 2),
   /** stage — `FieldStage`, so two bits of range. */
@@ -234,6 +233,13 @@ export const SnapshotSchema = z.object({
    * is about allocation and the decoder is about meaning; both are needed.
    */
   planted: z.array(z.number().int().nonnegative().max(MAX_ZONE_INDEX)).max(MAX_PLANTED_CELLS * 2),
+  /**
+   * Felled natural trees, as packed `(chunkKey, index)` keys.
+   *
+   * Plain integers, not run-length pairs: the generator's indices within a chunk do not follow the ground,
+   * so felling a compact patch of wood produces scattered keys and runs would rarely form.
+   */
+  felled: z.array(z.number().int().nonnegative().max(MAX_TREE_KEY)).max(MAX_FELLED_TREES),
 });
 
 export type WireSnapshot = z.infer<typeof SnapshotSchema>;

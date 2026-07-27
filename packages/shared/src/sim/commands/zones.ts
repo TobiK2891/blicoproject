@@ -35,7 +35,7 @@ import {
 } from "../../protocol/limits";
 import { Control, type GameState, type PlayerState, type Settlement, type Zone } from "../types";
 import type { SimRuntime } from "../runtime";
-import { NO_ZONE, zoneMapFor, type ZoneMap } from "../zones/overlap";
+import { cellFreeFor, ownerOnLayer, zoneMapFor, zonesOnCell, type ZoneMap } from "../zones/overlap";
 import { groundAllows, withinZoneRadius } from "../zones/validate";
 import { plantedSetFor } from "../zones/planting";
 import { zoneSize } from "../zones/grid";
@@ -104,17 +104,24 @@ function cellsOf(size: number, rects: readonly ZoneRect[]): number[] {
   return out;
 }
 
-/** Is any cell of `zone` 4-adjacent to, or equal to, one of `cells`? */
-function touches(map: ZoneMap, size: number, zoneId: number, cells: readonly number[]): boolean {
+/**
+ * Is any cell of `zone` 4-adjacent to, or equal to, one of `cells`?
+ *
+ * Asked on the zone's OWN layer. A nursery merges with a nursery and a wood with a wood; a nursery sitting
+ * on top of a wood is not "touching" it in the sense that matters, because they are different zones doing
+ * different things on the same ground.
+ */
+function touches(map: ZoneMap, size: number, zone: Zone, cells: readonly number[]): boolean {
   const last = size - 1;
+  const at = (cell: number): number => ownerOnLayer(map, cell, zone.kind);
   for (const cell of cells) {
     const i = cell % size;
     const j = (cell - i) / size;
-    if (map.owner[cell] === zoneId) return true;
-    if (i > 0 && map.owner[cell - 1] === zoneId) return true;
-    if (i < last && map.owner[cell + 1] === zoneId) return true;
-    if (j > 0 && map.owner[cell - size] === zoneId) return true;
-    if (j < last && map.owner[cell + size] === zoneId) return true;
+    if (at(cell) === zone.id) return true;
+    if (i > 0 && at(cell - 1) === zone.id) return true;
+    if (i < last && at(cell + 1) === zone.id) return true;
+    if (j > 0 && at(cell - size) === zone.id) return true;
+    if (j < last && at(cell + size) === zone.id) return true;
   }
   return false;
 }
@@ -148,7 +155,9 @@ export function validatePaintZone(
     const i = cell % size;
     const j = (cell - i) / size;
     if (!withinZoneRadius(runtime.ctx, core.x, core.z, i, j)) continue;
-    if (map.owner[cell] !== NO_ZONE) continue;
+    // Both layers, and `mayShare` decides — so a nursery may go over a wood and a wood under a nursery,
+    // while two land uses still cannot both claim a cell. See `zones/types.ts` for the table.
+    if (!cellFreeFor(map, cell, kind)) continue;
     if (!groundAllows(runtime.ctx, runtime.trees, kind, i, j, planted)) continue;
     painted.push(cell);
   }
@@ -159,7 +168,7 @@ export function validatePaintZone(
   for (let index = 0; index < state.zones.length; index++) {
     const zone = state.zones[index]!;
     if (zone.settlementId !== command.settlementId || zone.kind !== kind) continue;
-    if (!touches(map, size, zone.id, painted)) continue;
+    if (!touches(map, size, zone, painted)) continue;
     if (zoneIndex < 0 || zone.id < state.zones[zoneIndex]!.id) zoneIndex = index;
   }
 
@@ -197,15 +206,20 @@ export function validateEraseZone(
   // Only cells belonging to a zone of THIS settlement. Erasing is otherwise unconditional: deleting
   // a zone is always allowed, whatever a family assigned to it is in the middle of, because the
   // alternative is a player who cannot undo a mistake.
+  //
+  // BOTH layers. Where a nursery sits on a wood the rubber takes both, because it has no kind of its own
+  // and "clear this ground" is the only meaning it can have that a player can predict.
   const erased: number[] = [];
   for (const cell of cellsOf(size, command.rects)) {
-    const id = map.owner[cell];
-    if (id === undefined || id === NO_ZONE) continue;
-    for (const zone of state.zones) {
-      if (zone.id !== id) continue;
-      if (zone.settlementId === command.settlementId) erased.push(cell);
-      break;
+    let mine = false;
+    for (const id of zonesOnCell(map, cell)) {
+      for (const zone of state.zones) {
+        if (zone.id !== id) continue;
+        if (zone.settlementId === command.settlementId) mine = true;
+        break;
+      }
     }
+    if (mine) erased.push(cell);
   }
   if (erased.length === 0) return { ok: false, reason: "no-zonable-cells", command };
 

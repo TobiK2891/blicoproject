@@ -1,4 +1,4 @@
-# 30. A zone is a brushed cell set on a finer grid, and the simulation now needs the biome field
+# 30. A zone is a brushed cell set on a finer grid, and planting is a layer over it
 
 - **Status:** Accepted
 - **Date:** 2026-07-27
@@ -49,8 +49,25 @@ every zone validity rule is a statement about what ground is good for. The guard
 CARRIED but never reaches `buildPathGrid`, so it still cannot influence the search graph.
 The narrowing was about one specific dependency, not about ignorance in general.
 
-**A cell belongs to at most one zone**, enforced against a derived `Int32Array` owner map
-rather than stored. The staleness check is **array identity** — `state.zones` is always
+**A cell belongs to at most one LAND USE, and planting is not one.** Every other kind says what
+ground is FOR, and two of those cannot both be true — a cell is a wood or a field, not both.
+Planting is something done TO ground already in use, and the case that makes it obvious is the
+managed wood: a Deforestation zone and a Reforestation zone on the same cells, a lumberjack
+felling and a forester replanting, sustaining itself. Forcing them apart made that impossible to
+express, so a nursery may share with any kind whose own rules do not contradict a tree standing
+there — everything except a field (whose rule is "no tree within 20 m"), water, and another
+nursery (one tree per cell is the density cap). `mayShare` is the table, and it is symmetric so
+the answer cannot depend on which kind the player brushed first.
+
+The owner map therefore has two layers, and only one of them is an array: the exclusive kinds keep
+the `Int32Array`, and nurseries get a `Map`. A second array would double a 16 MB allocation for a
+layer that is usually empty and never dense, where the Map holds thousands of entries against the
+array's million — and costs nothing at all in a match with no forester.
+
+The rubber takes **both** layers. It has no kind of its own, so "clear this ground" is the only
+meaning a player can predict.
+
+Enforced against the derived map rather than stored. The staleness check is **array identity** — `state.zones` is always
 replaced, never mutated — which detects any change to any zone including one that leaves
 the zone COUNT unchanged. A count comparison would silently miss cells added to an existing
 zone, and the symptom would be one peer allowing a paint the other refuses. That makes
@@ -61,10 +78,10 @@ all-or-nothing: cells that are unsuitable or already zoned are skipped, and the 
 fails only when nothing at all could be painted. A stroke crossing a shoreline behaves the
 way a paint tool is expected to.
 
-**A stroke touching an existing zone of the same kind extends it**, and only ever the
-lowest-id one touched. Absorbing several would mean summing their `count`s, and since a
-felled tree is identified by its rank in the merged zone's canonical order (ADR 0028), that
-would make trees reappear and vanish across the whole merged area.
+**A stroke touching an existing zone of the same kind extends it**, and only ever the lowest-id
+one touched. Absorbing several would have to reconcile whatever they each hold, and leaving two
+same-kind zones adjacent costs nothing. "Touching" is asked on the stroke's OWN layer, so a nursery
+merges with a nursery and never tries to extend the wood underneath it.
 
 **A gathering zone holds one worker per fixed area** — a forager per 100 cells, a fisher per
 50 (`CELLS_PER_WORKER`). Foraging and fishing draw on a stock the ground replenishes and the

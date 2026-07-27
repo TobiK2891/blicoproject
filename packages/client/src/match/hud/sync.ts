@@ -32,6 +32,7 @@ import {
   fellsTrees,
   plantedByChunk,
   plantedOn,
+  treeKey,
   plantedTreeAt,
   plantsTrees,
   treesOnCells,
@@ -68,7 +69,7 @@ export class EconomySync {
   private lastZones = "";
   private lastFamilies = "";
   private lastWorkplaces = "";
-  private lastFelling = "";
+  private lastFelled: readonly number[] | null = null;
   private lastPlanted: readonly number[] | null = null;
   private lastZoneCells = "";
   private lastMarks = "";
@@ -159,11 +160,11 @@ export class EconomySync {
     // Marks are keyed on the cells, the felling counts AND the planted list: a felling zone's standing set
     // shrinks by one every time a lumberjack finishes, and a plantation gains a cell every time a forester
     // does. Re-deriving a zone's canonical trees at 20 Hz is exactly what this string avoids.
-    let markKey = `${cellKey}|${driver.state.planted.length}`;
+    let markKey = `${cellKey}|${driver.state.planted.length}|${driver.state.felled.length}`;
     if (editing) {
       for (const zone of driver.state.zones) {
         if (zone.owner !== driver.localSlot) continue;
-        if (fellsTrees(zone.kind) || plantsTrees(zone.kind)) markKey += `${zone.id}=${zone.count},`;
+        if (fellsTrees(zone.kind) || plantsTrees(zone.kind)) markKey += `${zone.id},`;
       }
     }
     if (markKey === this.lastMarks) return;
@@ -174,16 +175,17 @@ export class EconomySync {
     if (editing) {
       const ctx = driver.runtime.ctx;
       const planted = new Set(driver.state.planted);
+      const felled = new Set(driver.state.felled);
       for (const zone of driver.state.zones) {
         if (zone.owner !== driver.localSlot) continue;
         if (fellsTrees(zone.kind)) {
-          // From `count` onward: the first `count` NATURAL trees are the ones already taken (ADR 0028), so
-          // what is left is what a mark should point at — and then the planted ones on the same ground,
-          // which this zone can also take now.
-          const trees = treesOnCells(ctx, driver.runtime.trees, zone.cells);
-          for (let k = zone.count; k < trees.length; k++) {
-            felling.push({ x: trees[k]!.x, z: trees[k]!.z });
+          // Whatever is STILL STANDING, which is now a set difference rather than a slice from an index:
+          // `state.felled` names the trees that are gone, so a mark is anything not in it.
+          for (const tree of treesOnCells(ctx, driver.runtime.trees, zone.cells)) {
+            if (felled.has(treeKey(tree.chunkKey, tree.index))) continue;
+            felling.push({ x: tree.x, z: tree.z });
           }
+          // Plus the planted ones on the same ground, which this zone can also take.
           for (const cell of plantedOn(planted, zone.cells)) {
             const tree = plantedTreeAt(ctx, cell);
             felling.push({ x: tree.x, z: tree.z });
@@ -203,25 +205,18 @@ export class EconomySync {
   /**
    * Which trees are gone and which have been added, for the vegetation itself.
    *
-   * Keyed rather than diffed per tree: a felling zone's `count` is the only thing that changes when a
-   * natural tree comes down, and `state.planted` is replaced wholesale whenever a planted one goes in or
-   * out. So this is two cheap checks per tick against re-deriving every zone's trees at 20 Hz.
+   * Array IDENTITY on both sets, not a fingerprint: every command that plants or fells replaces the array
+   * rather than mutating it, which is the property `zoneMapFor` relies on too. A length check would miss a
+   * tree being felled and another planted in the same tick.
    */
   private pushTrees(): void {
     const { driver, view } = this.deps;
     const state: GameState = driver.state;
 
-    let fellingKey = "";
-    for (const zone of state.zones) {
-      if (fellsTrees(zone.kind)) fellingKey += `${zone.id}:${zone.count},`;
+    if (state.felled !== this.lastFelled) {
+      this.lastFelled = state.felled;
+      view.setFelledTrees(felledTrees(state));
     }
-    if (fellingKey !== this.lastFelling) {
-      this.lastFelling = fellingKey;
-      view.setFelledTrees(felledTrees(state, driver.runtime));
-    }
-    // Array IDENTITY, not a fingerprint: every command that plants or fells replaces `state.planted`
-    // rather than mutating it, which is the same property `zoneMapFor` relies on. A length check would
-    // miss a cell being felled and another planted in the same tick.
     if (state.planted !== this.lastPlanted) {
       this.lastPlanted = state.planted;
       view.setPlantedTrees(plantedByChunk(state, driver.runtime.ctx));

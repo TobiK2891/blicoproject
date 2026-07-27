@@ -33,7 +33,6 @@ export function applyPaintZone(state: GameState, plan: Plan & { ok: true }): voi
       kind: command.kind as ZoneKindId,
       // Already ascending and distinct — `cellsOf` sorted and deduplicated them.
       cells,
-      count: 0,
       // Bare earth, even for the five kinds that never grow anything. One number that is always zero for
       // them is cheaper than an optional record and a branch at every read.
       stage: FieldStage.Unsown,
@@ -59,16 +58,10 @@ export function applyEraseZone(state: GameState, plan: Plan & { ok: true }): voi
     // A zone erased down to nothing is gone rather than kept as an empty husk: a family assigned to
     // it must find no zone and stall with that reason, which an empty zone would not produce.
     if (kept.length === 0) continue;
-    zones.push({
-      ...zone,
-      cells: kept,
-      // `count` is deliberately left alone. It means "trees this zone has taken", and shrinking the
-      // zone does not put them back. Clamping it to the smaller area's tree total would make the
-      // number depend on the order a player erased in, which is worse than letting it saturate — a
-      // zone whose count exceeds its trees simply has nothing left to fell, which `treesLeft`
-      // already reports as zero.
-      count: zone.count,
-    });
+    // Nothing else about the zone changes. Which trees it has taken is not its business any more —
+    // `state.felled` holds them — so shrinking a zone can no longer put trees back, which is the wart
+    // the comment here used to describe.
+    zones.push({ ...zone, cells: kept });
   }
   state.zones = zones;
 }

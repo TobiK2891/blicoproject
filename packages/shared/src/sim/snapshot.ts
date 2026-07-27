@@ -213,7 +213,6 @@ export type SnapshotZone = [
   owner: number,
   settlementId: number,
   kind: number,
-  count: number,
   /** `[start, length, start, length, …]` over ascending cell indices. */
   runs: number[],
   /** `FieldStage` — Agriculture only, zero everywhere else. */
@@ -255,6 +254,26 @@ export interface Snapshot {
    * are long and the encoding earns its keep for the same reason it does on `explored`.
    */
   planted: number[];
+  /**
+   * Natural trees that have been cut down, as packed `(chunkKey, index)` keys.
+   *
+   * Plain integers rather than run-length pairs: felling clusters spatially but the generator's indices
+   * within a chunk do not follow the ground, so runs would rarely form and the encoding would mostly
+   * double the size.
+   */
+  felled: number[];
+}
+
+/** Sort and deduplicate a key list that arrived from the wire. */
+function normaliseKeys(keys: readonly number[]): number[] {
+  const out = keys.slice().sort((a, b) => a - b);
+  let write = 0;
+  for (let read = 0; read < out.length; read++) {
+    if (read > 0 && out[read] === out[read - 1]) continue;
+    out[write++] = out[read]!;
+  }
+  out.length = write;
+  return out;
 }
 
 /** Run-length encode an ascending, distinct cell list. */
@@ -380,12 +399,12 @@ export function toSnapshot(state: GameState): Snapshot {
       z.owner,
       z.settlementId,
       z.kind,
-      z.count,
       encodeCells(z.cells),
       z.stage,
       z.stageTicks,
     ]),
     planted: encodeCells(state.planted),
+    felled: state.felled.slice(),
     units: state.units.map((u) => {
       const p: number[] = [];
       for (const point of u.path) {
@@ -481,10 +500,9 @@ export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameSta
     owner: z[1],
     settlementId: z[2],
     kind: z[3] as ZoneKindId,
-    count: z[4],
-    cells: decodeCells(z[5], size),
-    stage: z[6] as FieldStageId,
-    stageTicks: z[7],
+    cells: decodeCells(z[4], size),
+    stage: z[5] as FieldStageId,
+    stageTicks: z[6],
   }));
 
   const units: Unit[] = snapshot.units.map((u) => {
@@ -521,6 +539,9 @@ export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameSta
     families,
     zones,
     planted: decodeCells(snapshot.planted, size),
+    // Sorted and deduplicated on the way in, because it crosses a trust boundary and every read of it is a
+    // set membership test that assumes both.
+    felled: normaliseKeys(snapshot.felled),
     nextUnitId: snapshot.nextUnitId,
     nextSettlementId: snapshot.nextSettlementId,
     nextBuildingId: snapshot.nextBuildingId,
@@ -550,6 +571,7 @@ export const SNAPSHOT_KEYS = {
   state: [
     "buildings",
     "families",
+    "felled",
     "nextBuildingId",
     "nextFamilyId",
     "nextSettlementId",
@@ -602,5 +624,5 @@ export const SNAPSHOT_KEYS = {
     "workTicks",
     "zoneId",
   ],
-  zone: ["cells", "count", "id", "kind", "owner", "settlementId", "stage", "stageTicks"],
+  zone: ["cells", "id", "kind", "owner", "settlementId", "stage", "stageTicks"],
 } as const;

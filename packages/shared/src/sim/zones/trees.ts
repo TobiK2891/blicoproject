@@ -22,8 +22,10 @@
  * output before any striding or clearance filtering, so a tree keeps its name whatever quality tier
  * is drawing it — which is what lets a felled tree be named on one peer and recognised on another.
  *
- * Ordering those two ascending gives the canonical order felling consumes: a deforestation zone
- * stores one integer, and the trees gone are the first `n` of its own trees in that order (ADR 0028).
+ * Those two are packed into one integer (`treeKey`) and the felled ones are held in `state.felled`, so a
+ * felled tree is a thing that has been removed rather than a rank in an order. That is what lets felling
+ * pick the tree NEAREST THE STORE: with a count, the order would be load-bearing, and building a nearer
+ * store would silently change which trees were gone (ADR 0028).
  *
  * ## Why there is a cell bucket and not just a list
  *
@@ -47,7 +49,6 @@
 import { CHUNK_CELLS, type Heightfield } from "../../terrain/field";
 import { scatterChunk } from "../../terrain/scatter";
 import type { SimContext } from "../context";
-import { fellsTrees, type ZoneKindId } from "./types";
 import { plantedOn, plantedTreeAt } from "./planting";
 import { zoneCellAt, zoneCellSize, zoneSize } from "./grid";
 
@@ -261,24 +262,95 @@ function plantedWithin(
 }
 
 /**
- * Everything a felling zone may take from `cells`, in the order it takes it.
+ * Instance slots reserved per chunk when packing a tree's identity into one integer.
  *
- * **Natural trees first, then planted ones.** That ordering is the intuitive one — a lumberjack clears the
- * standing wood before touching the plantation — and it is also what lets the two be counted differently:
- * a felled natural tree is `Zone.count + 1`, because the scatter set is immutable and derived; a felled
- * planted tree is a cell removed from `state.planted`, because that set IS state and a removed tree is
- * simply gone. One counter and one list rather than two of either.
+ * A tree is `(chunkKey, index)`, and `state.felled` has to hold thousands of them — so they are packed as
+ * `chunkKey * TREE_SLOTS + index`, which makes the felled set a plain sorted integer list that
+ * deduplicates, checksums and serialises exactly as `state.planted` does.
+ *
+ * 4 096 against a measured worst case of a few hundred per chunk: a chunk is 32 cells, 512 m a side, and
+ * trees stand ~13 m apart at the generator's maximum density, so ~1 500 is the ceiling arithmetic allows.
+ * `trees.test.ts` asserts the real number stays well under this, because an overflow would silently make
+ * two different trees share an identity — which is the one failure here that no type could catch.
  */
-export function fellableOn(
+export const TREE_SLOTS = 4096;
+
+/** Pack a tree's identity into one integer. */
+export function treeKey(chunkKey: number, index: number): number {
+  return chunkKey * TREE_SLOTS + index;
+}
+
+/**
+ * The next tree a felling zone should take, nearest to the store it delivers to.
+ *
+ * ## Why nearest-to-the-store rather than an order
+ *
+ * Felling used to consume trees in the generator's own `(chunk, index)` order, which has nothing to do with
+ * geography — so a lumberjack standing beside one tree would fell another across the zone. Nearest to the
+ * store is what a person would do, and it clears a wood outward from the settlement in a way a player can
+ * read.
+ *
+ * This can be a free choice made per fell, rather than a global order, precisely because felled trees are
+ * STATE (`state.felled`) rather than a count. A count would mean "the first n in some order are gone", and
+ * then anything that changed the order — building a nearer store — would change WHICH trees were gone and
+ * make stumps move.
+ *
+ * Natural trees first, then the plantation: a lumberjack clears standing wood before touching what a
+ * forester put in. Ties break on the packed key and on the cell, so two peers cannot disagree.
+ */
+export function nextFelling(
   ctx: SimContext,
   index: TreeIndex,
+  felled: ReadonlySet<number>,
   planted: ReadonlySet<number>,
   cells: readonly number[],
-): { natural: number; plantedCells: number[] } {
-  return {
-    natural: countTreesOnCells(ctx, index, cells),
-    plantedCells: plantedOn(planted, cells),
-  };
+  toX: number,
+  toZ: number,
+): { natural: CanonicalTree } | { plantedCell: number } | null {
+  let bestTree: CanonicalTree | null = null;
+  let bestKey = 0;
+  let bestDistance = 0;
+  for (const tree of treesOnCells(ctx, index, cells)) {
+    const key = treeKey(tree.chunkKey, tree.index);
+    if (felled.has(key)) continue;
+    const dx = tree.x - toX;
+    const dz = tree.z - toZ;
+    const distance = dx * dx + dz * dz;
+    if (bestTree && (distance > bestDistance || (distance === bestDistance && key > bestKey))) {
+      continue;
+    }
+    bestTree = tree;
+    bestKey = key;
+    bestDistance = distance;
+  }
+  if (bestTree) return { natural: bestTree };
+
+  let bestCell = -1;
+  let bestPlanted = 0;
+  for (const cell of plantedOn(planted, cells)) {
+    const tree = plantedTreeAt(ctx, cell);
+    const dx = tree.x - toX;
+    const dz = tree.z - toZ;
+    const distance = dx * dx + dz * dz;
+    if (bestCell >= 0 && distance >= bestPlanted) continue;
+    bestCell = cell;
+    bestPlanted = distance;
+  }
+  return bestCell >= 0 ? { plantedCell: bestCell } : null;
+}
+
+/** How many natural trees still stand on `cells`. */
+export function standingOn(
+  ctx: SimContext,
+  index: TreeIndex,
+  felled: ReadonlySet<number>,
+  cells: readonly number[],
+): number {
+  let total = 0;
+  for (const tree of treesOnCells(ctx, index, cells)) {
+    if (!felled.has(treeKey(tree.chunkKey, tree.index))) total++;
+  }
+  return total;
 }
 
 /**
@@ -332,52 +404,68 @@ export function countTreesOnCells(
 /**
  * Which trees have been cut down, as chunk key → instance indices.
  *
- * The renderer's question, answered by the simulation's rule: a felling zone's gone trees are the
- * FIRST `count` of its own trees in canonical order (ADR 0028). Returning the generator's `(chunk,
- * index)` identity rather than positions is what makes the tree that vanishes on one peer provably the
- * tree that vanished on the other — no float comparison, no tolerance.
+ * The renderer's question, and since felled trees became state it is a straight unpacking of
+ * `state.felled` rather than a re-derivation of every zone's canonical order. Returning the generator's
+ * `(chunk, index)` identity rather than positions is what makes the tree that vanishes on one peer provably
+ * the tree that vanished on the other — no float comparison, no tolerance.
  *
- * Every zone in the state, not one player's: a wood being cut is the world changing, and a stump that
- * appeared only for its owner would be two clients disagreeing about the terrain. Whether it can be
- * SEEN is the fog's business, which is a separate filter over a shared truth.
+ * Every tree in the match, not one player's: a wood being cut is the world changing, and a stump that
+ * appeared only for its owner would be two clients disagreeing about the terrain. Whether it can be SEEN is
+ * the fog's business, which is a separate filter over a shared truth.
  */
-export function felledTrees(
-  state: { zones: readonly { kind: number; cells: readonly number[]; count: number }[] },
-  runtime: { ctx: SimContext; trees: TreeIndex },
-): Map<number, Set<number>> {
+export function felledTrees(state: { felled: readonly number[] }): Map<number, Set<number>> {
   const gone = new Map<number, Set<number>>();
-  for (const zone of state.zones) {
-    if (zone.count <= 0 || !fellsTrees(zone.kind as ZoneKindId)) continue;
-    const trees = treesOnCells(runtime.ctx, runtime.trees, zone.cells);
-    const taken = zone.count < trees.length ? zone.count : trees.length;
-    for (let k = 0; k < taken; k++) {
-      const tree = trees[k]!;
-      const set = gone.get(tree.chunkKey);
-      if (set) set.add(tree.index);
-      else gone.set(tree.chunkKey, new Set([tree.index]));
-    }
+  for (const key of state.felled) {
+    const index = key % TREE_SLOTS;
+    const chunkKey = (key - index) / TREE_SLOTS;
+    const set = gone.get(chunkKey);
+    if (set) set.add(index);
+    else gone.set(chunkKey, new Set([index]));
   }
   return gone;
+}
+
+/** Add a tree key to the sorted, unique felled list. Returns a NEW array. */
+export function fellTree(felled: readonly number[], key: number): number[] {
+  if (felled.includes(key)) return felled.slice();
+  const out = felled.slice();
+  out.push(key);
+  out.sort((a, b) => a - b);
+  return out;
+}
+
+/**
+ * The felled keys as a set, memoised against the array it was built from.
+ *
+ * Array identity is the staleness check, exactly as `zoneMapFor` and `plantedSetFor` do it.
+ */
+export function felledSetFor(
+  state: { felled: readonly number[] },
+  cache: {
+    felledSet: { readonly keys: ReadonlySet<number>; readonly builtFrom: readonly number[] } | null;
+  },
+): ReadonlySet<number> {
+  if (cache.felledSet && cache.felledSet.builtFrom === state.felled) return cache.felledSet.keys;
+  cache.felledSet = { keys: new Set(state.felled), builtFrom: state.felled };
+  return cache.felledSet.keys;
 }
 
 /**
  * How many trees a deforestation zone has left to fell — natural AND planted.
  *
- * `felled` counts only the NATURAL ones taken, so it is clamped against the natural total: a zone whose
- * trees were re-derived smaller (a density brush in the editor) must report zero rather than a negative
- * count a job loop would treat as work available. The planted cells are simply added, because every cell
- * still in the list is a tree still standing.
+ * No clamping any more, and that is the point: both halves are now sets of things that exist rather than a
+ * total minus a count, so the answer cannot go negative and a zone whose trees were re-derived smaller
+ * simply has fewer standing. The clamp used to be the guard against exactly that, and against a count
+ * outliving the trees it referred to.
  */
 export function treesLeft(
   ctx: SimContext,
   index: TreeIndex,
   cells: readonly number[],
-  felled: number,
-  planted?: ReadonlySet<number>,
+  felled: ReadonlySet<number>,
+  planted: ReadonlySet<number>,
 ): number {
-  const total = countTreesOnCells(ctx, index, cells);
-  const natural = total > felled ? total - felled : 0;
-  return natural + (planted ? plantedOn(planted, cells).length : 0);
+  return standingOn(ctx, index, felled, cells) + plantedOn(planted, cells).length;
 }
 
 /**

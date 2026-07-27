@@ -42,9 +42,9 @@ load-bearing — do not renumber.
 | [0025](0025-one-astar-on-a-conservative-grid.md) | One A\* on a conservatively aggregated grid | Accepted | 2026-07-27 |
 | [0026](0026-a-pad-relabels-navigation.md) | A pad change relabels navigation completely | Accepted | 2026-07-27 |
 | [0027](0027-workers-are-not-units.md) | An employed family is a record; its figure is an animation | Accepted | 2026-07-27 |
-| [0028](0028-trees-stay-derived-felling-is-a-counter.md) | Trees stay derived; felling and planting are counters | Accepted | 2026-07-27 |
+| [0028](0028-trees-stay-derived.md) | Trees stay derived; the ones that changed are stored as sets | Accepted | 2026-07-27 |
 | [0029](0029-buildings-do-not-change-terrain.md) | Buildings do not change terrain; a footprint is validated as a circle | Accepted | 2026-07-27 |
-| [0030](0030-zones-are-brushed-cell-sets.md) | Zones are brushed cell sets on an 8 m grid | Accepted | 2026-07-27 |
+| [0030](0030-zones-are-brushed-cell-sets.md) | Zones are brushed cell sets on an 8 m grid; planting layers over them | Accepted | 2026-07-27 |
 | [0031](0031-goods-live-in-buildings.md) | Goods live in buildings; food is edible only from a warehouse | Accepted | 2026-07-27 |
 
 ## Reading order
@@ -65,7 +65,7 @@ New to the project? The decisions build on each other in roughly this order:
 12. **0031** where a good actually is, and the one rule the whole economy hangs on
 13. **0027** why the people who work are not units, and what that buys
 14. **0030** what a work zone is, and the two grids it forced
-15. **0028** how a felled tree can be gone without being stored
+15. **0028** how a felled tree can be gone, and a planted one appear, without storing a forest
 
 ## Relationship to the predecessor
 

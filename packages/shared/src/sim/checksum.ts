@@ -181,11 +181,14 @@ export function checksumState(state: GameState, ctx: SimContext, simVersion: num
     f.int(family.fedTick);
   }
 
-  // Planted trees, cell by cell. Cheap — a plantation is hundreds of integers, against the ~500 000 the
-  // explored masks already fold — and it has to be hashed: it is the one per-tree fact that IS state, so a
-  // peer whose forester planted a different cell would otherwise diverge only once somebody felled it.
+  // Trees added to the world and trees taken out of it. Cheap — a few thousand integers against the
+  // ~500 000 the explored masks already fold — and both have to be hashed: they are the per-tree facts that
+  // ARE state, so a peer whose forester planted a different cell, or whose lumberjack took a different
+  // tree, would otherwise diverge invisibly until somebody looked at the wood.
   f.int(state.planted.length);
   for (const cell of state.planted) f.int(cell);
+  f.int(state.felled.length);
+  for (const key of state.felled) f.int(key);
 
   f.int(state.zones.length);
   for (const zone of state.zones) {
@@ -193,7 +196,6 @@ export function checksumState(state: GameState, ctx: SimContext, simVersion: num
     f.int(zone.owner);
     f.int(zone.settlementId);
     f.int(zone.kind);
-    f.int(zone.count);
     // The crop, and how long it has left. `stageTicks` is a per-tick countdown, so hashing it is what
     // catches two peers whose fields ripen a tick apart — the cheapest possible divergence to find and
     // the most confusing to debug from the outside.

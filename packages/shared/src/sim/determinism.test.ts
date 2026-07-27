@@ -336,16 +336,17 @@ function script(): Map<number, Command[]> {
       zoneId: 3,
       targetId: 0,
     }),
-    // A nursery west of the core, on the ground the refused foraging stroke tried to claim — reforestation
-    // needs only fertile soil, so it is accepted where foraging was not. This is what puts `state.planted`
-    // into the digest: a planted tree is a CELL of world state now, and a new state field the golden run
-    // never exercised would be a field the digest does not protect.
+    // A nursery ON TOP OF the deforestation zone — the managed wood, and the one arrangement that needs two
+    // zones to share ground. It puts the layered owner map into the digest as well as `state.planted`, and a
+    // peer that kept zones strictly exclusive would refuse this stroke outright and diverge here.
+    //
+    // Same rectangle as the first felling stroke, so the overlap is exact rather than incidental.
     at(1945, {
       type: "paintZone",
       owner: 1,
       settlementId: 1,
       kind: ZoneKind.Reforestation,
-      rects: [{ i: 88, j: 96, w: 4, h: 4 }],
+      rects: [{ i: 104, j: 96, w: 8, h: 8 }],
     }),
     at(1950, {
       type: "setJob",
@@ -517,8 +518,11 @@ describe("the golden run", () => {
       const stalls = state.families.map((f) => `${f.id}:job${f.job}/stall${f.stall}`).join(", ");
       throw new Error(`no lumberjack working. families: ${stalls}`);
     }
-    expect(zone.count, "at least one tree felled").toBeGreaterThan(0);
-    expect(events.filter((e) => e.type === "treeFelled").length).toBe(zone.count);
+    expect(state.felled.length, "at least one tree felled").toBeGreaterThan(0);
+    // Every felling event is one tree gone. The wood and the nursery are on different ground here, so the
+    // lumberjack only ever takes NATURAL trees and `felled` accounts for all of them — a planted one would
+    // have left `planted` instead and this equality would catch the mix-up.
+    expect(events.filter((e) => e.type === "treeFelled").length).toBe(state.felled.length);
     // Wood is conserved, which is a stronger statement than any particular total and is the one worth
     // asserting. Every log the settlement has is either in a store or on somebody's shoulder:
     //
@@ -529,7 +533,7 @@ describe("the golden run", () => {
     // alone would be wrong: at tick 4 800 the lumberjack is mid-cycle with a log in hand.
     const stored = state.buildings.reduce((sum, b) => sum + b.stock[Good.Wood]!, 0);
     const carried = state.families.filter((f) => f.carrying === Good.Wood).length;
-    expect(stored + carried).toBe(CARRIED_WOOD - COST_WOOD[BuildingKind.Hut] + zone.count);
+    expect(stored + carried).toBe(CARRIED_WOOD - COST_WOOD[BuildingKind.Hut] + state.felled.length);
 
     // The field went round its cycle: sown, ripened on its own clock, reaped for grain. Asserted through
     // the GRAIN rather than through the stage, because a field sitting at `Unsown` is what both a
@@ -567,8 +571,8 @@ describe("the golden run", () => {
     expect(state.planted.length, "the forester planted at least once").toBeGreaterThan(0);
     const nursery = state.zones.find((z) => z.kind === ZoneKind.Reforestation)!;
     for (const cell of state.planted) expect(nursery.cells).toContain(cell);
-    // Planting leaves the felling counter alone — the two are different mechanisms on purpose (ADR 0028).
-    expect(nursery.count).toBe(0);
+    // Planting adds to one set and felling to the other, so a nursery's trees never look like felled ones.
+    for (const cell of state.planted) expect(state.felled).not.toContain(cell);
   });
 });
 
@@ -603,8 +607,12 @@ function ctxSize(state: GameState): number {
  * Re-baselined at `SIM_VERSION` 10, when a planted tree became a cell of world state. The script now runs
  * a forester too, so `state.planted` is non-empty at the end and the digest covers it — a new state field
  * the golden run never exercised would be a field this test does not protect.
+ *
+ * Re-baselined at `SIM_VERSION` 11, when zones learned to layer and felled trees became a set. The nursery
+ * now sits ON the felling zone, so the digest covers the two-layer owner map as well: a peer that still held
+ * zones strictly exclusive would refuse that stroke and diverge at tick 1 945 rather than somewhere later.
  */
-const GOLDEN_CHECKSUM = "489da609";
+const GOLDEN_CHECKSUM = "dc55befe";
 
 describe("pause rules", () => {
   const ctx = fixtureContext();

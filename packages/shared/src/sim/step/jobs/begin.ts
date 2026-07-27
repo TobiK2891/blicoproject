@@ -25,15 +25,18 @@ import { CARRYING_NONE, WorkPhase } from "../../jobs/types";
 import {
   buildingById,
   deliveryForTransport,
+  freeCells,
   pickPlantingCell,
   pickWorkCell,
   storeForJob,
+  takenCells,
   zoneById,
 } from "../../jobs/assign";
 import { plantedSetFor } from "../../zones/planting";
 import { acceptableAmount } from "../../econ/stock";
 import { fellsTrees, FieldStage, growsCrop, plantsTrees } from "../../zones/types";
-import { treesLeft } from "../../zones/trees";
+import { felledSetFor, nextFelling, treesLeft } from "../../zones/trees";
+import { zoneCellAt } from "../../zones/grid";
 import type { SimRuntime } from "../../runtime";
 import type { Building, Family, GameState } from "../../types";
 import type { GoodId } from "../../econ/goods";
@@ -86,9 +89,10 @@ export function tryBegin(
   // work phase so a player is told the wood is gone instead of watching a lumberjack walk out and come
   // back empty.
   const planted = plantedSetFor(state, runtime);
+  const felled = felledSetFor(state, runtime);
   if (
     fellsTrees(zone.kind) &&
-    treesLeft(runtime.ctx, runtime.trees, zone.cells, zone.count, planted) <= 0
+    treesLeft(runtime.ctx, runtime.trees, zone.cells, felled, planted) <= 0
   ) {
     stall(state, w, index, family, Stall.NoTrees);
     return;
@@ -129,20 +133,41 @@ export function tryBegin(
 
   // Where this cycle's work happens.
   //
-  // Fixed at assignment for every job but one. A forester's moves: the cell it planted last cycle is no
-  // longer free, so it re-picks the nearest EMPTY one every time and the plantation grows outward from the
-  // side nearest the settlement. A nursery with a tree in every cell has nothing left to do and says so.
-  let workCell = family.workCell;
+  // Two of the jobs re-pick it every cycle, because for them the answer MOVES:
+  //
+  // - A forester's last cell now has a tree in it, so it takes the nearest empty one and the plantation
+  //   grows outward from the side facing the settlement. A full nursery says so.
+  // - A lumberjack goes to the tree it is about to fell — the standing one nearest its store — so the tree
+  //   that vanishes is the tree the figure walked to. Anything else has the worker chopping air.
+  //
+  // Everyone else keeps the cell chosen at assignment, and re-picks only if the zone shrank under it.
+  // `taken` is the cells this zone's OTHER families hold, so two workers never stand in the same 8 m square.
   const anchor = buildingById(buildings, targetId);
+  const toX = anchor?.x ?? 0;
+  const toZ = anchor?.z ?? 0;
+  const taken = takenCells(state, zone.id, family.id);
+  let workCell = family.workCell;
+
   if (plantsTrees(zone.kind)) {
-    workCell = pickPlantingCell(runtime.ctx, zone, planted, anchor?.x ?? 0, anchor?.z ?? 0);
+    workCell = pickPlantingCell(runtime.ctx, zone, planted, taken, toX, toZ);
     if (workCell < 0) {
       stall(state, w, index, family, Stall.NoSpace);
       return;
     }
-  } else if (!zone.cells.includes(workCell)) {
-    // The zone shrank under the cell this family was given.
-    workCell = pickWorkCell(runtime.ctx, zone, anchor?.x ?? 0, anchor?.z ?? 0);
+  } else if (fellsTrees(zone.kind)) {
+    const next =
+      nextFelling(runtime.ctx, runtime.trees, felled, planted, freeCells(zone, taken), toX, toZ) ??
+      nextFelling(runtime.ctx, runtime.trees, felled, planted, zone.cells, toX, toZ);
+    if (!next) {
+      stall(state, w, index, family, Stall.NoTrees);
+      return;
+    }
+    workCell =
+      "natural" in next
+        ? zoneCellAt(runtime.ctx, next.natural.x, next.natural.z)
+        : next.plantedCell;
+  } else if (!zone.cells.includes(workCell) || taken.has(workCell)) {
+    workCell = pickWorkCell(runtime.ctx, zone, taken, toX, toZ);
     if (workCell < 0) {
       stall(state, w, index, family, Stall.NoZone);
       return;

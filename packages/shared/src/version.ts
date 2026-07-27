@@ -45,12 +45,16 @@ export const TRANSPORT_VERSION = 1;
  *     on its nursery, so it belongs to the LAND: it survives the zone being erased, a felling zone can
  *     take it, and `treeWithin` sees it. Gathering zones also gained a worker cap per unit area, and the
  *     raising of a building became three even thirds instead of four uneven quarters.
+ * 11 — a planting zone may LAYER over the kinds whose rules do not forbid a tree, so a managed wood is a
+ *     felling zone and a nursery on the same cells. Felled trees moved from a per-zone count into
+ *     `state.felled`, which let the tree that goes be the one nearest the store rather than the next in the
+ *     generator's order; `Zone.count` is gone. Workers on one zone no longer share a work cell.
  *
  * Each bump was forced by `determinism.test.ts` refusing its committed golden digest, which
  * is the only thing in the codebase that enforces ADR 0012's rule that this number must move
  * when behaviour does.
  */
-export const SIM_VERSION = 10;
+export const SIM_VERSION = 11;
 
 /**
  * Map recipe and bake format compatibility. Gates whether a stored map can be

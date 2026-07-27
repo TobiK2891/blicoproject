@@ -1,4 +1,4 @@
-# 28. Trees stay derived; felling and planting are counters, not lists
+# 28. Trees stay derived, and the ones that changed are stored as sets
 
 - **Status:** Accepted
 - **Date:** 2026-07-27
@@ -14,23 +14,36 @@ and that tree has to be gone — on every peer, in the same place, for the rest 
 match. A forester plants one, and it has to appear. Both are per-tree facts about the
 past, which is exactly what "derived" cannot express.
 
-The obvious implementation is a list of felled trees per zone, or a `felled` bit per
-instance. On a map with 35 000 trees and a match that runs for hours, that is the
-predecessor's mistake with a different name.
+The obvious implementation is a `felled` bit per instance. On a map with 35 000 trees that is
+the predecessor's mistake with a different name — so what is stored is only the trees that have
+CHANGED, which is a tiny fraction of them.
 
 ## Decision
 
-**A tree has a canonical identity, and a zone stores one integer.**
+**A tree has a canonical identity, and the trees that changed live in two sets.**
 
-Identity is `(chunkKey, index)`: the renderer's own `chunkY * chunksPerAxis + chunkX`,
-and the position in the FULL generator output for that chunk before any striding or
-clearance filtering. Ordering those two ascending gives a canonical order, and:
+Identity is `(chunkKey, index)`: the renderer's own `chunkY * chunksPerAxis + chunkX`, and the
+position in the FULL generator output for that chunk before any striding or clearance filtering.
+Every tree the generator makes is still derived; `state.felled` and `state.planted` are the
+delta.
 
-- **Felling**: the natural trees gone from a Deforestation zone are the FIRST `count` of its
-  own trees in canonical order.
+Felling first kept **one integer per zone**: the trees gone were the first `count` of its own
+trees in canonical `(chunk, index)` order. That worked, and it made the ORDER load-bearing —
+which turned out to be the problem. Generator order has nothing to do with geography, so a
+lumberjack standing beside one tree would fell another across the zone; and any attempt to fix
+that by ordering on something meaningful (distance to the store) would mean that building a
+nearer store re-ordered the remaining trees and moved existing stumps.
 
-So a wood being cut is one integer per zone. Nothing per-tree is stored, so invariant 5
-holds for something as numerous as a forest.
+So felled trees are **`state.felled`**, a sorted list of packed `chunkKey * TREE_SLOTS + index`
+keys. A felled tree is then a thing that has been removed rather than a rank in an order, and
+three things follow:
+
+- **The tree that goes can be chosen by geography** — the standing one nearest the store the
+  wood is going to. Nothing depends on an order, so nothing breaks when the store changes.
+- **The worker is standing where the stump appears.** A lumberjack's work cell is the cell of
+  the tree it is about to take, re-picked each cycle, so the figure is not chopping air.
+- **Extending a zone cannot resurrect a tree.** The old scheme's known price — new cells may
+  hold trees earlier in the order, so a few felled trees reappear — is simply gone.
 
 ## Planting is the exception, and it had to become one
 
@@ -61,12 +74,12 @@ tree is now **one zone cell in `state.planted`**, and its position is a function
 it is path-dependent over the whole match, the same argument `PlayerState.explored` makes.
 Every sapling's position, rotation, size and model stay derived.
 
-**Felling consumes natural trees first, then planted ones** — which is the intuitive order
-and also what lets the two be counted differently. A felled natural tree is `count + 1`,
-because the scatter set is immutable and derived. A felled planted tree is a cell removed
-from `state.planted`, because that set IS state and a removed tree is simply gone. One
-counter and one list rather than two of either, and the renderer needs no felled filter for
-the plantation because everything left in the list is standing.
+**Felling consumes natural trees first, then planted ones** — the intuitive order, and the two
+are recorded differently because they are different kinds of thing. A natural tree is ADDED to
+`state.felled`, because the scatter set is derived and immutable and the only thing that can be
+stored about it is that it is gone. A planted tree is REMOVED from `state.planted`, because that
+set is the trees themselves. Two sets, one adding and one subtracting, and `Zone.count` is gone
+entirely.
 
 One tree per cell, which makes the whole thing a sorted cell list — so it deduplicates,
 run-length encodes and checksums exactly as `Zone.cells` already does. At 8 m that is denser
@@ -82,12 +95,9 @@ over the canonical set makes a distant band provably a subset.
 
 ## Consequences
 
-**Extending a partly-worked zone reshuffles it.** New cells may hold trees earlier in
-canonical order, so a few felled trees reappear and a few others vanish; a nursery's
-saplings move to different cells. That is the honest price of not storing a position per
-tree. It is bounded — it can only happen on a paint, never during work — and it is
-asserted as a test rather than only documented, because the next reader will otherwise
-take it for a bug.
+**Nothing reshuffles any more.** Both the felled and the planted set name trees rather than
+ranks, so repainting a zone, extending it or building a store leaves every stump and every
+sapling exactly where it was. The first design's documented price is paid off.
 
 **A planted tree does not grow.** Its size is drawn once from its cell, because a size that
 changed with time would need either an age per tree — which is the per-tree state this ADR
@@ -98,6 +108,10 @@ depend on when you looked at it.
 its 8 m cells allow, and a player who wants more trees paints more ground. That is a cap
 nobody has to be told about, which is why it was chosen over a number.
 
-**`state.planted` is a fifth thing to keep in step.** It joins the snapshot, the checksum,
-`SNAPSHOT_KEYS`, the wire schema and the golden run. The totality test caught it in exactly
-that order, which is what that test is for.
+**Two lists to keep in step.** `planted` and `felled` both join the snapshot, the checksum,
+`SNAPSHOT_KEYS`, the wire schema and the golden run. The totality test caught each in exactly
+that order, which is what it is for.
+
+**`TREE_SLOTS` must exceed the most trees the generator puts in one chunk**, or two different
+trees share an identity and felling one removes the other. No type can catch that, so
+`trees.test.ts` measures the real maximum at full density and asserts the headroom.
