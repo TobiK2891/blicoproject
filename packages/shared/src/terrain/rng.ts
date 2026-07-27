@@ -73,3 +73,12 @@ export const SALT_EROSION = 0x6f708192;
 export const SALT_SCATTER = 0x708192a3;
 export const SALT_SPAWN = 0x8192a3b4;
 export const SALT_MARSH = 0x92a3b4c5;
+/**
+ * The simulation's own salt, for the saplings a reforestation zone plants.
+ *
+ * The one entry here that is not a generation pass, and it belongs here anyway: the whole point of the
+ * list is that no two streams can collide, and a salt kept somewhere else is a salt nobody checks
+ * against these. Mixing runs the same way, so a planting stream is bit-identical on every peer — which
+ * it has to be, because both derive it from the bake independently (invariant 4).
+ */
+export const SALT_PLANTING = 0xa3b4c5d6;

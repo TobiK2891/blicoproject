@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Biome, type BiomeField } from "./biome";
+import { Biome, type BiomeField, type BiomeId } from "./biome";
 import { createHeightfield } from "./field";
 import {
   HEIGHT_DELTA_STEP,
@@ -25,7 +25,9 @@ import {
 
 const SIZE = 65;
 
-function emptyBiomeField(size: number, fill = Biome.Grass): BiomeField {
+// `fill` is annotated rather than inferred: TS would narrow it to the default literal, so passing any
+// other biome would be an error.
+function emptyBiomeField(size: number, fill: BiomeId = Biome.Grass): BiomeField {
   const n = size * size;
   return {
     biome: new Uint8Array(n).fill(fill),

@@ -59,7 +59,21 @@ play-test; tokens are kept per tab in `sessionStorage` precisely so that works.
 12. **Nothing in the UI may reveal what the fog hides.** Visibility is filtered once per
     frame into one array; no render layer reads the fog itself, the minimap's overlay is
     written in the same pass as the shader's mask, and every log entry carries
-    `visibleTo` as a required field. (ADR 0021)
+    `visibleTo` as a required field. (ADR 0021) That pass is `FogMask.writeMinimapPixel` —
+    the ONE place a minimap pixel is decided. Any new minimap overlay goes through it, or
+    the property stops being structural.
+13. **A good exists in exactly one place: `Building.stock`.** There is no resource pool;
+    a settlement's totals are a sum, computed when asked. Wood is spendable from any store,
+    food is edible only from a Warehouse or the core — and that asymmetry is what the
+    Transporter job exists for. (ADR 0031)
+14. **Two grids, and the conversion lives in one module.** Navigation is 16 m; zones are
+    8 m (`sim/zones/grid.ts`). Reading a `workCell` on the nav grid puts a worker at a
+    quarter of its true distance — a wrong number, not a crash, so nothing reports it.
+    Ground is still sampled per nav vertex; the finer grid buys the SHAPE of a selection,
+    never finer terrain. (ADR 0030)
+15. **Workers are not units.** An employed family is a record with a phase and two timers:
+    no position, no vision, no per-tick path query, not clickable. Its figure is an
+    animation the client interpolates along a route it re-derives. (ADR 0027)
 
 ## Conventions
 
@@ -90,11 +104,22 @@ makes the table worse, it is wrong regardless of how it looks in one screenshot.
 does for the generator: `analyseBake` ms, context build ms, held bytes, corner-to-corner
 `findPath` ms **and expansions used**, pad application ms including the navigation
 relabel, 1 000 ticks of `step`, checksum ms, snapshot bytes, fog cells revealed per 100 m
-walked. It caught a 48.5 ms path query — one whole tick, with sixteen allowed.
+walked, canonical tree derivation, a whole brush stroke, an owner-map rebuild, and the
+economy's per-tick passes at full scale. It caught a 48.5 ms path query — one whole tick,
+with sixteen allowed.
+
+## Tests are typechecked too
+
+`tsc -b` excludes `*.test.ts` from the shared build, because test files have no business in
+the `dist` the client consumes. For three milestones that left them typechecked by nothing,
+and ten real errors accumulated — including fixtures missing fields the simulation requires.
+`packages/shared/tsconfig.test.json` is a no-emit pass over them, wired into `pnpm typecheck`
+alongside the client's. **A shared test that does not typecheck is a broken test**, even when
+it passes.
 
 ## Current state
 
-- ✅ Monorepo, tooling, docs, 26 ADRs
+- ✅ Monorepo, tooling, docs, 31 ADRs
 - ✅ Terrain core in `shared` — heightfield, noise, erosion, hydrology, biomes,
   scatter, overrides, spawns, nav, pads, recipe, bake, raycast, `analyseBake`
 - ✅ Simulation in `shared/sim` — state, commands, one A\*, movement, pause,
@@ -107,7 +132,13 @@ walked. It caught a 48.5 ms path query — one whole tick, with sixteen allowed.
 - ✅ Server — lobby with three join routes, relay with a submit deadline, authoritative
   simulation, content-addressed bake store, match persistence, dormant matches
 - ✅ Match UI — HUD grid, minimap, camera, selection, orders, pause, F1 sheet
-- ⬜ Economy: resources, production, buildings
+- ✅ Economy — four goods, ten building kinds, storage keyed on (good, producing job),
+  reserve-at-placement construction with hauled wood
+- ✅ Zones — six kinds on an 8 m grid, brushed freehand or by rectangle, erasable in part,
+  with a derived owner map and canonical trees
+- ✅ Jobs — Forager, Fisher, Lumberjack, Forester, Farmer (two-stage field), Shepherd,
+  Transporter, Baker, and the implicit Builder
+- ✅ Growth — per-family food upkeep, `buyFamily`, `buySettlers`, the centre upgrade
 - ⬜ Combat and victory conditions
 
-441 tests. Known gaps are listed at the end of `docs/ARCHITECTURE.md`.
+731 tests. Known gaps are listed at the end of `docs/ARCHITECTURE.md`.

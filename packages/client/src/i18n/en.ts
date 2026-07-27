@@ -330,7 +330,10 @@ export const en = {
       "family-is-building": "That family is busy on a building site",
       "no-such-zone": "That zone is gone",
       "wrong-zone-kind": "That job cannot be done in that zone",
-      "no-housing": "There is no room to live there",
+      "no-housing": "Nowhere for another family to live — build a hut",
+      "wrong-workplace": "That is not a bakery",
+      "not-enough-food": "Not enough food in the warehouse or the camp",
+      "not-enough-wool": "Not enough wool",
     },
     pause: {
       title: "Paused",
@@ -373,6 +376,14 @@ export const en = {
       sites: "Under construction",
       upgrade: "Upgrade to a settlement centre",
       upgradeHint: "Gives up the camp's housing and keeps its store",
+      buyFamily: "Raise a family",
+      buyFamilyHint: "Costs food and wool, and needs a free place to live",
+      buySettlers: "Send out settlers",
+      buySettlersHint: "Five families without work, plus the supplies they carry",
+      hungry: {
+        one: "{count} family has nothing to eat",
+        other: "{count} families have nothing to eat",
+      },
     },
 
     building: {
@@ -387,14 +398,19 @@ export const en = {
 
     zone: {
       title: "Zones",
-      hint: "Drag to paint · shift and drag to rub out · [ and ] resize · Esc to stop",
+      hint: "Drag to paint · shift inverts, so shift rubs out · [ and ] resize · Esc to stop",
       radius: "Brush",
       rect: "Rectangle",
       freehand: "Freehand",
       erase: "Rub out",
+      erasing: "Rubbing out",
       cells: { one: "{count} cell", other: "{count} cells" },
       treesLeft: { one: "{count} tree standing", other: "{count} trees standing" },
       planted: "{count} planted",
+      // Indexed by `FieldStage`, so the panel reads the number straight off the zone.
+      stage0: "Bare — needs sowing",
+      stage1: "Sown and growing",
+      stage2: "Ripe — ready to reap",
       workers: "{count} working",
       empty: "No zones yet — paint one to give a family somewhere to work",
       foraging: "Foraging",
@@ -425,6 +441,7 @@ export const en = {
       pick: "Choose a zone",
       relocate: "Move house",
       home: "Lives in the {building}",
+      hungry: "Hungry",
     },
 
     stall: {
@@ -435,6 +452,9 @@ export const en = {
       noSource: "The store it empties is gone",
       noGoods: "Nothing there worth carrying",
       noHome: "It has nowhere to live",
+      ripening: "Waiting for the field to ripen",
+      noGrain: "No grain to bake with",
+      noWorkplace: "Its bakery is gone",
     },
 
     keys: {
@@ -450,7 +470,7 @@ export const en = {
       found: "Found a settlement — B",
       turnBuilding: "Turn the building you are placing — Q and E",
       paintZone: "Paint the zone you have picked — left drag",
-      eraseZone: "Rub out a zone — shift and left drag",
+      eraseZone: "Rub part of a zone out — latch the rubber, or hold shift while dragging",
       brushSize: "Make the brush bigger or smaller — [ and ]",
       pan: "Pan — W A S D, arrows, or the screen edge",
       zoom: "Zoom — mouse wheel",

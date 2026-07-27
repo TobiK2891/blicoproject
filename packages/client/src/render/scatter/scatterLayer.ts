@@ -96,6 +96,16 @@ export function strideFor(band: number, thin: number): number {
   return Math.max(1, Math.round(equivalent * equivalent));
 }
 
+/**
+ * A sapling to draw, on top of what the generator put in a chunk.
+ *
+ * The same four fields a generated instance has, plus the variant, because a planted tree is chosen from
+ * the same model set — there is no separate sapling asset, only a smaller scale.
+ */
+export interface PlantedPlacement extends Placement {
+  variant: number;
+}
+
 export interface ScatterLayerOpts {
   field: Heightfield;
   biomeField: BiomeField;
@@ -143,6 +153,15 @@ export class ScatterLayer {
    * provably the tree the simulation removed, on every peer, without comparing floats.
    */
   private felled: ReadonlyMap<number, ReadonlySet<number>> = new Map();
+  /**
+   * Saplings a forester has put in, as chunk key → placements.
+   *
+   * Appended to a chunk's tree instances rather than kept in a layer of their own, so a planted wood is
+   * the same geometry, the same material and the same draw calls as a natural one — and so it inherits
+   * the streaming and the fog patch for nothing. Never thinned by the LOD stride: a tree the player
+   * personally paid a family to plant must be there when they look at it.
+   */
+  private planted: ReadonlyMap<number, readonly PlantedPlacement[]> = new Map();
 
   constructor(opts: ScatterLayerOpts) {
     this.field = opts.field;
@@ -195,10 +214,29 @@ export class ScatterLayer {
     for (const key of felled.keys()) affected.add(key);
     for (const key of this.felled.keys()) affected.add(key);
     this.felled = felled;
+    this.rebuildTreeChunks(affected);
+  }
 
+  /**
+   * Replace the planted set and rebuild the chunks it touches.
+   *
+   * The same shape as `setFelledTrees`, and the symmetry is the point: felling removes generated
+   * instances by index and planting adds ungenerated ones, so both are a set the chunk builder consults
+   * and both invalidate exactly the chunks whose membership changed.
+   */
+  setPlantedTrees(planted: ReadonlyMap<number, readonly PlantedPlacement[]>): void {
+    const affected = new Set<number>();
+    for (const key of planted.keys()) affected.add(key);
+    for (const key of this.planted.keys()) affected.add(key);
+    this.planted = planted;
+    this.rebuildTreeChunks(affected);
+  }
+
+  /** Drop the named tree chunks so they rebuild on the next stream. Rocks are untouched. */
+  private rebuildTreeChunks(keys: ReadonlySet<number>): void {
     const trees = this.loaded.get("tree");
     if (!trees) return;
-    for (const key of affected) {
+    for (const key of keys) {
       const entry = trees.get(key);
       if (!entry) continue;
       this.dropChunk(entry);
@@ -318,9 +356,9 @@ export class ScatterLayer {
     const gone = kind === "tree" ? this.felled.get(key) : undefined;
 
     const meshes: InstancedMesh[] = [];
-    if (instances.length > 0) {
-      // Group by variant: one InstancedMesh per model, not per instance.
-      const byVariant = new Map<number, Placement[]>();
+    // Group by variant: one InstancedMesh per model, not per instance.
+    const byVariant = new Map<number, Placement[]>();
+    {
       for (let index = 0; index < instances.length; index++) {
         // The subset. Index-based rather than random so the kept set is a pure function of the
         // band, which is what lets a chunk be rebuilt into a different band without the trees
@@ -349,6 +387,24 @@ export class ScatterLayer {
         };
         if (list) list.push(placement);
         else byVariant.set(inst.variant, [placement]);
+      }
+
+      // Saplings, appended after the generated set and deliberately outside every filter above: no
+      // stride, because a planted tree must not thin with distance; no clearance test, because a
+      // settlement's pad is not somewhere a forester can be told to plant in the first place (the zone
+      // rules see to that) and silently dropping one would read as the job doing nothing.
+      if (kind === "tree") {
+        for (const sapling of this.planted.get(key) ?? []) {
+          const list = byVariant.get(sapling.variant);
+          const placement: Placement = {
+            x: sapling.x,
+            z: sapling.z,
+            rotation: sapling.rotation,
+            scale: sapling.scale,
+          };
+          if (list) list.push(placement);
+          else byVariant.set(sapling.variant, [placement]);
+        }
       }
 
       const ground = this.ground;

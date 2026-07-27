@@ -61,7 +61,7 @@ const FILL_OPACITY = 0.18;
  * pale green for pasture. Distinguishable without reading the panel, which is the whole job of a
  * ground overlay.
  */
-const ZONE_COLOR: Record<number, number> = {
+export const ZONE_COLOR: Record<number, number> = {
   [ZoneKind.Foraging]: 0x6fbf5f,
   [ZoneKind.Deforestation]: 0xc4614a,
   [ZoneKind.Reforestation]: 0x2f8f4f,
@@ -70,16 +70,40 @@ const ZONE_COLOR: Record<number, number> = {
   [ZoneKind.Meadow]: 0x9fd08a,
 };
 
+/**
+ * A kind's colour, with one fallback.
+ *
+ * Exported so the MINIMAP tints a zone the same colour the ground does. Two tables would eventually
+ * disagree, and the symptom would be a player learning one colour scheme for the world and another for
+ * the panel.
+ */
+export function zoneColour(kind: number): number {
+  return ZONE_COLOR[kind] ?? 0xffffff;
+}
+
 export interface ZoneCells {
   kind: number;
-  /** Navigation cell indices. */
+  /** Zone cell indices — the 8 m grid. */
   cells: readonly number[];
 }
+
+/**
+ * Half-width of a tree mark, in metres.
+ *
+ * A little under half the 8 m zone cell, so two marks in neighbouring cells stay separate and a mark
+ * reads as being ON a trunk rather than as a patch of ground.
+ */
+const MARK_RADIUS_M = 2.2;
+
+/** The mark sits with the outline, above the fill — it is an annotation, not a surface. */
+const MARK_LIFT_M = 0.3;
 
 export class ZoneOverlay {
   readonly group = new Group();
   private readonly meshes = new Map<number, Mesh>();
   private readonly edges = new Map<number, LineSegments>();
+  /** Tree marks, keyed by the zone kind whose colour they take. */
+  private readonly marks = new Map<number, LineSegments>();
   /** The brush cursor: the cells a stroke would take if it ended now. */
   private preview: LineSegments | null = null;
   private readonly size: number;
@@ -140,7 +164,7 @@ export class ZoneOverlay {
         }
         continue;
       }
-      const colour = ZONE_COLOR[kind] ?? 0xffffff;
+      const colour = zoneColour(kind);
       const material = new MeshBasicMaterial({
         color: colour,
         transparent: true,
@@ -200,6 +224,69 @@ export class ZoneOverlay {
     this.preview.frustumCulled = false;
     this.preview.renderOrder = 2;
     this.group.add(this.preview);
+  }
+
+  /**
+   * Mark the individual trees the two forestry zones are about to act on.
+   *
+   * ## Why a zone tint is not enough here
+   *
+   * Every other zone kind acts on its GROUND, so its outline says everything: a fishing zone works
+   * wherever it is. The two forestry kinds act on individual trees, and their outline says nothing about
+   * how many there are — a 64 m felling zone on open grass looks identical to one in a thicket and holds
+   * single digits of wood. So the trees themselves are drawn: a mark per trunk still standing in a
+   * felling zone, and one per sapling a nursery has put in.
+   *
+   * Both lists come from the simulation's own functions (`treesOnCells`, `plantedTrees`), so a mark is
+   * never in a place the rules disagree with.
+   *
+   * One geometry per kind rather than one per tree, for the reason the fill gives: a few hundred marks
+   * must not be a few hundred draw calls.
+   */
+  setTreeMarks(
+    felling: readonly { x: number; z: number }[],
+    planting: readonly { x: number; z: number }[],
+    ground: GroundSampler,
+  ): void {
+    this.setMarkLayer(ZoneKind.Deforestation, felling, ground);
+    this.setMarkLayer(ZoneKind.Reforestation, planting, ground);
+  }
+
+  private setMarkLayer(
+    kind: number,
+    points: readonly { x: number; z: number }[],
+    ground: GroundSampler,
+  ): void {
+    const existing = this.marks.get(kind);
+    if (points.length === 0) {
+      if (existing) {
+        this.group.remove(existing);
+        existing.geometry.dispose();
+        (existing.material as Material).dispose();
+        this.marks.delete(kind);
+      }
+      return;
+    }
+
+    const geometry = buildMarks(points, ground);
+    if (existing) {
+      existing.geometry.dispose();
+      existing.geometry = geometry;
+      return;
+    }
+    // Not fog-patched, unlike the fill and the outline. A mark names a tree the player's own family is
+    // working on, inside their own settlement — there is nothing here they do not already know, and
+    // dimming an annotation makes it unreadable exactly where it is being used.
+    const material = new LineBasicMaterial({
+      color: zoneColour(kind),
+      transparent: true,
+      opacity: 0.95,
+    });
+    const segments = new LineSegments(geometry, material);
+    segments.frustumCulled = false;
+    segments.renderOrder = 2;
+    this.marks.set(kind, segments);
+    this.group.add(segments);
   }
 
   /**
@@ -282,6 +369,11 @@ export class ZoneOverlay {
       edge.geometry.dispose();
       (edge.material as Material).dispose();
     }
+    for (const mark of this.marks.values()) {
+      mark.geometry.dispose();
+      (mark.material as Material).dispose();
+    }
+    this.marks.clear();
     if (this.preview) {
       this.preview.geometry.dispose();
       (this.preview.material as Material).dispose();
@@ -291,4 +383,43 @@ export class ZoneOverlay {
     this.edges.clear();
     this.group.clear();
   }
+}
+
+/**
+ * A diamond per point, as four line segments.
+ *
+ * A diamond rather than a ring: a circle of any legibility is a dozen segments, and at four the count
+ * matters — a wood being cut can hold several hundred marks. The rotated square also reads as deliberate
+ * against the axis-aligned zone outline it sits inside.
+ */
+function buildMarks(
+  points: readonly { x: number; z: number }[],
+  ground: GroundSampler,
+): BufferGeometry {
+  const positions = new Float32Array(points.length * 8 * 3);
+  let at = 0;
+  const put = (x: number, z: number): void => {
+    positions[at++] = x;
+    positions[at++] = ground(x, z) + MARK_LIFT_M;
+    positions[at++] = z;
+  };
+  for (const point of points) {
+    const r = MARK_RADIUS_M;
+    const north = { x: point.x, z: point.z - r };
+    const east = { x: point.x + r, z: point.z };
+    const south = { x: point.x, z: point.z + r };
+    const west = { x: point.x - r, z: point.z };
+    for (const [a, b] of [
+      [north, east],
+      [east, south],
+      [south, west],
+      [west, north],
+    ] as const) {
+      put(a.x, a.z);
+      put(b.x, b.z);
+    }
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(positions, 3));
+  return geometry;
 }

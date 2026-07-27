@@ -92,6 +92,33 @@ export const PAINTABLE_ZONES: ZoneKindId[] = [
   ZoneKind.Meadow,
 ];
 
+/**
+ * What a field has growing in it.
+ *
+ * Only an Agriculture zone uses this; every other kind stays `Unsown` forever, which is the honest way to
+ * spell "not applicable" for a field that is one integer wide. A separate optional record per zone would
+ * cost a branch at every read for one number.
+ *
+ * Two stages rather than a continuous "growth" value, because the player's decision is binary — is there
+ * anything to reap — and a percentage would invite a UI that reports it, which is a number nobody can act
+ * on. `Zone.stageTicks` carries the countdown for the renderer to show if it ever wants to.
+ */
+export const FieldStage = {
+  /** Bare earth. The farmer's next trip sows it. */
+  Unsown: 0,
+  /** Sown and growing. Ripens on its own after `RIPEN_TICKS`, farmer or no farmer. */
+  Sown: 1,
+  /** Ready. The farmer's next trip reaps one grain and leaves it bare again. */
+  Ripe: 2,
+} as const;
+
+export type FieldStageId = (typeof FieldStage)[keyof typeof FieldStage];
+
+/** Does this kind hold a crop that ripens? */
+export function growsCrop(kind: ZoneKindId): boolean {
+  return kind === ZoneKind.Agriculture;
+}
+
 /** Does this kind's work consume the trees it stands on? Only felling does. */
 export function fellsTrees(kind: ZoneKindId): boolean {
   return kind === ZoneKind.Deforestation;

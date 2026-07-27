@@ -3,21 +3,25 @@ import {
   heightWithPads,
   padBounds,
   sampleHeight,
+  ZONE_SUBDIV,
   zoneCellSizeOf,
   zoneSizeOf,
   type BuildPad,
   type BuildingKindId,
   type BuildState,
   type Heightfield,
+  type PlantedTree,
 } from "@blico/shared";
 import { TerrainView, type TerrainViewOpts } from "./TerrainView";
+import { variantCount } from "./scatter/catalogue";
+import type { PlantedPlacement } from "./scatter/scatterLayer";
 import type { GroundSampler } from "./core/models";
 import { CharacterCatalogue } from "./units/characterCatalogue";
-import { CharacterLayer, type CharacterStats } from "./units/characterLayer";
+import { CharacterLayer, type CharacterStats, type FigureView } from "./units/characterLayer";
 import { SettlerParties, type UnitView } from "./units/settlerParty";
 import { BuildingLayer, type BuildingView } from "./units/buildingLayer";
 import { fitToGround } from "./units/groundFit";
-import { ZoneOverlay, type ZoneCells } from "./units/zoneOverlay";
+import { ZoneOverlay, zoneColour, type ZoneCells } from "./units/zoneOverlay";
 import { FogMask, FOG_DIM, FOG_MASK_COLOUR } from "./fog/fogMask";
 import { patchFogMaterial } from "./fog/fogShader";
 import { OrderMarkers, SelectionRings, type OrderMarker } from "./units/groundMarkers";
@@ -80,6 +84,8 @@ export class MatchView {
    * object back where it was floating.
    */
   private readonly groundAt: GroundSampler;
+  /** The nav raster's size — what the minimap and the fog mask are both indexed by. */
+  private readonly rasterSize: number;
   private pads: readonly BuildPad[] = [];
   /**
    * The renderer's own copy of the heightfield, with pads levelled into it.
@@ -106,6 +112,7 @@ export class MatchView {
       patchWorldMaterial: (material, role) => patchFogMaterial(material, this.fog, role),
     });
     this.bakeField = opts.world.field;
+    this.rasterSize = opts.size;
     this.groundAt = (x, z) => sampleHeight(this.terrain.field, x, z);
 
     this.figures = new CharacterLayer({ catalogue: this.characters, colours: opts.colours });
@@ -184,6 +191,31 @@ export class MatchView {
   }
 
   /**
+   * Tell the vegetation which saplings a forester has planted.
+   *
+   * The variant is folded into the real model range HERE rather than left to `variantOf`, which takes
+   * the modulo itself: the scatter layer groups placements by variant to build one `InstancedMesh` per
+   * model, so an unfolded index would key a separate mesh per sapling.
+   */
+  setPlantedTrees(planted: ReadonlyMap<number, readonly PlantedTree[]>): void {
+    const variants = variantCount("tree");
+    const byChunk = new Map<number, PlantedPlacement[]>();
+    for (const [key, trees] of planted) {
+      byChunk.set(
+        key,
+        trees.map((tree) => ({
+          x: tree.x,
+          z: tree.z,
+          rotation: tree.rotation,
+          scale: tree.scale,
+          variant: tree.index % variants,
+        })),
+      );
+    }
+    this.terrain.setPlantedTrees(byChunk);
+  }
+
+  /**
    * Replace the zone overlay. Call on change, not per frame.
    *
    * Takes the ground sampler from this class rather than the caller, for the reason the header gives:
@@ -197,6 +229,46 @@ export class MatchView {
   /** The brush cursor. Empty clears it. Same ground sampler, for the same reason. */
   setZonePreview(cells: readonly number[]): void {
     this.zoneLayer.setPreview(cells, this.groundAt);
+  }
+
+  /**
+   * The local player's zones on the MINIMAP.
+   *
+   * Handed to the fog mask rather than to the minimap widget, and that is the whole design: the fog owns
+   * the one function that writes a minimap pixel, so an overlay routed through it cannot draw over ground
+   * the 3-D view hides (invariant 12). `FogMask.setZones` says more about why.
+   *
+   * Takes ZONE cells and folds them onto the NAV raster here, because that raster is what the minimap is:
+   * one pixel per 16 m cell. Four zone cells therefore land on one pixel, which is the honest resolution
+   * of the panel rather than a loss.
+   */
+  setMinimapZones(zones: readonly ZoneCells[]): void {
+    const cells: { cell: number; colour: number }[] = [];
+    const span = zoneSizeOf(this.rasterSize);
+    const last = this.rasterSize - 1;
+    for (const zone of zones) {
+      const colour = zoneColour(zone.kind);
+      for (const cell of zone.cells) {
+        const zi = cell % span;
+        const zj = (cell - zi) / span;
+        // The nearest nav vertex, the same rounding `zones/grid.ts` does — so a zone's minimap pixels
+        // are the pixels of the ground it was validated against.
+        let i = Math.round(zi / ZONE_SUBDIV);
+        let j = Math.round(zj / ZONE_SUBDIV);
+        if (i > last) i = last;
+        if (j > last) j = last;
+        cells.push({ cell: j * this.rasterSize + i, colour });
+      }
+    }
+    this.fog.setZones(cells);
+  }
+
+  /** Marks on the trees a felling zone will take and the saplings a nursery has planted. */
+  setZoneTreeMarks(
+    felling: readonly { x: number; z: number }[],
+    planting: readonly { x: number; z: number }[],
+  ): void {
+    this.zoneLayer.setTreeMarks(felling, planting, this.groundAt);
   }
 
   /**
@@ -368,8 +440,13 @@ export class MatchView {
     orders: readonly OrderMarker[],
     deltaSeconds: number,
     cameraAt: Vector3,
+    workers: readonly FigureView[] = [],
   ): void {
+    // Parties and workers go into ONE `update` call, because the layer's distance ordering and its hard
+    // figure ceiling have to see every figure at once. Two calls would let a party of fifteen at the map's
+    // edge push the workers standing under the camera past the cap.
     const figures = this.parties.build(units, alpha, this.groundAt);
+    for (const worker of workers) figures.push(worker);
     this.figures.update(figures, deltaSeconds, cameraAt);
     this.rings.update(selected, this.groundAt);
     this.orders.update(orders, this.groundAt);

@@ -283,7 +283,7 @@ describe("vision", () => {
       { x: 30 * CELL_SIZE, z: 30 * CELL_SIZE, radius: 14 * CELL_SIZE },
     ]);
     for (let k = 0; k < vision.cells.length; k++) {
-      if (vision.cells[k] >= VISIBLE_THRESHOLD * STRENGTH_MAX)
+      if (vision.cells[k]! >= VISIBLE_THRESHOLD * STRENGTH_MAX)
         expect(isExploredAt(explored, k % SIZE, Math.floor(k / SIZE))).toBe(true);
     }
   });

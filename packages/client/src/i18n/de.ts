@@ -309,7 +309,10 @@ export const de: Dictionary = {
       "family-is-building": "Diese Familie ist auf einer Baustelle",
       "no-such-zone": "Diese Zone gibt es nicht mehr",
       "wrong-zone-kind": "Diese Arbeit passt nicht zu dieser Zone",
-      "no-housing": "Dort ist kein Platz zum Wohnen",
+      "no-housing": "Kein Platz für eine weitere Familie — baue eine Hütte",
+      "wrong-workplace": "Das ist keine Bäckerei",
+      "not-enough-food": "Nicht genug Nahrung im Lagerhaus oder im Lager",
+      "not-enough-wool": "Nicht genug Wolle",
     },
     pause: {
       title: "Pausiert",
@@ -351,6 +354,14 @@ export const de: Dictionary = {
       sites: "Im Bau",
       upgrade: "Zum Siedlungszentrum ausbauen",
       upgradeHint: "Gibt die Unterkünfte des Lagers auf und behält sein Lager",
+      buyFamily: "Familie großziehen",
+      buyFamilyHint: "Kostet Nahrung und Wolle und braucht eine freie Wohnung",
+      buySettlers: "Siedler aussenden",
+      buySettlersHint: "Fünf Familien ohne Arbeit, dazu ihre Vorräte",
+      hungry: {
+        one: "{count} Familie hat nichts zu essen",
+        other: "{count} Familien haben nichts zu essen",
+      },
     },
 
     building: {
@@ -365,14 +376,19 @@ export const de: Dictionary = {
 
     zone: {
       title: "Zonen",
-      hint: "Ziehen zum Malen · Umschalt und ziehen zum Wegwischen · [ und ] ändern die Größe · Esc beendet",
+      hint: "Ziehen zum Malen · Umschalt kehrt um, wischt also weg · [ und ] ändern die Größe · Esc beendet",
       radius: "Pinsel",
       rect: "Rechteck",
       freehand: "Freihand",
       erase: "Wegwischen",
+      erasing: "Wischt weg",
       cells: { one: "{count} Feld", other: "{count} Felder" },
       treesLeft: { one: "{count} Baum steht noch", other: "{count} Bäume stehen noch" },
       planted: "{count} gepflanzt",
+      // Nach `FieldStage` indiziert, damit die Anzeige die Zahl direkt von der Zone liest.
+      stage0: "Brach — muss gesät werden",
+      stage1: "Gesät und wächst",
+      stage2: "Reif — kann geerntet werden",
       workers: "{count} bei der Arbeit",
       empty: "Noch keine Zonen — mal eine, damit eine Familie etwas zu tun hat",
       foraging: "Sammeln",
@@ -403,6 +419,7 @@ export const de: Dictionary = {
       pick: "Zone wählen",
       relocate: "Umziehen",
       home: "Wohnt in: {building}",
+      hungry: "Hungrig",
     },
 
     stall: {
@@ -413,6 +430,9 @@ export const de: Dictionary = {
       noSource: "Das Lager, das sie leeren soll, ist weg",
       noGoods: "Dort liegt nichts, was sich tragen lohnt",
       noHome: "Sie hat keine Wohnung",
+      ripening: "Wartet, bis der Acker reif ist",
+      noGrain: "Kein Getreide zum Backen",
+      noWorkplace: "Ihre Bäckerei ist weg",
     },
 
     keys: {
@@ -428,7 +448,7 @@ export const de: Dictionary = {
       found: "Siedlung gründen — B",
       turnBuilding: "Gebäude beim Setzen drehen — Q und E",
       paintZone: "Gewählte Zone malen — linke Maustaste ziehen",
-      eraseZone: "Zone wegwischen — Umschalt und ziehen",
+      eraseZone: "Teil einer Zone wegwischen — Radierer einrasten oder Umschalt beim Ziehen halten",
       brushSize: "Pinsel größer oder kleiner — [ und ]",
       pan: "Schwenken — W A S D, Pfeiltasten oder Bildschirmrand",
       zoom: "Zoomen — Mausrad",

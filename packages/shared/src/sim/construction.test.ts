@@ -21,7 +21,7 @@ import {
   TRANSFER_TICKS,
   ZONE_RADIUS,
 } from "./config";
-import { BuildingKind, COST_WOOD } from "./econ/buildings";
+import { BuildingKind, COST_WOOD, type BuildingKindId } from "./econ/buildings";
 import { Good } from "./econ/goods";
 import { spendableWood } from "./econ/stock";
 import { buildSimContext, type SimContext, type SimTerrain } from "./context";
@@ -90,7 +90,15 @@ function until(
   return current;
 }
 
-const place = (x: number, z: number, kind = BuildingKind.Hut, rot = 0): Command => ({
+const place = (
+  x: number,
+  z: number,
+  // Annotated, not inferred: without this TS narrows the parameter to the DEFAULT literal `2`, so every
+  // call passing a different kind is an error — which is what the tests being outside the typecheck was
+  // hiding.
+  kind: BuildingKindId = BuildingKind.Hut,
+  rot = 0,
+): Command => ({
   type: "placeBuilding",
   owner: 0,
   settlementId: 1,

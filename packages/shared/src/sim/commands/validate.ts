@@ -34,6 +34,7 @@ import { walkableAt } from "../path/los";
 import { PAUSED_COMMANDS, SYSTEM_SLOT, type Command, type Plan } from "./types";
 import { validateEraseZone, validatePaintZone } from "./zones";
 import { validateRelocateFamily, validateSetJob } from "./jobs";
+import { validateBuyFamily, validateBuySettlers } from "./growth";
 import {
   validateCancelBuilding,
   validateDemolishBuilding,
@@ -128,6 +129,10 @@ export function validateCommand(
       return validateSetJob(state, command, runtime, budget);
     case "relocateFamily":
       return validateRelocateFamily(state, command);
+    case "buyFamily":
+      return validateBuyFamily(state, command);
+    case "buySettlers":
+      return validateBuySettlers(state, command);
 
     case "pauseMatch": {
       const player = playerOf(state, command.owner);

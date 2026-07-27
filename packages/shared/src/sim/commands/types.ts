@@ -96,6 +96,15 @@ export type Command =
     }
   /** Move a family into different living quarters. */
   | { type: "relocateFamily"; owner: number; familyId: number; homeId: number }
+  /** Raise a family: food, wool and a free roof. */
+  | { type: "buyFamily"; owner: number; settlementId: number }
+  /**
+   * Send out a new settler party.
+   *
+   * Costs five idle families AND the supplies they will put down when they found — see
+   * `commands/growth.ts` for why the second half is not optional.
+   */
+  | { type: "buySettlers"; owner: number; settlementId: number }
   | { type: "pauseMatch"; owner: number }
   | { type: "resumeMatch"; owner: number }
   | { type: "setControl"; owner: typeof SYSTEM_SLOT; slot: number; control: 0 | 1 };
@@ -158,7 +167,11 @@ export type RejectReason =
   | "family-is-building"
   | "no-such-zone"
   | "wrong-zone-kind"
-  | "no-housing";
+  | "no-housing"
+  /** A Baker pointed at a building that is not a Bakery. */
+  | "wrong-workplace"
+  | "not-enough-food"
+  | "not-enough-wool";
 
 /**
  * A validated command plus everything expensive that validation already worked out.
@@ -215,5 +228,13 @@ export type Plan =
         targetId?: number;
         travelTicks?: number;
       };
+      /**
+       * For `buySettlers`: indices into `state.families` of the five who leave.
+       *
+       * Chosen by `validate` for the usual reason, with a specific one on top: between validation and
+       * application a family must not be able to have taken a job, and resolving the set once is what
+       * makes "exactly these five" a fact rather than a second search that could answer differently.
+       */
+      party?: number[];
     }
   | { ok: false; reason: RejectReason; command: Command };

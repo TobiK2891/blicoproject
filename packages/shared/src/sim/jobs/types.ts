@@ -56,6 +56,12 @@ export const Stall = {
   NoGoods: 5,
   /** The family has no home, so it has nowhere to start from. */
   NoHome: 6,
+  /** A farmer whose field is sown and not yet ripe. The one stall that clears itself. */
+  Ripening: 7,
+  /** A baker with no grain anywhere in the settlement to bake. */
+  NoGrain: 8,
+  /** A baker with no bakery — it was demolished, or never built. */
+  NoWorkplace: 9,
 } as const;
 
 export type StallId = (typeof Stall)[keyof typeof Stall];
@@ -69,6 +75,9 @@ export const STALL_KEYS = [
   "noSource",
   "noGoods",
   "noHome",
+  "ripening",
+  "noGrain",
+  "noWorkplace",
 ] as const;
 
 /** Is this family doing something right now? */

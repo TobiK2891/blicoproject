@@ -65,8 +65,13 @@ export interface MatchInputOpts {
     kind: () => number | null;
     /** Brush radius in cells. */
     radius: () => number;
-    /** Called with true while shift is held, so the panel can show it is rubbing out. */
-    setErasing: (erasing: boolean) => void;
+    /**
+     * Called with true while shift is held.
+     *
+     * Reports the KEY, not the resulting mode: the caller latches a rubber of its own and shift
+     * inverts it, so deciding here what the stroke will do would put the same rule in two places.
+     */
+    setShiftErase: (down: boolean) => void;
     /** Stroke finished — send it. */
     commit: () => void;
     /** Put the tool away. */
@@ -268,7 +273,7 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
       // Start the stroke on the way DOWN and paint the first cell immediately, so a single click
       // paints rather than needing a wiggle to register.
       if (e.button === 0 && opts.zone.kind() !== null) {
-        opts.zone.setErasing(e.shiftKey);
+        opts.zone.setShiftErase(e.shiftKey);
         opts.zone.brush.begin();
         paintAt(e.clientX, e.clientY);
       }
@@ -281,7 +286,7 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
     if (placement.active) placement.aim(e.clientX, e.clientY);
 
     if (opts.zone.kind() !== null) {
-      opts.zone.setErasing(e.shiftKey);
+      opts.zone.setShiftErase(e.shiftKey);
       // Painting continues on every move while the button is down, so a drag lays a continuous band
       // rather than dotting the cells the events happened to land on.
       if (opts.zone.brush.painting) paintAt(e.clientX, e.clientY);
@@ -312,10 +317,15 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
   const cellUnder = (clientX: number, clientY: number): { i: number; j: number } | null => {
     const ground = screenToGround(clientX, clientY, dom, camera, field());
     if (!ground) return null;
-    // ZONE cells (8 m), which is the grid a zone's cells are indexed in. Rounding on the nav grid would
-    // paint at half resolution and put every stroke at half its intended distance from the cursor.
+    // ZONE cells (8 m), which is the grid a zone's cells are indexed in. Reading them on the nav grid
+    // would paint at half resolution and put every stroke at half its intended distance from the cursor.
+    //
+    // FLOOR, not round. Cell `k` occupies `[k·step, (k+1)·step)` — that is what `zoneCellAt` buckets
+    // trees by and what the overlay draws — so the cell CONTAINING the cursor is `floor(x/step)`.
+    // Rounding named the nearest cell BOUNDARY instead, which put the cursor and everything it painted
+    // half a cell (4 m) up and to the right of the pointer.
     const step = zoneCellSizeOf(match.runtime.ctx.cellSize);
-    return { i: Math.round(ground.x / step), j: Math.round(ground.z / step) };
+    return { i: Math.floor(ground.x / step), j: Math.floor(ground.z / step) };
   };
 
   /** Project the cursor onto the ground and add its disc of cells to the stroke. */

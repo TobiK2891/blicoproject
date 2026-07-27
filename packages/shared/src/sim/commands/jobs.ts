@@ -8,7 +8,7 @@
 
 import { TICK_RATE } from "../config";
 import { JOB_KEYS, JobKind, type JobId } from "../econ/goods";
-import { HOUSING } from "../econ/buildings";
+import { BuildingKind, HOUSING } from "../econ/buildings";
 import { Control, type GameState, type PlayerState } from "../types";
 import { CARRYING_NONE, Stall, WorkPhase } from "../jobs/types";
 import { JOB_ZONE } from "../zones/types";
@@ -69,7 +69,18 @@ export function jobProblem(
     return null;
   }
 
-  // Baker arrives with the Bakery, in the next milestone. Refused rather than silently accepted, so a
+  if (job === JobKind.Baker) {
+    // A Bakery is a Baker's zone: it is where the work happens, and it is the player's choice the same
+    // way a wood is a lumberjack's. Named through `targetId` for the same reason a transporter's shed is
+    // — the command has one field for "the building this job is about".
+    const bakery = buildingById(state.buildings, targetId);
+    if (!bakery || bakery.settlementId !== family.settlementId) return "no-such-building";
+    if (bakery.kind !== BuildingKind.Bakery) return "wrong-workplace";
+    if (bakery.built !== 1) return "already-built";
+    return null;
+  }
+
+  // Nothing left: every job in the table is handled above. Refused rather than silently accepted, so a
   // client built against a newer table cannot park a family in a job nothing advances.
   return "unknown-job";
 }
@@ -106,13 +117,14 @@ export function validateSetJob(
   let toX = 0;
   let toZ = 0;
 
-  if (job === JobKind.Transporter) {
-    const source = buildingById(state.buildings, command.targetId)!;
-    workCell = cellOf(runtime, source.x, source.z);
-    fromX = source.x;
-    fromZ = source.z;
-    // The destination is chosen on arrival, so the leg measured is source → core, which is the trip
-    // this job actually repeats.
+  if (job === JobKind.Transporter || job === JobKind.Baker) {
+    // Both jobs work AT a building rather than on ground, so its own cell is the work cell and the leg
+    // measured is the one they repeat: shed → core for a transporter, bakery → core for a baker, because
+    // in both cases the destination is chosen on arrival and the core is where it usually is.
+    const workplace = buildingById(state.buildings, command.targetId)!;
+    workCell = cellOf(runtime, workplace.x, workplace.z);
+    fromX = workplace.x;
+    fromZ = workplace.z;
     const core = coreOf(state, family.settlementId);
     toX = core.x;
     toZ = core.z;
@@ -210,6 +222,10 @@ export function applySetJob(
     job: command.job as JobId,
     zoneId: command.job === JobKind.None ? 0 : command.zoneId,
     targetId: assignment.targetId ?? 0,
+    // The workplace, for the two jobs whose origin is a building the player picked rather than a zone:
+    // the shed a transporter empties, and the bakery a baker works in. Zero for everyone else.
+    sourceId:
+      command.job === JobKind.Transporter || command.job === JobKind.Baker ? command.targetId : 0,
     workCell: assignment.workCell ?? 0,
     travelTicks: assignment.travelTicks ?? 1,
     // Always restarts from idle, and drops whatever it was holding into nothing. A family reassigned

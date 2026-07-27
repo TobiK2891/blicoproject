@@ -48,7 +48,7 @@ import {
   type Unit,
   type Zone,
 } from "./types";
-import type { ZoneKindId } from "./zones/types";
+import type { FieldStageId, ZoneKindId } from "./zones/types";
 import { zoneSizeOf } from "./zones/grid";
 
 /** Bumped when this layout changes in a way an older file cannot express. */
@@ -193,6 +193,8 @@ export type SnapshotFamily = [
   workPhase: number,
   workTicks: number,
   stall: number,
+  sourceId: number,
+  fedTick: number,
 ];
 
 /**
@@ -214,6 +216,10 @@ export type SnapshotZone = [
   count: number,
   /** `[start, length, start, length, …]` over ascending cell indices. */
   runs: number[],
+  /** `FieldStage` — Agriculture only, zero everywhere else. */
+  stage: number,
+  /** Ticks until a sown field ripens. */
+  stageTicks: number,
 ];
 
 export interface Snapshot {
@@ -357,6 +363,10 @@ export function toSnapshot(state: GameState): Snapshot {
       f.workPhase,
       f.workTicks,
       f.stall,
+      // Appended rather than slotted in next to `targetId`, where it belongs conceptually: the tuple's
+      // order IS the wire format, so inserting a field would silently reinterpret every existing entry.
+      f.sourceId,
+      f.fedTick,
     ]),
     zones: state.zones.map((z) => [
       z.id,
@@ -365,6 +375,8 @@ export function toSnapshot(state: GameState): Snapshot {
       z.kind,
       z.count,
       encodeCells(z.cells),
+      z.stage,
+      z.stageTicks,
     ]),
     units: state.units.map((u) => {
       const p: number[] = [];
@@ -452,6 +464,8 @@ export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameSta
     workPhase: f[13] as WorkPhaseId,
     workTicks: f[14],
     stall: f[15] as StallId,
+    sourceId: f[16],
+    fedTick: f[17],
   }));
 
   const zones: Zone[] = snapshot.zones.map((z) => ({
@@ -461,6 +475,8 @@ export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameSta
     kind: z[3] as ZoneKindId,
     count: z[4],
     cells: decodeCells(z[5], size),
+    stage: z[6] as FieldStageId,
+    stageTicks: z[7],
   }));
 
   const units: Unit[] = snapshot.units.map((u) => {
@@ -564,8 +580,10 @@ export const SNAPSHOT_KEYS = {
     "owner",
     "phase",
     "phaseTicks",
+    "fedTick",
     "settlementId",
     "siteId",
+    "sourceId",
     "stall",
     "targetId",
     "travelTicks",
@@ -574,5 +592,5 @@ export const SNAPSHOT_KEYS = {
     "workTicks",
     "zoneId",
   ],
-  zone: ["cells", "count", "id", "kind", "owner", "settlementId"],
+  zone: ["cells", "count", "id", "kind", "owner", "settlementId", "stage", "stageTicks"],
 } as const;

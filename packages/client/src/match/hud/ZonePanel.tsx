@@ -31,6 +31,9 @@ export function ZonePanel(props: { model: HudModel; actions: HudActions }) {
    */
   const rowDetail = (row: ZoneRowView): string => {
     if (row.treesLeft !== null) return t("match.zone.treesLeft", { count: row.treesLeft });
+    // A field says what is growing, which is the one thing a player acts on: an unsown field wants a
+    // farmer, a sown one wants waiting, a ripe one is about to pay.
+    if (row.stage !== null) return t(`match.zone.stage${row.stage}`);
     if (row.count > 0) return t("match.zone.planted", { count: row.count });
     return t("match.zone.cells", { count: row.cells });
   };
@@ -46,7 +49,12 @@ export function ZonePanel(props: { model: HudModel; actions: HudActions }) {
               <button
                 type="button"
                 class="hud-button hud-zone-kind"
-                classList={{ "hud-zone-armed": props.model.brushKind() === kind() }}
+                classList={{
+                  // Unhighlighted while the rubber is latched: the kind is still armed underneath, and
+                  // it is not what the next stroke would do. Two lit buttons meaning two different
+                  // things is how a player ends up erasing a zone they meant to paint.
+                  "hud-zone-armed": props.model.brushKind() === kind() && !props.model.eraseTool(),
+                }}
                 title={kindLabel(kind())}
                 onClick={() => props.actions.armZone(kind())}
               >
@@ -54,6 +62,17 @@ export function ZonePanel(props: { model: HudModel; actions: HudActions }) {
               </button>
             )}
           </Index>
+          {/* Outside the armed block, because it has to be reachable with no kind picked — latching it
+              arms the tool itself. */}
+          <button
+            type="button"
+            class="hud-button hud-zone-kind hud-zone-eraser"
+            classList={{ "hud-zone-armed": props.model.eraseTool() }}
+            title={t("match.zone.erase")}
+            onClick={() => props.actions.toggleErase()}
+          >
+            {t("match.zone.erase")}
+          </button>
         </div>
 
         <Show when={props.model.brushKind() !== null}>
@@ -74,8 +93,10 @@ export function ZonePanel(props: { model: HudModel; actions: HudActions }) {
             >
               +
             </button>
+            {/* What the NEXT stroke does, which is the latch inverted by shift. Shown even when it
+                agrees with the button above, because the shift key has no other feedback. */}
             <Show when={props.model.erasing()}>
-              <span class="hud-warn hud-zone-erasing">{t("match.zone.erase")}</span>
+              <span class="hud-warn hud-zone-erasing">{t("match.zone.erasing")}</span>
             </Show>
           </div>
           <div class="hud-zone-modes">

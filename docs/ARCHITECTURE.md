@@ -261,8 +261,39 @@ HUD is one axis, and everything later hangs off it.
   device id. The device id scopes the *listing* only; the 192-bit resume token is what
   authorises.
 
-Deliberately absent in this scope: resources, combat, victory conditions, teams, and
-ghosts of foreign units.
+## The economy
+
+The part that makes it a game rather than a walking simulator. Four goods, ten building
+kinds, six kinds of work zone, nine jobs.
+
+- **A good exists in exactly one place**, `Building.stock`. There is no pool: a settlement's
+  totals are a sum, computed when asked. Wood is spendable from any store; food is edible
+  only from a Warehouse or the core — and that asymmetry is the entire reason the Transporter
+  job exists. ([ADR 0031](adr/0031-goods-live-in-buildings.md))
+- **A zone is a brushed cell set on an 8 m grid**, half a navigation cell, because 16 m was
+  too coarse to follow a treeline. Ground is still sampled per nav vertex; the finer grid buys
+  the shape of the selection, not finer terrain.
+  ([ADR 0030](adr/0030-zones-are-brushed-cell-sets.md))
+- **The people who work are not units.** An employed family is a record with a phase and two
+  timers — no position, no vision, no per-tick path query. Its figure is an animation the
+  client interpolates along a route it re-derives from the two stored endpoints.
+  ([ADR 0027](adr/0027-workers-are-not-units.md))
+- **A felled tree is gone without being stored.** A tree's identity is `(chunk, index)` in
+  the generator's own output, and a zone keeps one integer: the trees gone are the first `n`
+  in canonical order. This is what forced the scatter LOD to become an index stride rather
+  than a wider spacing.
+  ([ADR 0028](adr/0028-trees-stay-derived-felling-is-a-counter.md))
+- **Buildings take the ground as they find it.** A settlement's pad remains the only runtime
+  elevation change, and every rule tests the circle enclosing the footprint — so rotation
+  provably cannot change an outcome and `shared/sim` needs no trigonometry.
+  ([ADR 0029](adr/0029-buildings-do-not-change-terrain.md))
+- **The loop closes**: wood → huts → jobs → food and wool → a new family → five idle families
+  → a second settler party. A field sows, ripens on its own clock for sixty seconds, and is
+  reaped; a bakery turns one grain into three loaves; a family eats one food every ten
+  minutes from a store the settlement can actually distribute from.
+
+Deliberately absent in this scope: combat, victory conditions, teams, and ghosts of foreign
+units.
 
 ## Roadmap
 
@@ -276,7 +307,9 @@ ghosts of foreign units.
 | Simulation — units, paths, pause, settlements, fog, checksum, snapshot | ✅ |
 | Server — lobby, relay, authority, bake and match stores, dormant matches | ✅ |
 | Match UI — HUD, minimap, camera, selection, orders | ✅ |
-| Economy — resources, production, buildings | planned |
+| Economy — goods, buildings, storage, hauled construction | ✅ |
+| Zones and jobs — six zone kinds, nine jobs, canonical trees | ✅ |
+| Growth — food upkeep, buying families and settler parties | ✅ |
 | Combat and victory conditions | planned |
 
 ## Known gaps
@@ -309,6 +342,26 @@ Things deliberately left unfinished, so nobody has to rediscover them:
   per-player pad cap and one pad per tick, so it is spread rather than summed — but it
   is not free. ([ADR 0026](adr/0026-a-pad-relabels-navigation.md))
 - **Nothing reclaims a pad.** There is no demolition, so `padCount` only rises.
+- **Reforestation does not yet make wood renewable.** A nursery plants visible saplings and
+  counts them, but a sapling is not a canonical tree: `treeWithin` cannot see it and a felling
+  zone cannot consume it. Closing the loop needs an identity space a felling zone can draw
+  from, and zones cannot overlap, so the design is genuinely open rather than merely
+  unimplemented. ([ADR 0028](adr/0028-trees-stay-derived-felling-is-a-counter.md))
+- **A brush stroke is the most expensive command in the game**, at 5.5–8.2 ms — about a sixth
+  of a tick, and four times what it cost on the 16 m grid. It is bounded and it is measured;
+  it is also the number to watch if the zone grid is ever subdivided again.
+  ([ADR 0030](adr/0030-zones-are-brushed-cell-sets.md))
+- **Worker figures do not separate.** Two families walking the same route overlap, because
+  separation is simulation state and a figure's position is not.
+  ([ADR 0027](adr/0027-workers-are-not-units.md))
+- **Hunger has no consequence.** A family that cannot be fed is flagged and keeps working:
+  no death, no work stoppage. There is nothing to lose in this scope, and a settlement whose
+  workers stopped for want of bread would deadlock — the family that would fetch food is the
+  family that stopped.
+- **A settlement's totals are recomputed rather than cached.** At the permitted scale that is
+  640 records of integer addition, asked a handful of times per tick. If it ever stops being
+  negligible the fix is a cached total on the RUNTIME with a revision counter, never in the
+  state. ([ADR 0031](adr/0031-goods-live-in-buildings.md))
 - **Deploy-capability is built but unverified.** Nothing is hardcoded — port, host, data
   directory, retention and `wss://` all derive from the environment or from
   `location.protocol` — and it has only ever run on one machine.

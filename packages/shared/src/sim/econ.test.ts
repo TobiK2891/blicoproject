@@ -26,7 +26,15 @@ import {
   radiusOf,
   type BuildingKindId,
 } from "./econ/buildings";
-import { GOOD_COUNT, GOOD_KEYS, Good, JOB_KEYS, JobKind, emptyStock } from "./econ/goods";
+import {
+  GOOD_COUNT,
+  GOOD_KEYS,
+  Good,
+  JOB_KEYS,
+  JobKind,
+  emptyStock,
+  type GoodId,
+} from "./econ/goods";
 import {
   acceptableAmount,
   edibleFood,
@@ -139,15 +147,15 @@ describe("what a store accepts", () => {
   it("takes anything from anyone in a Warehouse and in the core", () => {
     for (const kind of [BuildingKind.Warehouse, BuildingKind.Camp, BuildingKind.Centre] as const) {
       for (let good = 0; good < GOOD_COUNT; good++) {
-        expect(accepts(kind, good as Good, JobKind.Transporter), `${kind}/${good}`).toBe(true);
+        expect(accepts(kind, good as GoodId, JobKind.Transporter), `${kind}/${good}`).toBe(true);
       }
     }
   });
 
   it("stores nothing at all in a hut or a bakery", () => {
     for (let good = 0; good < GOOD_COUNT; good++) {
-      expect(accepts(BuildingKind.Hut, good as Good, JobKind.Carried)).toBe(false);
-      expect(accepts(BuildingKind.Bakery, good as Good, JobKind.Baker)).toBe(false);
+      expect(accepts(BuildingKind.Hut, good as GoodId, JobKind.Carried)).toBe(false);
+      expect(accepts(BuildingKind.Bakery, good as GoodId, JobKind.Baker)).toBe(false);
     }
     expect(CAPACITY[BuildingKind.Hut]).toBe(0);
     expect(CAPACITY[BuildingKind.Bakery]).toBe(0);

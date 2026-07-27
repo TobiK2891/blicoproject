@@ -2,9 +2,9 @@
  * Zod for the simulation snapshot — the trust boundary a rejoining peer's state crosses.
  *
  * Mirrors `sim/snapshot.ts`'s wire shape. Written out here rather than derived from it, because the
- * simulation must not import Zod; and kept honest by `protocol.test.ts`, which round-trips a real
- * snapshot through this schema. A structural type assertion would not catch the case that matters —
- * a field the simulation writes and the schema silently strips.
+ * simulation must not import Zod; and kept honest by `snapshot.test.ts`, which encodes a real founded
+ * settlement and puts it through this schema. A structural type assertion would not catch the case that
+ * matters — a field the simulation writes and the schema silently strips.
  *
  * Every array is bounded. A snapshot arrives from the server, but "from the server" is not a
  * guarantee about the bytes: the whole point of validating here is that a corrupt or hostile payload
@@ -31,7 +31,7 @@ import {
  *
  * A count rather than the enum, so this file stays free of simulation imports — `sim` imports
  * `protocol`, and reaching back the other way would tangle the two. What matters is that the number
- * cannot index past a table, and `protocol.test.ts` asserts it still matches the kinds that exist.
+ * cannot index past a table, and `snapshot.test.ts` asserts it still matches the kinds that exist.
  */
 const BUILDING_KIND_COUNT = 10;
 
@@ -41,7 +41,10 @@ const ZONE_KIND_MAX = 5;
 /** Highest job, work phase and stall reason the wire admits. Same rule, same test. */
 const JOB_MAX = 10;
 const WORK_PHASE_MAX = 4;
-const STALL_MAX = 6;
+const STALL_MAX = 9;
+
+/** Highest `FieldStage`. Same rule, same test. */
+const FIELD_STAGE_MAX = 2;
 
 /** Largest raster the bake format allows, so run indices are bounded by the map. */
 const MAX_SIZE = 1025;
@@ -159,6 +162,10 @@ const SnapshotFamilySchema = z.tuple([
   z.number().int().nonnegative().max(MAX_TIMER_TICKS),
   /** stall */
   z.number().int().nonnegative().max(STALL_MAX),
+  /** sourceId — the shed a transporter empties. Appended, because the tuple order is the wire format. */
+  Id,
+  /** fedTick — when this family last ate. Bounded by the tick counter, not by a timer. */
+  z.number().int().nonnegative(),
 ]);
 
 /**
@@ -182,6 +189,10 @@ const SnapshotZoneSchema = z.tuple([
   z.number().int().nonnegative().max(MAX_ZONE_COUNT),
   /** cells as `[start, length, …]`, over ZONE cell indices. */
   z.array(z.number().int().nonnegative().max(MAX_ZONE_INDEX)).max(MAX_ZONE_CELLS * 2),
+  /** stage — `FieldStage`, so two bits of range. */
+  z.number().int().nonnegative().max(FIELD_STAGE_MAX),
+  /** stageTicks — a countdown, bounded like every other timer on the wire. */
+  z.number().int().nonnegative().max(MAX_TIMER_TICKS),
 ]);
 
 export const SnapshotSchema = z.object({

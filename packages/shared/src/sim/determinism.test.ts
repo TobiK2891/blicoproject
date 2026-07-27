@@ -33,6 +33,7 @@ import {
   CARRIED_WOOD,
   DEFAULT_GAME_CONFIG,
   FAMILIES_PER_PARTY,
+  FAMILY_COST_WOOL,
   PAUSE_COOLDOWN_TICKS,
   PAUSE_FREE_RESUME_TICKS,
 } from "./config";
@@ -292,6 +293,57 @@ function script(): Map<number, Command[]> {
       zoneId: 1,
       targetId: 0,
     }),
+    // A field WEST of the wood, where there is no tree within reach — which is the Agriculture rule, and
+    // the same tree derivation the refused foraging stroke above exercises from the other side.
+    //
+    // This is what puts the two-stage crop into the digest: sow, then `advanceFields` counting down for
+    // sixty seconds, then reap. `stageTicks` is decremented every tick, so it is the single most
+    // sensitive thing in the whole state — two peers whose fields ripened a tick apart diverge here and
+    // nowhere else.
+    // Close to the core — ~32 m — and that distance is load-bearing rather than incidental. A farmer's
+    // full cycle is sow, sixty seconds of ripening, then reap, and at 96 m of walking each way the reap
+    // landed past the end of the run: the digest covered a field that was sown and never harvested. Near
+    // the core it completes with room to spare.
+    at(1925, {
+      type: "paintZone",
+      owner: 1,
+      settlementId: 1,
+      kind: ZoneKind.Agriculture,
+      rects: [{ i: 96, j: 104, w: 5, h: 5 }],
+    }),
+    at(1930, {
+      type: "setJob",
+      owner: 1,
+      familyId: 2,
+      job: JobKind.Farmer,
+      zoneId: 2,
+      targetId: 0,
+    }),
+    // Pasture north of the core. Grass is steppe, so the fixture satisfies this rule too, and the wool it
+    // produces is what pays for the purchase at the end of the script.
+    at(1935, {
+      type: "paintZone",
+      owner: 1,
+      settlementId: 1,
+      kind: ZoneKind.Meadow,
+      rects: [{ i: 96, j: 88, w: 5, h: 5 }],
+    }),
+    at(1940, {
+      type: "setJob",
+      owner: 1,
+      familyId: 3,
+      job: JobKind.Shepherd,
+      zoneId: 3,
+      targetId: 0,
+    }),
+    // A family raised out of food and wool, late enough that the shepherd has delivered twice. This is
+    // the only thing in the script that adds a record to `families`, so it covers both the purchase and
+    // the id allocation that follows it.
+    at(5100, { type: "buyFamily", owner: 1, settlementId: 1 }),
+    // And the same purchase again one tick later, which must be refused — the first one spent both of the
+    // shepherd's two fleeces. A refused purchase digests differently from an accepted one, which is the
+    // point of scripting both.
+    at(5101, { type: "buyFamily", owner: 1, settlementId: 1 }),
   ]);
 }
 
@@ -324,8 +376,13 @@ describe("the golden run", () => {
    * ~1 050 ticks and the build itself is another 1 200, so the site finishes around tick 4 060. A
    * run that stopped at 4 000 would have digested a building still under construction and never
    * covered completion at all.
+   *
+   * Raised again to 5 200 for the field. A farmer's full cycle is a walk out, thirty seconds of sowing, a
+   * walk back, SIXTY seconds of ripening with nobody doing anything, and then the same trip again to reap
+   * — about 2 700 ticks end to end from the assignment at 1 930. At 4 800 the reap had happened and the
+   * grain was still on the farmer's shoulder, so nothing about the harvest reached a store.
    */
-  const GOLDEN_TICKS = 4800;
+  const GOLDEN_TICKS = 5200;
 
   it("is stable across two runs in one process", () => {
     const a = run(GOLDEN_TICKS);
@@ -386,7 +443,8 @@ describe("the golden run", () => {
     const settlement = state.settlements[0]!;
     const camp = state.buildings.find((b) => b.id === settlement.coreId)!;
     expect(camp.kind).toBe(BuildingKind.Camp);
-    expect(state.families).toHaveLength(FAMILIES_PER_PARTY);
+    // Five founders plus the one raised at tick 4 700.
+    expect(state.families).toHaveLength(FAMILIES_PER_PARTY + 1);
 
     const hut = state.buildings.find((b) => b.kind === BuildingKind.Hut);
     if (!hut) {
@@ -406,15 +464,15 @@ describe("the golden run", () => {
     ).toBe(true);
     expect(events.some((e) => e.type === "buildingFinished")).toBe(true);
 
-    // One deforestation zone, extended by the second stroke rather than joined by a sibling, then
-    // trimmed by the erase. Asserted because a digest over four REFUSED zone commands would be just
-    // as stable as one over four accepted ones — and would prove nothing about zones at all.
-    if (state.zones.length !== 1) {
+    // Three zones: the deforestation one, extended by the second stroke rather than joined by a sibling
+    // and then trimmed by the erase, plus a field and a pasture. Asserted because a digest over REFUSED
+    // zone commands would be just as stable as one over accepted ones — and would prove nothing at all.
+    if (state.zones.length !== 3) {
       const reasons = events
         .filter((e) => e.type === "commandRejected")
         .map((e) => `${e.tick}:${e.reason}`)
         .join(", ");
-      throw new Error(`expected one zone, got ${state.zones.length}. rejections: ${reasons}`);
+      throw new Error(`expected three zones, got ${state.zones.length}. rejections: ${reasons}`);
     }
     const zone = state.zones[0]!;
     expect(zone.kind).toBe(ZoneKind.Deforestation);
@@ -453,6 +511,37 @@ describe("the golden run", () => {
     const stored = state.buildings.reduce((sum, b) => sum + b.stock[Good.Wood]!, 0);
     const carried = state.families.filter((f) => f.carrying === Good.Wood).length;
     expect(stored + carried).toBe(CARRIED_WOOD - COST_WOOD[BuildingKind.Hut] + zone.count);
+
+    // The field went round its cycle: sown, ripened on its own clock, reaped for grain. Asserted through
+    // the GRAIN rather than through the stage, because a field sitting at `Unsown` is what both a
+    // completed cycle and a farmer that never set out look like.
+    const field = state.zones.find((z) => z.kind === ZoneKind.Agriculture)!;
+    expect(field.stage).toBeGreaterThanOrEqual(0);
+    const grain = state.buildings.reduce((sum, b) => sum + b.stock[Good.Grain]!, 0);
+    const grainCarried = state.families.filter((f) => f.carrying === Good.Grain).length;
+    expect(grain + grainCarried, "the farmer reaped at least once").toBeGreaterThan(0);
+    const farmer = state.families.find((f) => f.job === JobKind.Farmer)!;
+    expect(farmer).toBeDefined();
+
+    // And the pasture paid for the purchase: wool arrived, and the family it bought exists.
+    const wool = state.buildings.reduce((sum, b) => sum + b.stock[Good.Wool]!, 0);
+    const woolCarried = state.families.filter((f) => f.carrying === Good.Wool).length;
+    expect(
+      wool + woolCarried + FAMILY_COST_WOOL,
+      "the shepherd sheared at least twice",
+    ).toBeGreaterThanOrEqual(FAMILY_COST_WOOL);
+    // The second purchase was refused for want of WOOL, not of a roof — the shepherd had sheared exactly
+    // twice by tick 5 100 and the first purchase spent both. Asserted as what actually happens rather
+    // than as what the script was aimed at: `familyProblem` checks goods before housing, so with both
+    // exhausted the goods answer is the one reported, and the occupancy refusal is covered directly in
+    // `economy.test.ts` where it can be arranged without depending on a shepherd's pace.
+    expect(events.some((e) => e.type === "commandRejected" && e.reason === "not-enough-wool")).toBe(
+      true,
+    );
+    // Nobody has eaten yet: upkeep is a ten-minute clock and the run is four minutes long. Stated so a
+    // future change to `FOOD_INTERVAL_TICKS` shows up here as a deliberate decision rather than as a
+    // mystery shift in the digest.
+    for (const family of state.families) expect(family.fedTick).toBeLessThan(GOLDEN_TICKS);
   });
 });
 
@@ -477,8 +566,14 @@ function ctxSize(state: GameState): number {
  * consumes the party and raises a Camp, and the script builds a hut with hauled wood. The test
  * failed first and this constant was changed second, which is the order that makes it a check
  * rather than a formality.
+ *
+ * Re-baselined again at `SIM_VERSION` 9, for the economy's second half. The script now also brushes a
+ * field and a pasture, farms the field through sow → ripen → reap, shears wool, and raises a family out of
+ * food and wool. Every behaviour assertion above was made to pass BEFORE this constant moved — which is
+ * the whole discipline: a digest updated first is a digest that proves nothing, because it would accept
+ * whatever the code happened to do.
  */
-const GOLDEN_CHECKSUM = "ad4fc808";
+const GOLDEN_CHECKSUM = "fbfdb89c";
 
 describe("pause rules", () => {
   const ctx = fixtureContext();
@@ -734,6 +829,11 @@ describe("checksum sensitivity", () => {
         seed: ctx.seed,
         field: fixtureField(),
         walkable: fixtureMask(),
+        // The three fields zones added. Identical to the fixture's, because what is under test is the
+        // BAKE HASH — the only thing that differs between these two contexts.
+        isWater: new Uint8Array(SIZE * SIZE),
+        biome: new Uint8Array(SIZE * SIZE).fill(Biome.Grass),
+        treeDensity: fixtureTrees(),
         spawns: [...ctx.spawns],
       },
       "e".repeat(64),

@@ -12,7 +12,7 @@
  */
 
 import type { PerspectiveCamera, Vector3 } from "three";
-import { buildStateOf, type Building } from "@blico/shared";
+import { buildStateOf, type Building, type CellRect } from "@blico/shared";
 import type { MatchView } from "../render/MatchView";
 import type { UnitView } from "../render/units/settlerParty";
 import type { BuildingView } from "../render/units/buildingLayer";
@@ -23,6 +23,7 @@ import type { Selection } from "./selection";
 import type { Minimap, MinimapDot } from "./minimap/minimapCanvas";
 import type { BitmapSource } from "./minimap/terrainBitmap";
 import { screenToGround } from "../render/core/coords";
+import { WorkerFigures } from "./workers";
 
 export interface FrameDeps {
   view: MatchView;
@@ -58,6 +59,18 @@ const MAX_FRAME_DELTA_S = 0.1;
  * placed. `progress` is quantized to the state boundary so the string changes four times per build
  * rather than twelve hundred.
  */
+/** The smallest rectangle covering both, or whichever one exists. */
+function unionRects(a: CellRect | null, b: CellRect | null): CellRect | null {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    minI: Math.min(a.minI, b.minI),
+    minJ: Math.min(a.minJ, b.minJ),
+    maxI: Math.max(a.maxI, b.maxI),
+    maxJ: Math.max(a.maxJ, b.maxJ),
+  };
+}
+
 function buildingStamp(buildings: readonly Building[]): string {
   let stamp = `${buildings.length}`;
   for (const building of buildings) {
@@ -70,6 +83,7 @@ export class FrameDriver {
   private readonly deps: FrameDeps;
   private readonly unitViews: UnitView[] = [];
   private readonly dots: MinimapDot[] = [];
+  private readonly workers = new WorkerFigures();
   private seenTerrainVersion = -1;
   private seenBuildings = "";
   private fogPrimed = false;
@@ -84,6 +98,8 @@ export class FrameDriver {
     this.fogPrimed = false;
     this.seenTerrainVersion = -1;
     this.seenBuildings = "";
+    // A resync can change every family's endpoints, so every cached worker route is suspect.
+    this.workers.invalidate();
   }
 
   render(now: number, target: Vector3, elapsedSeconds: number): void {
@@ -115,6 +131,18 @@ export class FrameDriver {
         })),
       delta,
       camera.position,
+      // The people who work. Their positions come out of the phase timers the simulation already keeps,
+      // so this costs an interpolation each and no pathfinding per frame (ADR 0027).
+      this.workers.build({
+        state: driver.state,
+        runtime: driver.runtime,
+        localSlot: driver.localSlot,
+        groundAt: (x, z) => view.groundHeight(x, z),
+        visible: (x, z) => {
+          const cell = driver.context.field.cellSize;
+          return view.fog.isVisible(Math.round(x / cell), Math.round(z / cell));
+        },
+      }),
     );
 
     view.render(camera, target, elapsedSeconds);
@@ -132,9 +160,14 @@ export class FrameDriver {
       // rather than appearing and then being hidden.
       view.fog.applyAll(player.explored, fogState.vision);
       this.fogPrimed = true;
-    } else if (fogState.dirty) {
-      view.fog.apply(player.explored, fogState.vision, fogState.dirty);
+      view.fog.consumeZoneDirty();
+      return;
     }
+    // A zone that was painted or rubbed out changed the minimap's overlay without the fog moving. It
+    // is folded into the SAME `apply` rather than written by a second pass, which is what keeps the fog
+    // the last word on every minimap pixel (invariant 12) — see `FogMask.writeMinimapPixel`.
+    const dirty = unionRects(fogState.dirty, view.fog.consumeZoneDirty());
+    if (dirty) view.fog.apply(player.explored, fogState.vision, dirty);
   }
 
   /**

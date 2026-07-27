@@ -31,7 +31,7 @@ import type { BuildPad } from "../terrain/pads";
 import type { ExploredMask } from "../terrain/visibility";
 import type { BuildingKindId } from "./econ/buildings";
 import type { GoodId, JobId } from "./econ/goods";
-import type { ZoneKindId } from "./zones/types";
+import type { FieldStageId, ZoneKindId } from "./zones/types";
 import type { CARRYING_NONE, StallId, WorkPhaseId } from "./jobs/types";
 
 /** A waypoint in world metres. */
@@ -260,13 +260,22 @@ export interface Family {
    */
   zoneId: number;
   /**
-   * Where the work goes, or comes from.
+   * Where the current load is going. Chosen per cycle, for every job that carries anything.
    *
-   * The store a gatherer delivers to; for a Transporter, the store it EMPTIES — its destination is
-   * chosen when it arrives, because "somewhere the settlement can actually use this" is a question
-   * whose answer changes while the transporter is walking.
+   * It used to mean both this AND "the shed a transporter empties", which cannot work: the moment a
+   * transporter's destination was written here, the next cycle read it as the shed to empty. So the fixed
+   * half moved to `sourceId` and this is one thing again — the answer to "where is this family taking
+   * what it is holding".
    */
   targetId: number;
+  /**
+   * The building a Transporter empties. Zero for every other job.
+   *
+   * Fixed at assignment, unlike `targetId`. A transporter is the one job whose ORIGIN is a player's
+   * choice — every other job's origin is its zone — so it needs somewhere to keep that choice across a
+   * cycle in which the destination is chosen fresh each time.
+   */
+  sourceId: number;
   /**
    * Good being carried right now, or `CARRYING_NONE`.
    *
@@ -289,6 +298,18 @@ export interface Family {
   workTicks: number;
   /** Why it is not working, or `Stall.None`. */
   stall: StallId;
+  /**
+   * Tick this family last ate.
+   *
+   * Upkeep is anchored per family rather than run for a whole settlement on one clock, so a family bought
+   * at tick 40 000 is fed on its own schedule — twenty families then eat spread across ten minutes
+   * instead of emptying the granary all at once, and the staggering costs nothing because it falls out of
+   * when each family was created.
+   *
+   * Whether a family is HUNGRY is not stored: it is `tick - fedTick >= FOOD_INTERVAL_TICKS`, a pure
+   * function of two integers already here (invariant 5).
+   */
+  fedTick: number;
 }
 
 /**
@@ -327,6 +348,16 @@ export interface Zone {
   cells: readonly number[];
   /** Trees felled (Deforestation) or planted (Reforestation). Zero for every other kind. */
   count: number;
+  /**
+   * What is growing here — `FieldStage`. Agriculture only; zero for every other kind.
+   *
+   * Not derivable, and it is worth saying why given invariant 5: it is path-dependent. Whether a field is
+   * sown depends on how many times a farmer has been to it, which is a fact about the past rather than a
+   * function of the bake.
+   */
+  stage: FieldStageId;
+  /** Ticks left until a sown field is ripe. Counts down; meaningless in any other stage. */
+  stageTicks: number;
 }
 
 /**

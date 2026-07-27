@@ -24,7 +24,7 @@ import { createOverlayMaterial, createTerrainMaterial } from "./terrain/terrainM
 import { makeOverlayColorFn, type OverlayMode } from "./terrain/overlays";
 import { createWaterMaterial, type WaterMaterialBundle } from "./water/waterMaterial";
 import { buildLakes, buildOcean, buildRivers } from "./water/waterMeshes";
-import { ScatterLayer } from "./scatter/scatterLayer";
+import { ScatterLayer, type PlantedPlacement } from "./scatter/scatterLayer";
 import { ALL_MODEL_URLS } from "./scatter/catalogue";
 
 /**
@@ -108,6 +108,8 @@ export class TerrainView {
   private scatterGround: GroundSampler | undefined;
   private scatterExcludes: ((x: number, z: number) => boolean) | undefined;
   private felledTrees: ReadonlyMap<number, ReadonlySet<number>> = new Map();
+  /** Held for the same reason as `felledTrees`: the scatter layer is built lazily and needs both. */
+  private plantedTrees: ReadonlyMap<number, readonly PlantedPlacement[]> = new Map();
 
   private overlay: OverlayMode = "terrain";
   private extent: number;
@@ -198,6 +200,12 @@ export class TerrainView {
     this.scatter?.setFelledTrees(felled);
   }
 
+  /** The saplings a forester has planted — see `ScatterLayer.setPlantedTrees`. */
+  setPlantedTrees(planted: ReadonlyMap<number, readonly PlantedPlacement[]>): void {
+    this.plantedTrees = planted;
+    this.scatter?.setPlantedTrees(planted);
+  }
+
   /** Load the scatter models once, then start populating chunks. */
   async loadModels(): Promise<void> {
     this.protos = await loadProtos(ALL_MODEL_URLS);
@@ -220,6 +228,7 @@ export class TerrainView {
     // Re-applied on creation: a match that restored a snapshot with felled trees builds this layer
     // after the fact, and without this those trees would grow back on a rejoin.
     this.scatter.setFelledTrees(this.felledTrees);
+    this.scatter.setPlantedTrees(this.plantedTrees);
     this.scene.add(this.scatter.group);
   }
 

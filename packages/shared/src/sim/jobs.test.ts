@@ -432,6 +432,59 @@ describe("a transporter", () => {
       reasonOf(state, runtime, [assign(first(state).id, JobKind.Transporter, 0, 999)]).reason,
     ).toBe("no-such-building");
   });
+
+  it("delivers in ONE loaded leg, without being refused by the shed it just emptied", () => {
+    // The defect this pins produced no failure: `targetId` meant both "the shed to empty" and "where
+    // this load is going", so a transporter walked to the hut, loaded, walked back to the HUT, was
+    // refused (a collector hut takes food from foragers, not transporters), stalled `StoreFull`, and
+    // only then set off for the Camp. It delivered, half again as slowly, and blamed the store.
+    //
+    // Asserted as a count of the phase changes rather than as a duration, because the walk lengths are
+    // fixture arithmetic and the number of LEGS is the thing that was wrong. `Family.sourceId` is what
+    // lets both meanings be held at once.
+    const { runtime, state } = settled();
+    let current = run(state, runtime, [
+      {
+        type: "placeBuilding",
+        owner: 0,
+        settlementId: 1,
+        kind: BuildingKind.CollectorHut,
+        x: camp(state).x + 24,
+        z: camp(state).z + 8,
+        rot: 0,
+      },
+    ]);
+    current = until(current, runtime, (s) =>
+      s.buildings.some((b) => b.kind === BuildingKind.CollectorHut && b.built === 1),
+    );
+    const hut = current.buildings.find((b) => b.kind === BuildingKind.CollectorHut)!;
+    current = {
+      ...current,
+      buildings: current.buildings.map((b) =>
+        b.id === hut.id ? { ...b, stock: b.stock.map((n, g) => (g === Good.Food ? 4 : n)) } : b,
+      ),
+    };
+    const before = camp(current).stock[Good.Food]!;
+    current = run(current, runtime, [assign(first(current).id, JobKind.Transporter, 0, hut.id)]);
+
+    // Walk the cycle a tick at a time, counting how many times it enters the loaded leg and whether it
+    // is ever turned away.
+    let toStoreLegs = 0;
+    let lastPhase = first(current).workPhase;
+    let sawStoreFull = false;
+    for (let k = 0; k < 8000 && camp(current).stock[Good.Food]! === before; k++) {
+      current = run(current, runtime);
+      const phase = first(current).workPhase;
+      if (phase === WorkPhase.ToStore && lastPhase !== WorkPhase.ToStore) toStoreLegs++;
+      if (first(current).stall === Stall.StoreFull) sawStoreFull = true;
+      lastPhase = phase;
+    }
+    expect(camp(current).stock[Good.Food]).toBe(before + 1);
+    expect(toStoreLegs).toBe(1);
+    expect(sawStoreFull).toBe(false);
+    // And the shed is still what it will empty next cycle, not the Camp it just delivered to.
+    expect(first(current).sourceId).toBe(hut.id);
+  });
 });
 
 describe("a forester", () => {

@@ -19,7 +19,9 @@ import { syncTerrain, type SimRuntime } from "../runtime";
 import { Phase, UnitKind, type GameConfig, type GameState } from "../types";
 import { advanceAlongPath, separateUnits } from "./movement";
 import { advanceConstruction } from "./construction";
+import { advanceFields } from "./fields";
 import { advanceJobs } from "./jobs";
+import { consumeFood } from "./upkeep";
 import { stampVision } from "../fog";
 
 /**
@@ -134,7 +136,15 @@ export function step(
   // Jobs after construction, because a building that finished THIS tick is a store a gatherer may
   // deliver into on the same tick — the alternative is a one-tick gap that reads as a stutter, and the
   // ordering has to be fixed either way for the two peers to agree.
+  // Fields BEFORE jobs, so a field that ripens this tick is one a farmer arriving this tick can reap.
+  // The alternative is a one-tick gap that shows as a farmer walking home from a field that became ready
+  // while he was standing in it — and the ordering has to be fixed either way for two peers to agree.
+  advanceFields(next);
   advanceJobs(next, runtime, events);
+  // Upkeep LAST of the three, so a good delivered this tick can be eaten this tick. Otherwise a
+  // settlement whose last food arrives on the same tick a family comes due would report a hunger that
+  // was already solved.
+  consumeFood(next);
   stampVision(next, runtime, config);
 
   return next;

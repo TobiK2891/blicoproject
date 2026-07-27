@@ -11,7 +11,7 @@
  */
 
 import { mergeCells, removeCells } from "../zones/overlap";
-import type { ZoneKindId } from "../zones/types";
+import { FieldStage, type ZoneKindId } from "../zones/types";
 import type { GameState, Zone } from "../types";
 import type { Command, Plan } from "./types";
 
@@ -34,6 +34,10 @@ export function applyPaintZone(state: GameState, plan: Plan & { ok: true }): voi
       // Already ascending and distinct — `cellsOf` sorted and deduplicated them.
       cells,
       count: 0,
+      // Bare earth, even for the five kinds that never grow anything. One number that is always zero for
+      // them is cheaper than an optional record and a branch at every read.
+      stage: FieldStage.Unsown,
+      stageTicks: 0,
     });
     state.nextZoneId += 1;
   }

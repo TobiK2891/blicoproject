@@ -1,0 +1,17 @@
+{
+  // The BUILD excludes tests, because `tsc -b` emits `dist` for the client to consume and test files
+  // have no business in a published package. That left them typechecked by nothing at all — ten real
+  // type errors had accumulated, including fixtures missing fields that the simulation requires, which
+  // is exactly the drift the strict settings exist to prevent.
+  //
+  // So the tests get their own no-emit pass, the same arrangement the client already has.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "rootDir": "src"
+  },
+  "include": ["src/**/*.ts"]
+}

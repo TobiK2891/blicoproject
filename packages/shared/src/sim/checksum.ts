@@ -177,6 +177,8 @@ export function checksumState(state: GameState, ctx: SimContext, simVersion: num
     // looks redundant — and is not: it is what a peer SHOWS the player, so two peers displaying
     // different reasons is a divergence worth catching even though nothing downstream reads it.
     f.int(family.stall);
+    f.int(family.sourceId);
+    f.int(family.fedTick);
   }
 
   f.int(state.zones.length);
@@ -186,6 +188,11 @@ export function checksumState(state: GameState, ctx: SimContext, simVersion: num
     f.int(zone.settlementId);
     f.int(zone.kind);
     f.int(zone.count);
+    // The crop, and how long it has left. `stageTicks` is a per-tick countdown, so hashing it is what
+    // catches two peers whose fields ripen a tick apart — the cheapest possible divergence to find and
+    // the most confusing to debug from the outside.
+    f.int(zone.stage);
+    f.int(zone.stageTicks);
     // The cells themselves, not just how many. A zone that lost one cell and gained another would
     // otherwise hash identically, and the peers would then disagree about where a job may work
     // without the checksum ever saying so.

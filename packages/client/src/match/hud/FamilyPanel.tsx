@@ -79,11 +79,16 @@ export function FamilyPanel(props: { model: HudModel; actions: HudActions }) {
                 <Show when={row.stallKey !== "none"}>
                   <div class="hud-warn hud-family-stall">{t(`match.stall.${row.stallKey}`)}</div>
                 </Show>
+                {/* Hunger is separate from a stall: a hungry family works perfectly well, it is the
+                    SETTLEMENT that has a problem. Nobody starves in this scope. */}
+                <Show when={row.hungry}>
+                  <div class="hud-warn hud-family-stall">{t("match.job.hungry")}</div>
+                </Show>
 
                 <Show when={props.model.pickingFor() === row.id}>
                   <div class="hud-family-pick">
                     <Show
-                      when={props.model.zones().length > 0}
+                      when={props.model.zones().length > 0 || props.model.workplaces().length > 0}
                       fallback={<span class="hud-dim">{t("match.zone.empty")}</span>}
                     >
                       <For each={props.model.zones()}>
@@ -103,6 +108,23 @@ export function FamilyPanel(props: { model: HudModel; actions: HudActions }) {
                           >
                             {jobForZone(zone.kind)}
                             <span class="hud-dim">{t(`match.zone.${ZONE_KEYS[zone.kind]!}`)}</span>
+                          </button>
+                        )}
+                      </For>
+                      {/* The two jobs that work AT a building rather than on ground. Same list, same
+                          question — the job follows from where, not the other way round. */}
+                      <For each={props.model.workplaces()}>
+                        {(place) => (
+                          <button
+                            type="button"
+                            class="hud-button hud-family-pick-entry"
+                            onClick={() => {
+                              props.actions.setJob(row.id, place.job, 0, place.id);
+                              props.model.setPickingFor(null);
+                            }}
+                          >
+                            {t(`match.job.${JOB_KEYS[place.job]!}`)}
+                            <span class="hud-dim">{t(`match.build.${place.key}`)}</span>
                           </button>
                         )}
                       </For>

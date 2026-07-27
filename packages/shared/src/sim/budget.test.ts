@@ -31,18 +31,25 @@ import {
 } from "../terrain/visibility";
 import { SIM_VERSION } from "../version";
 import { checksumState } from "./checksum";
-import { DEFAULT_GAME_CONFIG, SETTLER_SIGHT } from "./config";
+import { DEFAULT_GAME_CONFIG, RIPEN_TICKS, SETTLER_SIGHT } from "./config";
 import { buildSimContext, type SimContext } from "./context";
 import { runtimeFor } from "./runtime";
 import { createTreeIndex, deriveChunk, treeWithin } from "./zones/trees";
+import { plantedTrees } from "./zones/planting";
+import { zoneSizeOf } from "./zones/grid";
+import { JobKind } from "./econ/goods";
+import { CARRYING_NONE, WorkPhase } from "./jobs/types";
+import { advanceFields } from "./step/fields";
+import { consumeFood } from "./step/upkeep";
 import { buildZoneMap } from "./zones/overlap";
-import { ZoneKind } from "./zones/types";
+import { FieldStage, ZoneKind } from "./zones/types";
 import { createPathScratchFor, findPath, pathBudgetFor } from "./path/astar";
 import { snapToWalkable } from "./path/grid";
 import { toSnapshot } from "./snapshot";
 import { createInitialState } from "./step/init";
 import { step } from "./step/step";
 import type { Command } from "./commands/types";
+import type { GameState } from "./types";
 
 /**
  * A map with a diagonal barrier maze, so a corner-to-corner query cannot early-out on a
@@ -224,6 +231,12 @@ interface Measured {
   zoneStrokeMs: number;
   /** One rebuild of the derived cell-owner map. */
   zoneMapMs: number;
+  /** One `advanceFields` over 192 sown fields — the ripening pass. */
+  fieldsMs: number;
+  /** One `consumeFood` over 320 families, all recently fed, which is the common case. */
+  upkeepMs: number;
+  /** Deriving 500 planted saplings, which the renderer does once per forester work cycle. */
+  plantedMs: number;
 }
 
 /** A timed query between two world points. */
@@ -392,6 +405,8 @@ function measure(sizeKey: MapSizeKey): Measured {
         kind: ZoneKind.Deforestation,
         cells: Array.from({ length: 770 }, (_, k) => centreCell * ctx.size + k),
         count: 0,
+        stage: FieldStage.Unsown,
+        stageTicks: 0,
       },
     ],
   };
@@ -400,7 +415,74 @@ function measure(sizeKey: MapSizeKey): Measured {
   for (let k = 0; k < MAPS; k++) buildZoneMap(ctx, zoneState.zones);
   const zoneMapMs = (performance.now() - t7) / MAPS;
 
+  // The economy's per-tick passes, at the scale the rules themselves permit: eight players × two
+  // settlements × twenty families is 320 records, and twelve zones per settlement is 192 fields.
+  //
+  // Measured on the passes directly rather than inferred from a `step` average, for the reason the fog
+  // measurement gives: both skip early when nothing changed, so a tick average would report almost
+  // nothing and hide what a busy settlement actually costs.
+  const CROWD = 320;
+  const FIELDS = 192;
+  const crowded: GameState = {
+    ...state,
+    families: Array.from({ length: CROWD }, (_, k) => ({
+      id: k + 1,
+      owner: k % 8,
+      settlementId: (k % 16) + 1,
+      homeId: 1,
+      siteId: 0,
+      phase: 0 as const,
+      phaseTicks: 0,
+      job: JobKind.Shepherd,
+      zoneId: (k % FIELDS) + 1,
+      targetId: 1,
+      sourceId: 0,
+      carrying: CARRYING_NONE,
+      workCell: 0,
+      travelTicks: 400,
+      workPhase: WorkPhase.ToWork,
+      workTicks: 200,
+      stall: 0 as const,
+      // Everyone fed recently, which is the COMMON case: at one meal per ten minutes, 319 of 320
+      // families are a comparison and nothing else on any given tick.
+      fedTick: state.tick,
+    })),
+    zones: Array.from({ length: FIELDS }, (_, k) => ({
+      id: k + 1,
+      owner: k % 8,
+      settlementId: (k % 16) + 1,
+      kind: ZoneKind.Agriculture,
+      cells: [centreCell * ctx.size + k],
+      count: 0,
+      stage: FieldStage.Sown,
+      stageTicks: RIPEN_TICKS,
+    })),
+  };
+  const PASSES = 500;
+  const t8 = performance.now();
+  for (let k = 0; k < PASSES; k++) advanceFields({ ...crowded });
+  const fieldsMs = (performance.now() - t8) / PASSES;
+  const t9 = performance.now();
+  for (let k = 0; k < PASSES; k++) consumeFood({ ...crowded });
+  const upkeepMs = (performance.now() - t9) / PASSES;
+
+  // A nursery's saplings, which the renderer re-derives whenever the count moves — once per work cycle
+  // per forester, so roughly once a minute rather than per frame.
+  const nursery = {
+    id: 1,
+    kind: ZoneKind.Reforestation,
+    cells: Array.from({ length: 400 }, (_, k) => centreCell * zoneSizeOf(ctx.size) + k),
+    count: 500,
+  };
+  const PLANTS = 20;
+  const t10 = performance.now();
+  for (let k = 0; k < PLANTS; k++) plantedTrees(ctx, nursery);
+  const plantedMs = (performance.now() - t10) / PLANTS;
+
   return {
+    fieldsMs,
+    upkeepMs,
+    plantedMs,
     contextMs,
     nodes: grid.size * grid.size,
     regions: grid.regionSizes.length,
@@ -445,8 +527,27 @@ describe("simulation budgets", () => {
           `\n         trees ${m.treeChunkMs.toFixed(1)} ms/chunk, ${m.treeReachMs.toFixed(4)} ms/reach`,
           `zone stroke ${m.zoneStrokeMs.toFixed(1)} ms`,
           `zone map ${m.zoneMapMs.toFixed(2)} ms`,
+          `\n         fields ${m.fieldsMs.toFixed(3)} ms/tick`,
+          `upkeep ${m.upkeepMs.toFixed(3)} ms/tick`,
+          `saplings ${m.plantedMs.toFixed(2)} ms/500`,
         ].join(" | "),
       );
+
+      it("runs the economy's per-tick passes in a rounding error of a tick", () => {
+        // 320 families and 192 sown fields — the ceiling the rules themselves impose — against a 50 ms
+        // tick. Both are integer arithmetic over flat arrays with lazy clones, so the number to watch is
+        // not the absolute value but whether it ever stops being negligible: that would mean somebody has
+        // put a search, an allocation or a per-cell scan inside one of them.
+        expect(m.fieldsMs).toBeLessThan(2);
+        expect(m.upkeepMs).toBeLessThan(2);
+      });
+
+      it("derives a nursery's saplings cheaply enough for the renderer to ask on change", () => {
+        // 500 saplings is a forester's output over about eight hours. Asked once per work cycle rather
+        // than per frame, so this has a whole second of headroom — the guard is against somebody making
+        // it per-frame, which the number would then make obvious.
+        expect(m.plantedMs).toBeLessThan(20);
+      });
 
       it("builds the search graph quickly enough to sit in a match start", () => {
         // It runs once, inside a loading screen that already costs ~100 ms for hydrology.

@@ -13,6 +13,7 @@ import { Control, EMPTY_PATH, type GameState, type PathPoint } from "../types";
 import type { Plan } from "./types";
 import { applyEraseZone, applyPaintZone } from "./applyZones";
 import { applyRelocateFamily, applySetJob } from "./jobs";
+import { applyBuyFamily, applyBuySettlers } from "./growth";
 import {
   applyCancelBuilding,
   applyDemolishBuilding,
@@ -121,6 +122,14 @@ export function applyCommand(
 
     case "relocateFamily":
       applyRelocateFamily(state, plan, command);
+      return;
+
+    case "buyFamily":
+      applyBuyFamily(state, plan, command);
+      return;
+
+    case "buySettlers":
+      applyBuySettlers(state, plan, command);
       return;
 
     case "setControl": {

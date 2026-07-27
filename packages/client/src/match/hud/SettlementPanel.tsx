@@ -49,6 +49,43 @@ export function SettlementPanel(props: { model: HudModel; actions: HudActions })
               <span>{n(settlement().sites)}</span>
             </div>
           </Show>
+          {/* A warning and nothing else — nobody starves in this scope. It is here rather than beside a
+              family row because it is the SETTLEMENT that has run out of food, and the answer is a
+              transporter or a forager, not something to do to the family. */}
+          <Show when={settlement().hungry > 0}>
+            <div class="hud-warn hud-settlement-hungry">
+              {t("match.settlement.hungry", { count: settlement().hungry })}
+            </div>
+          </Show>
+
+          <div class="hud-actions">
+            <button
+              type="button"
+              class="hud-button"
+              disabled={settlement().familyProblem !== null}
+              title={
+                settlement().familyProblem
+                  ? t(`match.reject.${settlement().familyProblem!}`)
+                  : t("match.settlement.buyFamilyHint")
+              }
+              onClick={() => props.actions.buyFamily()}
+            >
+              {t("match.settlement.buyFamily")}
+            </button>
+            <button
+              type="button"
+              class="hud-button"
+              disabled={settlement().settlersProblem !== null}
+              title={
+                settlement().settlersProblem
+                  ? t(`match.reject.${settlement().settlersProblem!}`)
+                  : t("match.settlement.buySettlersHint")
+              }
+              onClick={() => props.actions.buySettlers()}
+            >
+              {t("match.settlement.buySettlers")}
+            </button>
+          </div>
 
           <Show when={!settlement().upgraded}>
             <div class="hud-actions">

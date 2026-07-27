@@ -4,9 +4,8 @@ import type { PerspectiveCamera } from "three";
 import type { MapControls } from "three/addons/controls/MapControls.js";
 import {
   extentOf,
-  felledTrees,
-  fellsTrees,
   zoneSizeOf,
+  PAINTABLE_ZONES,
   PAUSE_FREE_RESUME_TICKS,
   SETTLER_RADIUS,
   TICK_RATE,
@@ -28,14 +27,8 @@ import { FrameDriver } from "./frame";
 import { Minimap } from "./minimap/minimapCanvas";
 import { Hud } from "./hud/Hud";
 import { createHudModel, type HudActions } from "./hud/model";
-import {
-  buildOptions,
-  familyRows,
-  focusSettlement,
-  summariseBuilding,
-  summariseSettlement,
-  zoneRows,
-} from "./hud/summary";
+import { focusSettlement, summariseBuilding } from "./hud/summary";
+import { EconomySync } from "./hud/sync";
 import { Placement } from "./placement";
 import { MAX_BRUSH_RADIUS, ZoneBrush, rectsForCells } from "./zoneBrush";
 import { pauseCooldownSeconds } from "./hud/StatusStrip";
@@ -155,10 +148,13 @@ export function MatchCanvas(props: { code: string | null }) {
     cancelBuilding: (id) => live?.cancelBuilding(id),
     demolishBuilding: (id) => live?.demolishBuilding(id),
     armZone: (kind) => live?.armZone(kind),
+    toggleErase: () => live?.toggleErase(),
     setBrushMode: (mode) => live?.setBrushMode(mode),
     brushBy: (delta) => live?.brushBy(delta),
     setJob: (familyId, job, zoneId, targetId) => live?.setJob(familyId, job, zoneId, targetId),
     clearZone: (id) => live?.clearZone(id),
+    buyFamily: () => live?.buyFamily(),
+    buySettlers: () => live?.buySettlers(),
   };
   let minimap: Minimap | null = null;
   let minimapCanvas: HTMLCanvasElement | null = null;
@@ -289,6 +285,18 @@ export function MatchCanvas(props: { code: string | null }) {
        * become a zone when the command comes back inside `tickCommands` (invariant 11).
        */
       const brush = new ZoneBrush(zoneSizeOf(driver.runtime.ctx.size));
+
+      /**
+       * What the next stroke does: the latched rubber, inverted by shift.
+       *
+       * Inverted rather than forced, so shift means "the other thing" whichever way the latch is set —
+       * one rule the hint can state in a clause, against two that a player has to discover separately.
+       */
+      let shiftErase = false;
+      const syncErasing = (): void => {
+        model.setErasing(model.eraseTool() !== shiftErase);
+      };
+
       const sendStroke = () => {
         const settlement = focus();
         const kind = model.brushKind();
@@ -364,13 +372,32 @@ export function MatchCanvas(props: { code: string | null }) {
         armZone: (kind) => {
           // Arming a brush disarms a building and vice versa: both take over the left mouse button, and
           // two tools live at once is how a click ends up doing the thing the player did not pick.
-          const next = model.brushKind() === kind ? null : kind;
+          //
+          // Picking a kind while the rubber is latched means "paint THIS" rather than "stop erasing and
+          // put the tool away", so the latch comes off and the kind stays armed. Toggling off only
+          // applies when the same kind is already armed for painting.
+          const next = model.eraseTool() ? kind : model.brushKind() === kind ? null : kind;
+          model.setEraseTool(false);
+          syncErasing();
           model.setBrushKind(next);
           if (next !== null) placement.cancel();
           brush.cancel();
           // Putting the tool away takes the cursor with it, or a white outline would be left sitting on
           // the ground with nothing holding it.
           if (next === null) activeView.setZonePreview([]);
+        },
+        toggleErase: () => {
+          const next = !model.eraseTool();
+          model.setEraseTool(next);
+          syncErasing();
+          if (next) {
+            // The rubber still needs the tool in hand. Arming a kind rather than inventing a fourth
+            // claimant on the left button: which kind is irrelevant while erasing, and it is the one
+            // the player goes back to painting when the latch comes off.
+            if (model.brushKind() === null) model.setBrushKind(PAINTABLE_ZONES[0]!);
+            placement.cancel();
+          }
+          brush.cancel();
         },
         setBrushMode: (mode) => {
           brush.setMode(mode);
@@ -390,6 +417,26 @@ export function MatchCanvas(props: { code: string | null }) {
             zoneId,
             targetId,
           });
+        },
+        buyFamily: () => {
+          const settlement = focus();
+          if (settlement) {
+            driver.submit({
+              type: "buyFamily",
+              owner: driver.localSlot,
+              settlementId: settlement.id,
+            });
+          }
+        },
+        buySettlers: () => {
+          const settlement = focus();
+          if (settlement) {
+            driver.submit({
+              type: "buySettlers",
+              owner: driver.localSlot,
+              settlementId: settlement.id,
+            });
+          }
         },
         clearZone: (id) => {
           // Erasing a zone is erasing all its cells: there is no delete-by-id command, because a whole
@@ -467,111 +514,13 @@ export function MatchCanvas(props: { code: string | null }) {
       };
 
       /**
-       * Push the settlement, the menu and the selected building into the HUD.
+       * The per-tick push of simulation state into the HUD and into the world overlays.
        *
-       * Called from the tick pump rather than from a Solid effect: the source is `GameState`, which is
-       * not reactive, so there is nothing for an effect to track. Solid drops writes that do not
-       * change a value, so recomputing every tick costs a comparison per signal.
+       * Its own module, because it is the half of this component with real rules in it — what a panel
+       * may show, and when a rebuild is worth doing — and those rules read better away from a WebGL
+       * lifecycle. `frame.ts` was split out for exactly the same reason.
        */
-      /**
-       * The last values pushed, as strings, so an unchanged settlement costs one comparison.
-       *
-       * Solid drops a write that does not change a value, but these are fresh OBJECTS every tick, so
-       * every write looks like a change and every consumer re-runs. That is not merely wasteful: it
-       * is what made the build menu unclickable, because `For` rebuilt its buttons between a real
-       * click's press and release. `Index` fixed the menu; this stops the churn reaching anything
-       * else that gets added here later.
-       */
-      let lastSettlement = "";
-      let lastOptions = "";
-      let lastZones = "";
-      let lastFamilies = "";
-      let lastFelling = "";
-      let lastZoneCells = "";
-
-      const syncEconomy = () => {
-        const settlement = focus();
-        const summary = settlement ? summariseSettlement(driver.state, settlement) : null;
-        const summaryKey = summary ? JSON.stringify(summary) : "";
-        if (summaryKey !== lastSettlement) {
-          lastSettlement = summaryKey;
-          model.setSettlement(summary);
-        }
-        const options = settlement ? buildOptions(driver.state, settlement) : [];
-        const optionsKey = JSON.stringify(options);
-        if (optionsKey !== lastOptions) {
-          lastOptions = optionsKey;
-          model.setBuildOptions(options);
-        }
-        // Zones and families, string-compared for the same reason the options are: these feed `For`
-        // lists, and handing Solid fresh objects twenty times a second would tear the rows down and
-        // rebuild them between a click's press and release.
-        const zoneList = settlement ? zoneRows(driver.state, settlement, driver.runtime) : [];
-        const zoneKey = JSON.stringify(zoneList);
-        if (zoneKey !== lastZones) {
-          lastZones = zoneKey;
-          model.setZones(zoneList);
-        }
-
-        // The ground overlay. Keyed on the CELLS rather than on the panel rows, because a zone's row
-        // changes when a worker is assigned to it and the tint does not — and rebuilding a few thousand
-        // vertices for that would be a stutter on every job change.
-        //
-        // Only this player's zones are drawn: a zone is an instruction to your own families, so showing
-        // an opponent's would be reading their plans off the ground (ADR 0021).
-        //
-        // Shown only while the zone tool is out. A permanent tint over a settlement's whole working
-        // area is clutter you cannot turn off — the zones are a thing you EDIT, so they appear when you
-        // pick up the brush and go away when you put it down. The panel still lists them either way, so
-        // nothing becomes unknowable.
-        const editing = model.brushKind() !== null;
-        let cellKey = editing ? "on" : "off";
-        const own: { kind: number; cells: readonly number[] }[] = [];
-        if (editing) {
-          for (const zone of driver.state.zones) {
-            if (zone.owner !== driver.localSlot) continue;
-            own.push({ kind: zone.kind, cells: zone.cells });
-            cellKey += `${zone.id}:${zone.kind}:${zone.cells.length}:${zone.cells[0] ?? -1},`;
-          }
-        }
-        if (cellKey !== lastZoneCells) {
-          lastZoneCells = cellKey;
-          activeView.setZones(own);
-        }
-        const familyList = settlement ? familyRows(driver.state, settlement) : [];
-        const familyKey = JSON.stringify(familyList);
-        if (familyKey !== lastFamilies) {
-          lastFamilies = familyKey;
-          model.setFamilies(familyList);
-        }
-
-        // Felled trees, keyed on the felling COUNTS rather than diffed per tree. A zone's count is the
-        // only thing that changes when a tree comes down, so this is one small string per tick against
-        // re-deriving every zone's canonical trees at 20 Hz.
-        //
-        // Every player's zones, not just the local one's: a foreign wood being cut is terrain changing,
-        // and a stump that only appeared for its owner would be the two windows disagreeing about the
-        // world. The fog decides whether it can be SEEN; the tree either exists or does not.
-        let fellingKey = "";
-        for (const zone of driver.state.zones) {
-          if (fellsTrees(zone.kind)) fellingKey += `${zone.id}:${zone.count},`;
-        }
-        if (fellingKey !== lastFelling) {
-          lastFelling = fellingKey;
-          activeView.setFelledTrees(felledTrees(driver.state, driver.runtime));
-        }
-        const selected = model.building();
-        if (selected) {
-          const next = summariseBuilding(driver.state, selected.id);
-          // Compared against what is already displayed rather than against a remembered string: the
-          // selected building changes when the player clicks a different one, and that write must get
-          // through even if the two happen to summarise identically.
-          if (!next || JSON.stringify(next) !== JSON.stringify(selected)) model.setBuilding(next);
-        }
-        // The armed building's validity depends on state as well as on the cursor — wood arriving or
-        // a family being freed can turn a red ghost green without the mouse moving.
-        placement.refresh();
-      };
+      const economy = new EconomySync({ driver, view: activeView, model, placement, focus });
 
       detachInput = attachMatchInput({
         dom,
@@ -595,10 +544,14 @@ export function MatchCanvas(props: { code: string | null }) {
           brush,
           kind: model.brushKind,
           radius: model.brushRadius,
-          setErasing: model.setErasing,
+          setShiftErase: (down) => {
+            shiftErase = down;
+            syncErasing();
+          },
           commit: sendStroke,
           disarm: () => {
             model.setBrushKind(null);
+            model.setEraseTool(false);
             model.setErasing(false);
           },
           resize: (delta) => actions.brushBy(delta),
@@ -691,7 +644,7 @@ export function MatchCanvas(props: { code: string | null }) {
         // changes left the panel claiming "holding position" about a unit that was visibly walking.
         // Solid drops writes that do not change the value.
         syncSelection();
-        syncEconomy();
+        economy.push();
 
         // `eventSerial`, not `events.length`: the log is capped at 64, so once it fills its length
         // never changes again and every later rejection would be swallowed silently.

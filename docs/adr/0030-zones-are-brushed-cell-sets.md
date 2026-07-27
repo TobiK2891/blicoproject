@@ -1,0 +1,80 @@
+# 30. A zone is a brushed cell set on a finer grid, and the simulation now needs the biome field
+
+- **Status:** Accepted
+- **Date:** 2026-07-27
+
+## Context
+
+A job needs somewhere to be done. The cheap answer is a radius around a building — one
+centre and one number, nothing to store. The expensive answer is a free-form area the
+player paints.
+
+`sim/context.ts` also carried a deliberate narrowing: the simulation was handed
+walkability and elevation but NOT the biome field, and the header said why — a narrow
+input makes it impossible for the biome pass to influence the search graph.
+
+## Decision
+
+**A zone is a set of cell indices, painted freehand.** That is what lets a wood follow the
+shape of the wood rather than the shape of a box, and it is why the snapshot run-length
+encodes the set exactly as `explored` already does — a brushed area is long runs of
+consecutive cells, so RLE is a good fit rather than a hopeful one.
+
+**Zone cells are 8 m — half a navigation cell.** The first version used the 16 m nav grid
+and it was too coarse to brush a wood with: a stroke could not follow a treeline or keep
+out of a river bend without spilling into it, so the shape a player drew and the shape they
+got were visibly different. `zones/grid.ts` is the only module that knows the subdivision.
+
+What that costs, measured rather than estimated:
+
+| | 16 m | 8 m |
+| --- | --- | --- |
+| Cells in a full 250 m zone | ~770 | ~3 070 |
+| Derived owner map, largest map | 4 MB | 16 MB |
+| Validating one brush stroke | 1.4 ms | 5.5–8.2 ms |
+
+A stroke is now the most expensive single command in the game, at about a sixth of a tick.
+4 m cells would be another 4× on all three rows, which is a memory decision rather than a
+resolution one and was deliberately not taken.
+
+**Biome and water are still sampled per NAV vertex.** A zone cell takes the values of its
+nearest one, which is correct rather than a compromise: the terrain genuinely has no detail
+below 16 m, so interpolating would invent information the heightfield does not carry. What
+the finer grid buys is the SHAPE of the selection, not finer terrain — and conflating those
+is how someone would later "improve" this by interpolating a biome.
+
+**`SimContext` now carries `biome` and `treeDensity`** (~2 MB on the largest map), because
+every zone validity rule is a statement about what ground is good for. The guard
+`sim/context.ts` documents still holds, and the distinction is worth stating: biome is
+CARRIED but never reaches `buildPathGrid`, so it still cannot influence the search graph.
+The narrowing was about one specific dependency, not about ignorance in general.
+
+**A cell belongs to at most one zone**, enforced against a derived `Int32Array` owner map
+rather than stored. The staleness check is **array identity** — `state.zones` is always
+replaced, never mutated — which detects any change to any zone including one that leaves
+the zone COUNT unchanged. A count comparison would silently miss cells added to an existing
+zone, and the symptom would be one peer allowing a paint the other refuses. That makes
+copy-on-write load-bearing rather than merely tidy.
+
+**A stroke paints what it legally can.** Unlike every other command, `paintZone` is not
+all-or-nothing: cells that are unsuitable or already zoned are skipped, and the command
+fails only when nothing at all could be painted. A stroke crossing a shoreline behaves the
+way a paint tool is expected to.
+
+**A stroke touching an existing zone of the same kind extends it**, and only ever the
+lowest-id one touched. Absorbing several would mean summing their `count`s, and since a
+felled tree is identified by its rank in the merged zone's canonical order (ADR 0028), that
+would make trees reappear and vanish across the whole merged area.
+
+## Consequences
+
+Two grids in one simulation is a real cost, and it is paid for one reason: a zone is the
+one thing a player draws freehand, and drawing is the only interaction where the raster's
+coarseness is something they can see.
+
+The two conversions are easy to get wrong in a way nothing catches. A `workCell` read on the
+nav grid puts a worker at a QUARTER of its true distance from the store — a wrong travel
+time rather than a crash, so no test fails and no type complains. It happened four times
+during the conversion and each was found by a test asserting a CONSEQUENCE (which store a
+lumberjack picks) rather than the value itself. `step/jobs/where.ts` exists to make the
+conversion available from one place.

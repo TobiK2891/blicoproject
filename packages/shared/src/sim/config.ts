@@ -170,6 +170,50 @@ export const TRANSFER_TICKS = 5 * TICK_RATE;
 export const WORK_TICKS = 30 * TICK_RATE;
 
 /**
+ * Ticks a sown field takes to ripen — 60 s.
+ *
+ * Twice a work cycle, so a single farmer working one field spends about a third of its time waiting and
+ * the field is visibly the bottleneck. That is the intended shape: two fields per farmer is the answer a
+ * player is meant to arrive at, and it only reads as an answer if one field is not enough.
+ *
+ * Ripening runs whether or not anybody is assigned. Grain in the ground grows on its own, and a field
+ * that froze the moment its farmer was reassigned would make taking a family off work destructive in a
+ * way nothing on screen explains.
+ */
+export const RIPEN_TICKS = 60 * TICK_RATE;
+
+/**
+ * Food one family eats, and how often — one every 10 minutes.
+ *
+ * Long on purpose. Upkeep is here to give food a reason to exist, not to be a clock the player watches:
+ * at ten minutes a settlement of twenty families needs two food a minute, which one forager covers with
+ * room to spare. It becomes pressure only when a player grows faster than they feed.
+ *
+ * A family that cannot be fed goes hungry and nothing else happens — no death, no work stoppage. There is
+ * nothing to lose yet, so a starvation spiral would be a punishment with no counterplay.
+ */
+export const FOOD_INTERVAL_TICKS = 10 * 60 * TICK_RATE;
+
+/**
+ * Food a bakery makes from one grain.
+ *
+ * Three, which is the whole point of the building: grain is worth more baked than eaten, so a settlement
+ * that builds a bakery feeds three times as many people from the same field. The number is a tunable; the
+ * fact that it is greater than one is the mechanic.
+ */
+export const BAKED_FOOD_PER_GRAIN = 3;
+
+/**
+ * What a new family costs.
+ *
+ * Food and wool: food because people eat, wool because they have to be clothed — and because wool
+ * otherwise has no use at all, which would make the Meadow a zone with no reason to paint it. Both are
+ * cheap enough that the real constraint is housing, which is the constraint that makes building matter.
+ */
+export const FAMILY_COST_FOOD = 5;
+export const FAMILY_COST_WOOL = 2;
+
+/**
  * Goods one family carries per trip.
  *
  * One, for the same reason `HAUL_PER_TRIP` is one: the assets carry a single sack or a single log, and

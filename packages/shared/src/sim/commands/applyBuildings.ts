@@ -100,12 +100,16 @@ export function applyFoundSettlement(
       job: JobKind.None,
       zoneId: 0,
       targetId: 0,
+      sourceId: 0,
       carrying: CARRYING_NONE,
       workCell: 0,
       travelTicks: 1,
       workPhase: WorkPhase.Idle,
       workTicks: 0,
       stall: Stall.None,
+      // Fed on arrival, so the ten-minute clock starts at the founding rather than at tick zero — a party
+      // that walked for five minutes must not arrive already hungry.
+      fedTick: state.tick,
     });
   }
   state.families = [...state.families, ...families];

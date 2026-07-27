@@ -1,0 +1,60 @@
+# 27. An employed family is a record, and its figure is an animation
+
+- **Status:** Accepted
+- **Date:** 2026-07-27
+
+## Context
+
+The economy needs people who walk to work, work, and carry something back. The obvious
+implementation is that each of them is a `Unit`: it has a position, it paths, it moves,
+it is selectable. That is what the predecessor did, and it is what makes an RTS
+population expensive — every worker is a per-tick path query, a vision source, a
+selection candidate and a row in the checksum.
+
+At the scale these rules permit — 8 players × 2 settlements × 20 families is 320
+workers — that would be 320 path queries per tick against a per-tick expansion budget
+sized for sixteen orders, and 320 vision restamps against a `stampVision` that already
+costs 0.4 ms per moving source.
+
+## Decision
+
+**A working family is a record with a phase and two timers. It is not a unit.**
+
+It has no position. Where its figure IS comes from three things already in the state:
+the two endpoints of the leg it is on, and how far through the leg `workTicks` says it
+is. So a tick with two hundred working families is two hundred integer decrements —
+measured at 0.005 ms for the field pass and 0.003 ms for upkeep at full scale, against
+a 50 ms tick.
+
+The consequences, all deliberate:
+
+| | |
+| --- | --- |
+| **No pathfinding per tick** | ONE `findPath` at assignment, which yields a DURATION rather than a route. Both endpoints are fixed for the cycle, so the query is genuinely stable — unlike `Unit.path`, whose start moves. |
+| **No vision** | A settled player therefore has NO moving vision sources at all: the settler party is consumed by the founding, and workers are not units. That is what makes a 500 m settlement vision disc affordable — it is stamped once and then skipped. |
+| **Not clickable** | A family is addressed through its settlement's panel, which is where its job is set anyway. Picking 320 figures would also mean 320 hit volumes. |
+| **The figure is a rendering concern** | `match/workers.ts` re-derives the walked route from the stored endpoints and interpolates along it. Client-side, cached per family and direction, thrown away when the assignment changes. |
+
+**One figure per family, where a settler party draws three.** A party is fifteen figures
+because everybody is travelling; a working family sends one person out and the rest are
+at home. That reading happens to be the measured choice too: at the ten skinned draw
+calls a figure costs (`characterLayer.ts`), three per family would put a two-settlement
+player at ~1 200 draws, which is the same order as the entire banded terrain.
+
+## Consequences
+
+The route the client draws is **not** stored and not checksummed, so a peer that
+re-derived it slightly differently would draw a figure walking a marginally different
+line and nothing would desync. That is the right failure mode, and it is why the route
+may be re-derived with a full `findPath` on the client while the simulation keeps only
+`travelTicks`.
+
+A family therefore cannot be ordered to move. Relocating one is `relocateFamily`, which
+changes where it lives, not where it is standing. If a later scope needs a worker that
+can be individually commanded — a soldier — that worker is a `Unit` and pays a unit's
+costs; this ADR is about the ones that do not need to be.
+
+The honest gap: a family's figure is drawn at its interpolated position with no
+collision or separation, so two families walking the same route overlap. Units get
+`separateUnits`; figures deliberately do not, because separation is simulation state and
+these positions are not.

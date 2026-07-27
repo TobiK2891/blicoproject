@@ -48,6 +48,12 @@ export interface SettlementView {
   sites: number;
   /** Why the Camp cannot be upgraded yet, as a reject-reason key, or null. */
   upgradeProblem: string | null;
+  /** Why no family can be raised, or null. */
+  familyProblem: string | null;
+  /** Why no settler party can be sent out, or null. */
+  settlersProblem: string | null;
+  /** Families overdue a meal. A warning and nothing else — nobody starves in this scope. */
+  hungry: number;
 }
 
 /** One entry in the build menu. */
@@ -94,8 +100,24 @@ export interface ZoneRowView {
   count: number;
   /** Trees still standing, for a felling zone only — null for every other kind. */
   treesLeft: number | null;
+  /** `FieldStage` for a field, null for every other kind. */
+  stage: number | null;
   /** Families assigned to it. */
   workers: number;
+}
+
+/**
+ * A building a family can work AT, for the two jobs that need one instead of a zone.
+ *
+ * Offered next to the zones in one list, because the question is the same — where should this family work
+ * — and the job follows from the answer rather than being chosen first.
+ */
+export interface WorkplaceView {
+  id: number;
+  /** i18n key suffix of the building kind, e.g. `bakery`. */
+  key: string;
+  /** The job working here implies: Transporter for a store, Baker for a bakery. */
+  job: number;
 }
 
 /** One family's row: what it does and why it is stuck. */
@@ -111,6 +133,8 @@ export interface FamilyRowView {
   stallKey: string;
   /** i18n key suffix of the building it lives in, or null. */
   homeKey: string | null;
+  /** Overdue a meal. */
+  hungry: boolean;
 }
 
 export interface HudModel {
@@ -168,13 +192,25 @@ export interface HudModel {
   /** Its families, one row each. */
   families: Accessor<FamilyRowView[]>;
   setFamilies: Setter<FamilyRowView[]>;
+  /** Buildings a family can be sent to work at — stores to empty, and bakeries. */
+  workplaces: Accessor<WorkplaceView[]>;
+  setWorkplaces: Setter<WorkplaceView[]>;
   /** Which zone kind the brush is armed with, or null. */
   brushKind: Accessor<number | null>;
   setBrushKind: Setter<number | null>;
   /** Brush radius in CELLS — the grid the player is painting on. */
   brushRadius: Accessor<number>;
   setBrushRadius: Setter<number>;
-  /** True while the brush rubs out instead of painting. */
+  /**
+   * The rubber, latched on.
+   *
+   * Separate from `erasing` because the two answer different questions: this is the TOOL the player
+   * picked, `erasing` is what the next stroke will do — and shift inverts the one to get the other. A
+   * single flag would make the panel's highlight flicker with the shift key.
+   */
+  eraseTool: Accessor<boolean>;
+  setEraseTool: Setter<boolean>;
+  /** What the next stroke will actually do: `eraseTool` inverted by shift. */
   erasing: Accessor<boolean>;
   setErasing: Setter<boolean>;
   /** How a stroke turns into cells. */
@@ -205,10 +241,12 @@ export function createHudModel(): HudModel {
   const [building, setBuilding] = createSignal<BuildingPanelView | null>(null);
   const [zones, setZones] = createSignal<ZoneRowView[]>([]);
   const [families, setFamilies] = createSignal<FamilyRowView[]>([]);
+  const [workplaces, setWorkplaces] = createSignal<WorkplaceView[]>([]);
   const [brushKind, setBrushKind] = createSignal<number | null>(null);
   // Two cells across to start: wide enough that a stroke is not pixel work, narrow enough to trace a
   // shoreline.
   const [brushRadius, setBrushRadius] = createSignal(2);
+  const [eraseTool, setEraseTool] = createSignal(false);
   const [erasing, setErasing] = createSignal(false);
   // Rectangle by default: "this patch of wood" is the common case, and a freehand brush needs a dozen
   // careful passes to express it.
@@ -220,10 +258,14 @@ export function createHudModel(): HudModel {
     setZones,
     families,
     setFamilies,
+    workplaces,
+    setWorkplaces,
     brushKind,
     setBrushKind,
     brushRadius,
     setBrushRadius,
+    eraseTool,
+    setEraseTool,
     erasing,
     setErasing,
     brushMode,
@@ -283,10 +325,22 @@ export interface HudActions {
   armZone: (kind: number) => void;
   /** Freehand disc, or press-and-drag rectangle. */
   setBrushMode: (mode: BrushMode) => void;
+  /**
+   * Latch the rubber on or off.
+   *
+   * A tool of its own rather than only the shift modifier, because taking a bite out of a zone is a
+   * thing a player DOES, and a feature reachable only by holding a key while dragging is a feature
+   * nobody finds. Shift still inverts whichever way the latch is set.
+   */
+  toggleErase: () => void;
   /** Step the brush radius by `delta` cells. */
   brushBy: (delta: number) => void;
   /** Give a family a job. `zoneId` for the jobs that need ground, `targetId` for a transporter. */
   setJob: (familyId: number, job: number, zoneId: number, targetId: number) => void;
   /** Rub out a whole zone, by erasing every cell it holds. */
   clearZone: (id: number) => void;
+  /** Raise a family: food, wool and a free roof. */
+  buyFamily: () => void;
+  /** Send out a settler party: five idle families and the supplies they carry. */
+  buySettlers: () => void;
 }

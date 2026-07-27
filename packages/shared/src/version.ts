@@ -36,12 +36,17 @@ export const TRANSPORT_VERSION = 1;
  * 7 — gathering jobs: a family works a zone, fells a tree, and fills a store.
  * 8 — zone cells subdivided to 8 m, and a move order that ends where it was aimed rather than at
  *     the centre of the 32 m node containing it.
+ * 9 — the economy's second half: a two-stage field that ripens on its own clock, a shepherd, a
+ *     staffed bakery, per-family food upkeep, and families and settler parties that can be bought.
+ *     Three fields joined the state (`Zone.stage`, `Zone.stageTicks`, `Family.fedTick`) and one was
+ *     split out of another: a transporter's `sourceId` used to share `targetId`, which cost it a
+ *     wasted loaded leg and a spurious stall every cycle.
  *
  * Each bump was forced by `determinism.test.ts` refusing its committed golden digest, which
  * is the only thing in the codebase that enforces ADR 0012's rule that this number must move
  * when behaviour does.
  */
-export const SIM_VERSION = 8;
+export const SIM_VERSION = 9;
 
 /**
  * Map recipe and bake format compatibility. Gates whether a stored map can be

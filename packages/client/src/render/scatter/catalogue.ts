@@ -110,3 +110,14 @@ export function variantOf(kind: ScatterKind, index: number): VariantDef {
   const list = CATALOGUE[kind].variants;
   return list[index % list.length]!;
 }
+
+/**
+ * How many models a kind has.
+ *
+ * Exported so a caller that GROUPS by variant can fold its indices into the real range first. `variantOf`
+ * takes the modulo itself, which is safe for a lookup and wrong for a key: grouping on unfolded indices
+ * would make one `InstancedMesh` per instance.
+ */
+export function variantCount(kind: ScatterKind): number {
+  return CATALOGUE[kind].variants.length;
+}

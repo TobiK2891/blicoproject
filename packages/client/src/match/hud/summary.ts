@@ -11,7 +11,12 @@ import {
   isCore,
   upgradeProblem,
   fellsTrees,
+  growsCrop,
   treesLeft,
+  familyProblem,
+  settlersProblem,
+  hungryCount,
+  isHungry,
   JobKind,
   JOB_KEYS,
   STALL_KEYS,
@@ -26,6 +31,7 @@ import type {
   BuildingPanelView,
   FamilyRowView,
   SettlementView,
+  WorkplaceView,
   ZoneRowView,
 } from "./model";
 
@@ -48,6 +54,7 @@ export function focusSettlement(state: GameState, slot: number): Settlement | nu
 }
 
 export function summariseSettlement(state: GameState, settlement: Settlement): SettlementView {
+  const player = state.players.find((entry) => entry.slot === settlement.owner);
   const stock = [0, 0, 0, 0];
   let held = 0;
   let capacity = 0;
@@ -96,6 +103,11 @@ export function summariseSettlement(state: GameState, settlement: Settlement): S
     idle,
     sites,
     upgradeProblem: upgradeProblem(state, settlement),
+    // Every "why is this disabled" answer comes from the simulation's own predicate, so a button cannot
+    // offer something the command would refuse — the arrangement `affordProblem` already has.
+    familyProblem: familyProblem(state, settlement),
+    settlersProblem: player ? settlersProblem(state, player, settlement) : "no-such-unit",
+    hungry: hungryCount(state, settlement.id),
   };
 }
 
@@ -131,6 +143,35 @@ export function summariseBuilding(state: GameState, id: number): BuildingPanelVi
 }
 
 /**
+ * The buildings a family can be given work AT, rather than on ground.
+ *
+ * Two jobs need one: a Transporter empties a shed, and a Baker works in a bakery. Both are named through
+ * a BUILDING the same way every other job is named through a zone, so the family panel has one uniform
+ * question — "where should this family work?" — with two kinds of answer.
+ *
+ * ## The gap this closes
+ *
+ * The picker used to list zones only, which made the Transporter job unreachable from the UI entirely: it
+ * existed in the simulation, was tested, and had no control anywhere. Nothing failed, so nothing said so.
+ *
+ * The core is excluded as a transporter source: emptying the settlement's own store into itself is the one
+ * assignment that is guaranteed to do nothing.
+ */
+export function workplaceRows(state: GameState, settlement: Settlement): WorkplaceView[] {
+  const out: WorkplaceView[] = [];
+  for (const building of state.buildings) {
+    if (building.settlementId !== settlement.id || building.built !== 1) continue;
+    if (building.kind === BuildingKind.Bakery) {
+      out.push({ id: building.id, key: BUILDING_KEYS[building.kind]!, job: JobKind.Baker });
+      continue;
+    }
+    if (isCore(building.kind) || CAPACITY[building.kind] <= 0) continue;
+    out.push({ id: building.id, key: BUILDING_KEYS[building.kind]!, job: JobKind.Transporter });
+  }
+  return out;
+}
+
+/**
  * The settlement's zones, in id order.
  *
  * `treesLeft` is only asked of a felling zone, because it is the only kind whose work runs out — and
@@ -156,6 +197,9 @@ export function zoneRows(
       treesLeft: fellsTrees(zone.kind)
         ? treesLeft(runtime.ctx, runtime.trees, zone.cells, zone.count)
         : null,
+      // The crop, for a field only. `null` rather than the raw stage for every other kind, so the panel
+      // shows a growing state where there is one and says nothing where there is not.
+      stage: growsCrop(zone.kind) ? zone.stage : null,
       workers,
     });
   }
@@ -181,6 +225,7 @@ export function familyRows(state: GameState, settlement: Settlement): FamilyRowV
       building: family.siteId !== 0,
       stallKey: STALL_KEYS[family.stall]!,
       homeKey: home ? BUILDING_KEYS[home.kind]! : null,
+      hungry: isHungry(family, state.tick),
     });
   }
   return rows;
