@@ -104,6 +104,14 @@ export interface ZoneRowView {
   stage: number | null;
   /** Families assigned to it. */
   workers: number;
+  /**
+   * Families it can hold, or -1 for no limit.
+   *
+   * Foraging and fishing are capped by AREA (`CELLS_PER_WORKER`); the other four kinds are not. -1 rather
+   * than `Infinity` because the sync fingerprints these rows with `JSON.stringify`, which turns `Infinity`
+   * into `null` and would make every tick look like a change.
+   */
+  workerCap: number;
 }
 
 /**

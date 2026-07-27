@@ -313,6 +313,7 @@ export const de: Dictionary = {
       "wrong-workplace": "Das ist keine Bäckerei",
       "not-enough-food": "Nicht genug Nahrung im Lagerhaus oder im Lager",
       "not-enough-wool": "Nicht genug Wolle",
+      "zone-crowded": "Diese Zone ist zu klein für einen weiteren Arbeiter — mach sie größer",
     },
     pause: {
       title: "Pausiert",
@@ -390,6 +391,7 @@ export const de: Dictionary = {
       stage1: "Gesät und wächst",
       stage2: "Reif — kann geerntet werden",
       workers: "{count} bei der Arbeit",
+      workersOf: "{workers} von {cap} bei der Arbeit",
       empty: "Noch keine Zonen — mal eine, damit eine Familie etwas zu tun hat",
       foraging: "Sammeln",
       deforestation: "Holzschlag",
@@ -433,6 +435,7 @@ export const de: Dictionary = {
       ripening: "Wartet, bis der Acker reif ist",
       noGrain: "Kein Getreide zum Backen",
       noWorkplace: "Ihre Bäckerei ist weg",
+      noSpace: "Jedes Feld ist bepflanzt",
     },
 
     keys: {

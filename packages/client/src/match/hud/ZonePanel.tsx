@@ -133,8 +133,19 @@ export function ZonePanel(props: { model: HudModel; actions: HudActions }) {
                 <li class="hud-zone-row">
                   <span class="hud-zone-name">{kindLabel(row.kind)}</span>
                   <span class="hud-dim hud-zone-detail">{rowDetail(row)}</span>
-                  <span class="hud-dim hud-zone-workers">
-                    {t("match.zone.workers", { count: row.workers })}
+                  {/* Workers against the cap, for the two kinds that have one. Highlighted when full,
+                      because that is the state in which the family panel refuses to add another and the
+                      reason is not otherwise on screen — and the cap is a function of AREA, so the fix is
+                      to paint more ground. */}
+                  <span
+                    class="hud-dim hud-zone-workers"
+                    classList={{
+                      "hud-warn-text": row.workerCap >= 0 && row.workers >= row.workerCap,
+                    }}
+                  >
+                    {row.workerCap < 0
+                      ? t("match.zone.workers", { count: row.workers })
+                      : t("match.zone.workersOf", { workers: row.workers, cap: row.workerCap })}
                   </span>
                   <button
                     type="button"

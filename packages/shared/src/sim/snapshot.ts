@@ -248,6 +248,13 @@ export interface Snapshot {
   buildings: SnapshotBuilding[];
   families: SnapshotFamily[];
   zones: SnapshotZone[];
+  /**
+   * Planted cells, run-length encoded exactly as a zone's are.
+   *
+   * A plantation is contiguous — a forester fills the cell nearest the settlement each cycle — so the runs
+   * are long and the encoding earns its keep for the same reason it does on `explored`.
+   */
+  planted: number[];
 }
 
 /** Run-length encode an ascending, distinct cell list. */
@@ -378,6 +385,7 @@ export function toSnapshot(state: GameState): Snapshot {
       z.stage,
       z.stageTicks,
     ]),
+    planted: encodeCells(state.planted),
     units: state.units.map((u) => {
       const p: number[] = [];
       for (const point of u.path) {
@@ -512,6 +520,7 @@ export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameSta
     buildings,
     families,
     zones,
+    planted: decodeCells(snapshot.planted, size),
     nextUnitId: snapshot.nextUnitId,
     nextSettlementId: snapshot.nextSettlementId,
     nextBuildingId: snapshot.nextBuildingId,
@@ -548,6 +557,7 @@ export const SNAPSHOT_KEYS = {
     "nextZoneId",
     "pause",
     "phase",
+    "planted",
     "players",
     "seed",
     "settlements",

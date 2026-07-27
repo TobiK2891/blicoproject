@@ -78,6 +78,19 @@ export const MAX_STOCK_PER_BUILDING = 4096;
  */
 export const MAX_ZONE_CELLS = 4096;
 
+/**
+ * Cells in the whole match that may hold a planted tree.
+ *
+ * One per cell, and a forester plants one per work cycle — about forty an hour — so this is not a limit a
+ * player can reach by playing: sixteen settlements with a forester each would need days. It is here because
+ * `state.planted` crosses a trust boundary and drives an allocation on the way in, which is the same reason
+ * every other array on the wire is bounded.
+ *
+ * Sized as the cells of one full zone times the zone cap, which is the most ground that could ever be
+ * planted at once.
+ */
+export const MAX_PLANTED_CELLS = MAX_ZONE_CELLS * 16;
+
 /** Zones one settlement may hold, across every kind. */
 export const MAX_ZONES_PER_SETTLEMENT = 12;
 

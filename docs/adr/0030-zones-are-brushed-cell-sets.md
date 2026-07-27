@@ -66,6 +66,21 @@ lowest-id one touched. Absorbing several would mean summing their `count`s, and 
 felled tree is identified by its rank in the merged zone's canonical order (ADR 0028), that
 would make trees reappear and vanish across the whole merged area.
 
+**A gathering zone holds one worker per fixed area** — a forager per 100 cells, a fisher per
+50 (`CELLS_PER_WORKER`). Foraging and fishing draw on a stock the ground replenishes and the
+simulation does not model, so without a limit the optimal play is one small zone with twenty
+families in it. The cap makes AREA the input: more food means more ground, which means
+brushing more of the map and defending it.
+
+The other four kinds need no cap because they already have one — felling and planting are
+bounded by the trees actually there, and a field by its own ripening clock. A pasture is
+unbounded and left so deliberately, because wool buys families and a second limit on
+population growth would compound with the housing one.
+
+It is a **floor**, not a rounded-up minimum: "one per 100 cells" is a density, and a 99-cell
+zone that supported one worker would break it. So a foraging zone smaller than an 80 m square
+supports nobody, which the panel says out loud so it reads as a rule rather than a bug.
+
 ## Consequences
 
 Two grids in one simulation is a real cost, and it is paid for one reason: a zone is the

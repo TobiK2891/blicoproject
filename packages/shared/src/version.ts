@@ -41,12 +41,16 @@ export const TRANSPORT_VERSION = 1;
  *     Three fields joined the state (`Zone.stage`, `Zone.stageTicks`, `Family.fedTick`) and one was
  *     split out of another: a transporter's `sourceId` used to share `targetId`, which cost it a
  *     wasted loaded leg and a spurious stall every cycle.
+ * 10 — wood becomes renewable. A planted tree is a cell in the new `state.planted` rather than a counter
+ *     on its nursery, so it belongs to the LAND: it survives the zone being erased, a felling zone can
+ *     take it, and `treeWithin` sees it. Gathering zones also gained a worker cap per unit area, and the
+ *     raising of a building became three even thirds instead of four uneven quarters.
  *
  * Each bump was forced by `determinism.test.ts` refusing its committed golden digest, which
  * is the only thing in the codebase that enforces ADR 0012's rule that this number must move
  * when behaviour does.
  */
-export const SIM_VERSION = 9;
+export const SIM_VERSION = 10;
 
 /**
  * Map recipe and bake format compatibility. Gates whether a stored map can be

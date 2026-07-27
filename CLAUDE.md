@@ -62,16 +62,20 @@ play-test; tokens are kept per tab in `sessionStorage` precisely so that works.
     `visibleTo` as a required field. (ADR 0021) That pass is `FogMask.writeMinimapPixel` —
     the ONE place a minimap pixel is decided. Any new minimap overlay goes through it, or
     the property stops being structural.
-13. **A good exists in exactly one place: `Building.stock`.** There is no resource pool;
+13. **Almost nothing per-tree is stored.** A felled natural tree is one counter on its zone;
+    a PLANTED tree is one cell in `state.planted`, which is the only per-tree state there is —
+    and it has to be, because where a forester has been is path-dependent. Positions, sizes and
+    models stay derived. (ADR 0028)
+14. **A good exists in exactly one place: `Building.stock`.** There is no resource pool;
     a settlement's totals are a sum, computed when asked. Wood is spendable from any store,
     food is edible only from a Warehouse or the core — and that asymmetry is what the
     Transporter job exists for. (ADR 0031)
-14. **Two grids, and the conversion lives in one module.** Navigation is 16 m; zones are
+15. **Two grids, and the conversion lives in one module.** Navigation is 16 m; zones are
     8 m (`sim/zones/grid.ts`). Reading a `workCell` on the nav grid puts a worker at a
     quarter of its true distance — a wrong number, not a crash, so nothing reports it.
     Ground is still sampled per nav vertex; the finer grid buys the SHAPE of a selection,
     never finer terrain. (ADR 0030)
-15. **Workers are not units.** An employed family is a record with a phase and two timers:
+16. **Workers are not units.** An employed family is a record with a phase and two timers:
     no position, no vision, no per-tick path query, not clickable. Its figure is an
     animation the client interpolates along a route it re-derives. (ADR 0027)
 
@@ -137,8 +141,9 @@ it passes.
 - ✅ Zones — six kinds on an 8 m grid, brushed freehand or by rectangle, erasable in part,
   with a derived owner map and canonical trees
 - ✅ Jobs — Forager, Fisher, Lumberjack, Forester, Farmer (two-stage field), Shepherd,
-  Transporter, Baker, and the implicit Builder
+  Transporter, Baker, and the implicit Builder. Gathering is capped by zone area; a forester's
+  trees are world state, so wood is renewable
 - ✅ Growth — per-family food upkeep, `buyFamily`, `buySettlers`, the centre upgrade
 - ⬜ Combat and victory conditions
 
-731 tests. Known gaps are listed at the end of `docs/ARCHITECTURE.md`.
+750 tests. Known gaps are listed at the end of `docs/ARCHITECTURE.md`.

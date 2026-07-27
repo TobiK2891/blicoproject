@@ -278,11 +278,20 @@ kinds, six kinds of work zone, nine jobs.
   timers — no position, no vision, no per-tick path query. Its figure is an animation the
   client interpolates along a route it re-derives from the two stored endpoints.
   ([ADR 0027](adr/0027-workers-are-not-units.md))
-- **A felled tree is gone without being stored.** A tree's identity is `(chunk, index)` in
-  the generator's own output, and a zone keeps one integer: the trees gone are the first `n`
-  in canonical order. This is what forced the scatter LOD to become an index stride rather
-  than a wider spacing.
+- **A felled tree is gone without being stored.** A natural tree's identity is
+  `(chunk, index)` in the generator's own output, and a zone keeps one integer: the trees gone
+  are the first `n` in canonical order. This is what forced the scatter LOD to become an index
+  stride rather than a wider spacing.
   ([ADR 0028](adr/0028-trees-stay-derived-felling-is-a-counter.md))
+- **Wood is renewable, and a planted tree belongs to the land.** A forester's tree is a cell
+  in `state.planted`, not a counter on its nursery — so it survives the zone being erased, a
+  felling zone painted over the same ground can take it, and `treeWithin` sees it, which makes
+  planted ground legal to forage and illegal to plough. Felling eats the natural trees first
+  and then the plantation.
+- **Gathering is capped by area**: one forager per 100 zone cells, one fisher per 50. Foraging
+  and fishing draw on a stock nothing models, so the cap is what makes more food mean more
+  ground rather than more families in one place.
+  ([ADR 0030](adr/0030-zones-are-brushed-cell-sets.md))
 - **Buildings take the ground as they find it.** A settlement's pad remains the only runtime
   elevation change, and every rule tests the circle enclosing the footprint — so rotation
   provably cannot change an outcome and `shared/sim` needs no trigonometry.
@@ -342,11 +351,12 @@ Things deliberately left unfinished, so nobody has to rediscover them:
   per-player pad cap and one pad per tick, so it is spread rather than summed — but it
   is not free. ([ADR 0026](adr/0026-a-pad-relabels-navigation.md))
 - **Nothing reclaims a pad.** There is no demolition, so `padCount` only rises.
-- **Reforestation does not yet make wood renewable.** A nursery plants visible saplings and
-  counts them, but a sapling is not a canonical tree: `treeWithin` cannot see it and a felling
-  zone cannot consume it. Closing the loop needs an identity space a felling zone can draw
-  from, and zones cannot overlap, so the design is genuinely open rather than merely
-  unimplemented. ([ADR 0028](adr/0028-trees-stay-derived-felling-is-a-counter.md))
+- **A plantation cannot be denser than 8 m.** One planted tree per zone cell is the only
+  density control there is; a player who wants more trees paints more ground. Natural forest
+  reaches ~13 m spacing, so a plantation is deliberately the denser of the two.
+  ([ADR 0028](adr/0028-trees-stay-derived-felling-is-a-counter.md))
+- **A planted tree never grows.** Its size is drawn once from its cell, because a size that
+  changed with time would need an age per tree — the per-tree state the whole design avoids.
 - **A brush stroke is the most expensive command in the game**, at 5.5–8.2 ms — about a sixth
   of a tick, and four times what it cost on the 16 m grid. It is bounded and it is measured;
   it is also the number to watch if the zone grid is ever subdivided again.

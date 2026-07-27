@@ -153,6 +153,18 @@ export interface GameState {
   families: Family[];
   /** Ascending by id. Brushed work areas — see `Zone`. */
   zones: Zone[];
+  /**
+   * Zone cells holding a planted tree, ascending and unique.
+   *
+   * The one thing about individual trees that IS stored, and it has to be: where a forester has been is
+   * path-dependent over the whole match, exactly like `explored`. What stays derived is every sapling's
+   * position, rotation and size, which are pure functions of `(seed, cell)`.
+   *
+   * A cell rather than a zone id is what makes wood renewable: the trees belong to the LAND, so they
+   * survive their nursery being erased and a felling zone painted over the same ground can take them.
+   * See `zones/planting.ts` for the design this replaced and why it could not close that loop.
+   */
+  planted: number[];
   nextUnitId: number;
   nextSettlementId: number;
   nextBuildingId: number;
@@ -346,7 +358,14 @@ export interface Zone {
   kind: ZoneKindId;
   /** Navigation cell indices, ascending and unique. */
   cells: readonly number[];
-  /** Trees felled (Deforestation) or planted (Reforestation). Zero for every other kind. */
+  /**
+   * NATURAL trees this zone has felled. Zero for every other kind, including Reforestation.
+   *
+   * It used to mean "felled or planted" — planting no longer touches it, because a planted tree is a cell
+   * in `state.planted` and how many a nursery holds is therefore derived from that. A felled PLANTED tree
+   * is not counted here either: it is removed from the list, because that list is state and a removed tree
+   * is simply gone.
+   */
   count: number;
   /**
    * What is growing here — `FieldStage`. Agriculture only; zero for every other kind.

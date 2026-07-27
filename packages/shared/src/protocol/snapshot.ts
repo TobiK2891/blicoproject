@@ -21,6 +21,7 @@ import {
   MAX_SETTLEMENTS_PER_MATCH,
   MAX_STOCK_PER_BUILDING,
   MAX_TIMER_TICKS,
+  MAX_PLANTED_CELLS,
   MAX_ZONE_CELLS,
   MAX_ZONE_COUNT,
   MAX_ZONES_PER_MATCH,
@@ -41,7 +42,7 @@ const ZONE_KIND_MAX = 5;
 /** Highest job, work phase and stall reason the wire admits. Same rule, same test. */
 const JOB_MAX = 10;
 const WORK_PHASE_MAX = 4;
-const STALL_MAX = 9;
+const STALL_MAX = 10;
 
 /** Highest `FieldStage`. Same rule, same test. */
 const FIELD_STAGE_MAX = 2;
@@ -225,6 +226,14 @@ export const SnapshotSchema = z.object({
   /** Eight players × sixteen settlements × forty huts is the ceiling the rules themselves impose. */
   families: z.array(SnapshotFamilySchema).max(MAX_FAMILIES_PER_MATCH),
   zones: z.array(SnapshotZoneSchema).max(MAX_ZONES_PER_MATCH),
+  /**
+   * Planted cells as `[start, length, …]`.
+   *
+   * Bounded at twice `MAX_PLANTED_CELLS`, because the pathological case — every planted cell isolated — is
+   * one two-number run each. `decodeCells` clamps every run to the raster and deduplicates, so this bound
+   * is about allocation and the decoder is about meaning; both are needed.
+   */
+  planted: z.array(z.number().int().nonnegative().max(MAX_ZONE_INDEX)).max(MAX_PLANTED_CELLS * 2),
 });
 
 export type WireSnapshot = z.infer<typeof SnapshotSchema>;

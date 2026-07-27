@@ -274,16 +274,35 @@ describe("hauling and building", () => {
     expect(current.families.every((f) => f.siteId === 0)).toBe(true);
   });
 
-  it("walks through all five construction states in order", () => {
+  it("walks through all five construction states in order, and holds the three middle ones evenly", () => {
     const { runtime, state } = settled();
     let current = run(state, runtime, [place(near(state, CLEAR).x, near(state, CLEAR).z)]);
     const seen: string[] = [];
+    const held = new Map<string, number>();
     for (let k = 0; k < 6000 && site(current)!.built === 0; k++) {
       const stage = buildStateOf(site(current)!);
       if (seen.at(-1) !== stage) seen.push(stage);
+      held.set(stage, (held.get(stage) ?? 0) + 1);
       current = run(current, runtime);
     }
-    expect(seen).toEqual(["foundation", "stage1", "stage2", "stage3", "finished"]);
+    // Four states while it is going up; `finished` arrives with `built`, which is what ends the loop.
+    expect(seen).toEqual(["foundation", "stage1", "stage2", "stage3"]);
+    expect(buildStateOf(site(current)!)).toBe("finished");
+
+    // The three raising states hold for equal thirds. This is the assertion the old split failed: it
+    // divided the build into four and then clamped, so `stage1` lasted twice as long as the others and
+    // `finished` flashed for a single tick before `built` took over — one long step, two short ones and a
+    // flicker, where a player should see three even ones.
+    const third = BUILD_TICKS / 3;
+    expect(held.get("stage1")).toBe(third);
+    expect(held.get("stage2")).toBe(third);
+    // A third plus ONE, and the extra tick is worth naming rather than smoothing over: `progress` is
+    // clamped at `BUILD_TICKS` by the site's own loop, while `built` is set by the family's phase timer
+    // expiring — which happens on the following tick. So there is exactly one tick where the building is
+    // fully progressed and not yet finished. Invisible at 20 Hz, and asserted so that a future change to
+    // either clock shows up here as a number rather than as a drifting animation.
+    expect(held.get("stage3")).toBe(third + 1);
+    expect(held.get("finished")).toBeUndefined();
   });
 
   it("reports the finished building once", () => {

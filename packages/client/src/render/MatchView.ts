@@ -208,7 +208,9 @@ export class MatchView {
           z: tree.z,
           rotation: tree.rotation,
           scale: tree.scale,
-          variant: tree.index % variants,
+          // From the CELL, so a sapling keeps the same model for as long as it stands — the cell is its
+          // identity now, where it used to be an ordinal into a list that could change length.
+          variant: tree.cell % variants,
         })),
       );
     }

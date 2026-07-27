@@ -334,6 +334,7 @@ export const en = {
       "wrong-workplace": "That is not a bakery",
       "not-enough-food": "Not enough food in the warehouse or the camp",
       "not-enough-wool": "Not enough wool",
+      "zone-crowded": "That zone is too small for another worker — make it bigger",
     },
     pause: {
       title: "Paused",
@@ -412,6 +413,7 @@ export const en = {
       stage1: "Sown and growing",
       stage2: "Ripe — ready to reap",
       workers: "{count} working",
+      workersOf: "{workers} of {cap} working",
       empty: "No zones yet — paint one to give a family somewhere to work",
       foraging: "Foraging",
       deforestation: "Felling",
@@ -455,6 +457,7 @@ export const en = {
       ripening: "Waiting for the field to ripen",
       noGrain: "No grain to bake with",
       noWorkplace: "Its bakery is gone",
+      noSpace: "Every cell is planted",
     },
 
     keys: {

@@ -30,6 +30,7 @@
  */
 
 import {
+  COST_WOOD,
   findPath,
   pathBudgetFor,
   snapToWalkable,
@@ -162,18 +163,32 @@ export class WorkerFigures {
     const site = buildingById(deps.state, family.siteId);
     if (!site) return null;
     const store = buildingById(deps.state, site.sourceId);
+    // No store — demolished under the site — collapses every leg to the site, which matches the
+    // simulation collapsing its durations to the minimum. The figure then stands still rather than
+    // shuttling to a building that is not there.
     const from = store ?? site;
+    // The FIRST trip starts at the family's own door, every later one at the site it just left. Without
+    // this the figure popped to the site the instant a foundation was placed and walked back from a
+    // building it had never been to.
+    const home = buildingById(deps.state, family.homeId) ?? site;
+    const firstTrip = site.owed >= woodCostOf(site.kind);
+    const outbound = firstTrip ? home : site;
 
     switch (family.phase) {
       case BuildPhase.ToSource:
-        return this.walk(deps, family, from, site, true, "Inhabitant");
+        // TOWARDS the store, which is the direction the phase is named for. This was drawn store → site,
+        // so the figure walked the loaded leg twice and never once walked back — which read as it
+        // teleporting to the store between trips.
+        return this.walk(deps, family, outbound, from, true, "Inhabitant");
       case BuildPhase.Loading:
         return { ...at(from, index), yaw: 0, role: "Inhabitant", activity: "work" };
       case BuildPhase.ToSite:
         // Loaded, so the log rides a shoulder — the one authored posture that shows it.
         return this.walk(deps, family, from, site, false, "LumberjackTransporter");
       case BuildPhase.Unloading:
-        return { ...at(site, index), yaw: 0, role: "LumberjackTransporter", activity: "work" };
+        // Putting the log DOWN, so back to the unencumbered figure. Carrying it through the unload is
+        // what made a delivery look like a pause rather than a hand-over.
+        return { ...at(site, index), yaw: 0, role: "Inhabitant", activity: "work" };
       case BuildPhase.Building:
         // Standing at the site playing its working clip for the whole minute it takes to go up.
         return { ...at(site, index), yaw: 0, role: "Inhabitant", activity: "work" };
@@ -395,6 +410,17 @@ function at(building: { x: number; z: number }, index: number): { x: number; z: 
     x: building.x + Math.cos(angle) * IDLE_RING_M,
     z: building.z + Math.sin(angle) * IDLE_RING_M,
   };
+}
+
+/**
+ * What a kind's construction costs, for telling the first haul from the later ones.
+ *
+ * `owed` counts TRIPS still to make, so it equals the full cost exactly while nothing has arrived yet.
+ * Read from the simulation's own table rather than remembered, so a price change cannot leave the
+ * animation reasoning about a number that no longer applies.
+ */
+function woodCostOf(kind: number): number {
+  return COST_WOOD[kind as keyof typeof COST_WOOD] ?? 0;
 }
 
 function buildingById(state: GameState, id: number): Building | null {

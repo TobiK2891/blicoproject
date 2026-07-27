@@ -124,6 +124,52 @@ export function pickWorkCell(ctx: SimContext, zone: Zone, toX: number, toZ: numb
 }
 
 /**
+ * The cell of `zone` a forester should plant next, or -1 when every cell is taken.
+ *
+ * The nearest cell that has NO tree in it yet, so a plantation grows outward from the side closest to the
+ * settlement — which is both what a person would do and deterministic, where hashing a free cell would
+ * need an ordinal into a list whose length changes.
+ *
+ * Re-asked every cycle, unlike `pickWorkCell`, because the answer moves: the cell planted last cycle is no
+ * longer free. That is the one job whose work cell is not fixed at assignment.
+ */
+export function pickPlantingCell(
+  ctx: SimContext,
+  zone: Zone,
+  planted: ReadonlySet<number>,
+  toX: number,
+  toZ: number,
+): number {
+  const span = zoneSize(ctx);
+  const step = zoneCellSize(ctx);
+  let best = -1;
+  let bestDistance = 0;
+  for (const cell of zone.cells) {
+    if (planted.has(cell)) continue;
+    const i = cell % span;
+    const j = (cell - i) / span;
+    const dx = i * step - toX;
+    const dz = j * step - toZ;
+    const distance = dx * dx + dz * dz;
+    if (best >= 0 && distance >= bestDistance) continue;
+    best = cell;
+    bestDistance = distance;
+  }
+  return best;
+}
+
+/** Families already working a zone, not counting `exceptId`. */
+export function workersOnZone(state: GameState, zoneId: number, exceptId: number): number {
+  let count = 0;
+  for (const family of state.families) {
+    if (family.zoneId !== zoneId || family.id === exceptId) continue;
+    if (family.job === JobKind.None) continue;
+    count++;
+  }
+  return count;
+}
+
+/**
  * The building a job should deliver to, as an index into `state.buildings`, or -1.
  *
  * Nearest one with room that accepts this good from this job. Nearest to the WORK, not to the home,

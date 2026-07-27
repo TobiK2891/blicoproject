@@ -181,6 +181,12 @@ export function checksumState(state: GameState, ctx: SimContext, simVersion: num
     f.int(family.fedTick);
   }
 
+  // Planted trees, cell by cell. Cheap — a plantation is hundreds of integers, against the ~500 000 the
+  // explored masks already fold — and it has to be hashed: it is the one per-tree fact that IS state, so a
+  // peer whose forester planted a different cell would otherwise diverge only once somebody felled it.
+  f.int(state.planted.length);
+  for (const cell of state.planted) f.int(cell);
+
   f.int(state.zones.length);
   for (const zone of state.zones) {
     f.int(zone.id);

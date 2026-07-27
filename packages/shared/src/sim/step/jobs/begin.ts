@@ -25,12 +25,14 @@ import { CARRYING_NONE, WorkPhase } from "../../jobs/types";
 import {
   buildingById,
   deliveryForTransport,
+  pickPlantingCell,
   pickWorkCell,
   storeForJob,
   zoneById,
 } from "../../jobs/assign";
+import { plantedSetFor } from "../../zones/planting";
 import { acceptableAmount } from "../../econ/stock";
-import { fellsTrees, FieldStage, growsCrop } from "../../zones/types";
+import { fellsTrees, FieldStage, growsCrop, plantsTrees } from "../../zones/types";
 import { treesLeft } from "../../zones/trees";
 import type { SimRuntime } from "../../runtime";
 import type { Building, Family, GameState } from "../../types";
@@ -80,9 +82,14 @@ export function tryBegin(
     stall(state, w, index, family, Stall.NoZone);
     return;
   }
-  // Felling needs something left to fell. Checked here rather than at the end of the work phase so a
-  // player is told the wood is gone instead of watching a lumberjack walk out and come back empty.
-  if (fellsTrees(zone.kind) && treesLeft(runtime.ctx, runtime.trees, zone.cells, zone.count) <= 0) {
+  // Felling needs something left to fell — natural or planted. Checked here rather than at the end of the
+  // work phase so a player is told the wood is gone instead of watching a lumberjack walk out and come
+  // back empty.
+  const planted = plantedSetFor(state, runtime);
+  if (
+    fellsTrees(zone.kind) &&
+    treesLeft(runtime.ctx, runtime.trees, zone.cells, zone.count, planted) <= 0
+  ) {
     stall(state, w, index, family, Stall.NoTrees);
     return;
   }
@@ -120,11 +127,22 @@ export function tryBegin(
     targetId = family.homeId;
   }
 
-  // The zone may have shrunk under the cell this family was given.
+  // Where this cycle's work happens.
+  //
+  // Fixed at assignment for every job but one. A forester's moves: the cell it planted last cycle is no
+  // longer free, so it re-picks the nearest EMPTY one every time and the plantation grows outward from the
+  // side nearest the settlement. A nursery with a tree in every cell has nothing left to do and says so.
   let workCell = family.workCell;
-  if (!zone.cells.includes(workCell)) {
-    const store = buildingById(buildings, targetId);
-    workCell = pickWorkCell(runtime.ctx, zone, store?.x ?? 0, store?.z ?? 0);
+  const anchor = buildingById(buildings, targetId);
+  if (plantsTrees(zone.kind)) {
+    workCell = pickPlantingCell(runtime.ctx, zone, planted, anchor?.x ?? 0, anchor?.z ?? 0);
+    if (workCell < 0) {
+      stall(state, w, index, family, Stall.NoSpace);
+      return;
+    }
+  } else if (!zone.cells.includes(workCell)) {
+    // The zone shrank under the cell this family was given.
+    workCell = pickWorkCell(runtime.ctx, zone, anchor?.x ?? 0, anchor?.z ?? 0);
     if (workCell < 0) {
       stall(state, w, index, family, Stall.NoZone);
       return;

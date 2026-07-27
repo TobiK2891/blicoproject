@@ -10,7 +10,8 @@ import { acceptableAmount } from "../../econ/stock";
 import { CARRYING_NONE, WorkPhase } from "../../jobs/types";
 import { zoneById } from "../../jobs/assign";
 import { fellsTrees, FieldStage, growsCrop, plantsTrees, ZONE_JOB } from "../../zones/types";
-import { treesLeft } from "../../zones/trees";
+import { fellableOn } from "../../zones/trees";
+import { plantCell, plantedSetFor, unplantCell } from "../../zones/planting";
 import type { SimRuntime } from "../../runtime";
 import type { Family, GameState } from "../../types";
 import type { SimEvent } from "../step";
@@ -63,14 +64,29 @@ export function finishWork(
   }
 
   if (fellsTrees(zone.kind)) {
-    if (treesLeft(runtime.ctx, runtime.trees, zone.cells, zone.count) <= 0) {
+    const planted = plantedSetFor(state, runtime);
+    const fellable = fellableOn(runtime.ctx, runtime.trees, planted, zone.cells);
+    // Natural trees first, then the plantation. Two different mechanisms because the two sets are
+    // different kinds of thing: the scatter set is derived and immutable, so a felled natural tree is a
+    // counter; `state.planted` IS state, so a felled planted tree is a cell removed.
+    if (zone.count < fellable.natural) {
+      writeZone(state, w, zone.id, (z) => ({ ...z, count: z.count + 1 }));
+    } else if (fellable.plantedCells.length > 0) {
+      state.planted = unplantCell(state.planted, fellable.plantedCells[0]!);
+    } else {
       stall(state, w, index, family, Stall.NoTrees);
       return;
     }
-    writeZone(state, w, zone.id, (z) => ({ ...z, count: z.count + 1 }));
     events?.push({ type: "treeFelled", tick: state.tick, owner: family.owner, zoneId: zone.id });
   } else if (plantsTrees(zone.kind)) {
-    writeZone(state, w, zone.id, (z) => ({ ...z, count: z.count + 1 }));
+    // The cell the forester actually walked to. `tryBegin` chose a free one, but a second forester on the
+    // same zone may have taken it in the meantime — so it is re-checked here rather than assumed.
+    const planted = plantedSetFor(state, runtime);
+    if (planted.has(family.workCell)) {
+      stall(state, w, index, family, Stall.NoSpace);
+      return;
+    }
+    state.planted = plantCell(state.planted, family.workCell);
   } else if (growsCrop(zone.kind)) {
     // The two-stage field. A trip to bare earth SOWS and brings nothing home; a trip to a ripe field
     // reaps and carries the grain. `advanceFields` does the waiting in between, so the farmer is never

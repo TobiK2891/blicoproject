@@ -35,7 +35,7 @@ import { DEFAULT_GAME_CONFIG, RIPEN_TICKS, SETTLER_SIGHT } from "./config";
 import { buildSimContext, type SimContext } from "./context";
 import { runtimeFor } from "./runtime";
 import { createTreeIndex, deriveChunk, treeWithin } from "./zones/trees";
-import { plantedTrees } from "./zones/planting";
+import { plantedByChunk } from "./zones/planting";
 import { zoneSizeOf } from "./zones/grid";
 import { JobKind } from "./econ/goods";
 import { CARRYING_NONE, WorkPhase } from "./jobs/types";
@@ -237,6 +237,8 @@ interface Measured {
   upkeepMs: number;
   /** Deriving 500 planted saplings, which the renderer does once per forester work cycle. */
   plantedMs: number;
+  /** One tree-in-reach query that has a planted set to consult. */
+  plantedReachMs: number;
 }
 
 /** A timed query between two world points. */
@@ -468,21 +470,28 @@ function measure(sizeKey: MapSizeKey): Measured {
 
   // A nursery's saplings, which the renderer re-derives whenever the count moves — once per work cycle
   // per forester, so roughly once a minute rather than per frame.
-  const nursery = {
-    id: 1,
-    kind: ZoneKind.Reforestation,
-    cells: Array.from({ length: 400 }, (_, k) => centreCell * zoneSizeOf(ctx.size) + k),
-    count: 500,
-  };
+  const nurseryCells = Array.from({ length: 500 }, (_, k) => centreCell * zoneSizeOf(ctx.size) + k);
   const PLANTS = 20;
   const t10 = performance.now();
-  for (let k = 0; k < PLANTS; k++) plantedTrees(ctx, nursery);
+  for (let k = 0; k < PLANTS; k++) plantedByChunk({ planted: nurseryCells }, ctx);
   const plantedMs = (performance.now() - t10) / PLANTS;
+
+  // And the question a brush stroke asks of the planted set: is there a tree in reach. Measured because
+  // it is now on the paint path for two of the six zone rules, and because a linear scan of the planted
+  // list per cell is exactly the shape that would make a stroke unaffordable.
+  const plantedSet = new Set(nurseryCells);
+  const REACH = 2000;
+  const t11 = performance.now();
+  for (let k = 0; k < REACH; k++) {
+    treeWithin(ctx, trees, base + (k % 400) * CELL_SIZE, base, 20, plantedSet);
+  }
+  const plantedReachMs = (performance.now() - t11) / REACH;
 
   return {
     fieldsMs,
     upkeepMs,
     plantedMs,
+    plantedReachMs,
     contextMs,
     nodes: grid.size * grid.size,
     regions: grid.regionSizes.length,
@@ -530,6 +539,7 @@ describe("simulation budgets", () => {
           `\n         fields ${m.fieldsMs.toFixed(3)} ms/tick`,
           `upkeep ${m.upkeepMs.toFixed(3)} ms/tick`,
           `saplings ${m.plantedMs.toFixed(2)} ms/500`,
+          `planted reach ${m.plantedReachMs.toFixed(4)} ms`,
         ].join(" | "),
       );
 

@@ -74,7 +74,11 @@ function unionRects(a: CellRect | null, b: CellRect | null): CellRect | null {
 function buildingStamp(buildings: readonly Building[]): string {
   let stamp = `${buildings.length}`;
   for (const building of buildings) {
-    stamp += `|${building.id},${building.kind},${building.built},${building.owed > 0 ? 0 : 1},${Math.floor(building.progress / 300)}`;
+    // The construction STATE, taken from the simulation's own function rather than from a quantum
+    // duplicated here. It was `progress / 300`, which stopped matching the moment the raising became three
+    // even thirds instead of four uneven quarters — and a fingerprint that disagrees with what is drawn
+    // means a site stops being rebuilt at exactly the transition it should be.
+    stamp += `|${building.id},${building.kind},${building.built},${building.owed > 0 ? 0 : 1},${buildStateOf(building)}`;
   }
   return stamp;
 }

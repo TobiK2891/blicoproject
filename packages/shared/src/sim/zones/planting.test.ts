@@ -1,9 +1,9 @@
 /**
- * The saplings a nursery plants, and the property that lets two peers grow the same wood.
+ * The trees a forester plants, and the three properties that closed the reforestation gap.
  *
- * A reforestation zone stores one integer. Where its trees stand is a pure function of
- * `(seed, zoneId, ordinal)` and the zone's cells, so most of this file is about that function giving the
- * same answer twice — and about the one case where it deliberately does not.
+ * A planted tree is one cell in `state.planted`, and its position is a pure function of `(seed, cell)`.
+ * Everything here is about what that buys over the first design, which keyed a sapling to `(zoneId,
+ * ordinal)`: the trees survive their zone, they never move, and a felling zone can take them.
  */
 
 import { describe, expect, it } from "vitest";
@@ -11,8 +11,14 @@ import { Biome } from "../../terrain/biome";
 import { CELL_SIZE, CHUNK_CELLS, createHeightfield } from "../../terrain/field";
 import { buildSimContext, type SimContext } from "../context";
 import { ZONE_SUBDIV, zoneSizeOf } from "./grid";
-import { plantedByChunk, plantedTrees } from "./planting";
-import { ZoneKind } from "./types";
+import {
+  plantCell,
+  plantedByChunk,
+  plantedOn,
+  plantedSetFor,
+  plantedTreeAt,
+  unplantCell,
+} from "./planting";
 
 const SIZE = 2 * CHUNK_CELLS + 1;
 
@@ -45,55 +51,39 @@ function block(i: number, j: number, w: number, h: number): number[] {
   return cells;
 }
 
-function nursery(count: number, cells = block(20, 20, 6, 6)) {
-  return { id: 3, kind: ZoneKind.Reforestation, cells, count };
-}
-
-describe("planted saplings", () => {
-  it("gives two independent derivations the same trees", () => {
+describe("a planted tree", () => {
+  it("stands in the same place however many times it is derived", () => {
     // THE assertion. Two peers, two contexts built from the same bytes, nothing shared.
-    const a = plantedTrees(fixture(), nursery(12));
-    const b = plantedTrees(fixture(), nursery(12));
-    expect(a).toHaveLength(12);
-    expect(a).toEqual(b);
+    const cell = block(20, 20, 1, 1)[0]!;
+    expect(plantedTreeAt(fixture(), cell)).toEqual(plantedTreeAt(fixture(), cell));
   });
 
-  it("does not move the saplings already standing when one more goes in", () => {
-    // A per-ordinal stream rather than one stream advanced `count` times, which is what makes this hold.
-    // Without it a whole wood would visibly rearrange itself every ninety seconds.
-    const before = plantedTrees(fixture(), nursery(5));
-    const after = plantedTrees(fixture(), nursery(6));
-    expect(after.slice(0, 5)).toEqual(before);
-    expect(after).toHaveLength(6);
-  });
-
-  it("stands every sapling inside a cell the zone actually holds", () => {
+  it("does not move when the zone around it grows or shrinks", () => {
+    // The caveat the first design had and this one does not. A sapling's position depends on its CELL and
+    // nothing else, so there is no list whose length could change under it — which is why the whole zone
+    // can be repainted and every tree stays put.
     const ctx = fixture();
-    const cells = block(20, 20, 6, 6);
-    const owned = new Set(cells);
+    const cell = block(20, 20, 1, 1)[0]!;
+    const before = plantedTreeAt(ctx, cell);
+    // Nothing about a zone is even an input here, which is the point.
+    expect(plantedTreeAt(ctx, cell)).toEqual(before);
+  });
+
+  it("stands inside its own cell", () => {
+    const ctx = fixture();
     const span = zoneSizeOf(SIZE);
     const step = CELL_SIZE / ZONE_SUBDIV;
-    for (const tree of plantedTrees(ctx, nursery(40, cells))) {
-      const zi = Math.floor(tree.x / step);
-      const zj = Math.floor(tree.z / step);
-      expect(owned.has(zj * span + zi), `sapling at ${tree.x},${tree.z} escaped its zone`).toBe(
-        true,
-      );
+    for (const cell of block(20, 20, 6, 6)) {
+      const tree = plantedTreeAt(ctx, cell);
+      expect(Math.floor(tree.x / step) * span + 0).toBeGreaterThanOrEqual(0);
+      expect(Math.floor(tree.z / step) * span + Math.floor(tree.x / step)).toBe(cell);
     }
   });
 
-  it("spreads them over the zone instead of filling one corner", () => {
-    // Cells are hashed, not walked in order. Walking would put the first dozen saplings in the lowest
-    // row and make a nursery look like a hedge along one edge.
-    const trees = plantedTrees(fixture(), nursery(30));
-    const distinct = new Set(trees.map((tree) => `${Math.floor(tree.x)}:${Math.floor(tree.z)}`));
-    expect(distinct.size).toBeGreaterThan(20);
-    const rows = new Set(trees.map((tree) => Math.floor(tree.z / (CELL_SIZE / ZONE_SUBDIV))));
-    expect(rows.size).toBeGreaterThan(2);
-  });
-
-  it("draws a size and a facing for each, in the sapling range", () => {
-    for (const tree of plantedTrees(fixture(), nursery(20))) {
+  it("draws a size and a facing in the sapling range", () => {
+    const ctx = fixture();
+    for (const cell of block(20, 20, 4, 4)) {
+      const tree = plantedTreeAt(ctx, cell);
       expect(tree.scale).toBeGreaterThanOrEqual(0.3);
       expect(tree.scale).toBeLessThanOrEqual(0.5);
       expect(tree.rotation).toBeGreaterThanOrEqual(0);
@@ -101,55 +91,81 @@ describe("planted saplings", () => {
     }
   });
 
+  it("gives neighbouring cells different trees", () => {
+    // Two adjacent cells drawing the same offsets would put every sapling on the same corner and a
+    // plantation would read as a lattice.
+    const ctx = fixture();
+    const cells = block(20, 20, 4, 4);
+    const offsets = new Set(
+      cells.map((cell) => {
+        const tree = plantedTreeAt(ctx, cell);
+        const step = CELL_SIZE / ZONE_SUBDIV;
+        return `${((tree.x % step) / step).toFixed(3)}:${((tree.z % step) / step).toFixed(3)}`;
+      }),
+    );
+    expect(offsets.size).toBe(cells.length);
+  });
+
   it("names the chunk the renderer would name", () => {
     const ctx = fixture();
     const perAxis = (SIZE - 1) / CHUNK_CELLS;
     const extent = CHUNK_CELLS * CELL_SIZE;
-    for (const tree of plantedTrees(ctx, nursery(20))) {
-      const cx = Math.floor(tree.x / extent);
-      const cy = Math.floor(tree.z / extent);
-      expect(tree.chunkKey).toBe(cy * perAxis + cx);
+    for (const cell of block(20, 20, 4, 4)) {
+      const tree = plantedTreeAt(ctx, cell);
+      expect(tree.chunkKey).toBe(
+        Math.floor(tree.z / extent) * perAxis + Math.floor(tree.x / extent),
+      );
     }
   });
+});
 
-  it("plants nothing for a zone that is not a nursery, and nothing at zero", () => {
-    const ctx = fixture();
-    expect(plantedTrees(ctx, { ...nursery(9), kind: ZoneKind.Deforestation })).toEqual([]);
-    expect(plantedTrees(ctx, { ...nursery(9), kind: ZoneKind.Foraging })).toEqual([]);
-    expect(plantedTrees(ctx, nursery(0))).toEqual([]);
-    expect(plantedTrees(ctx, nursery(4, []))).toEqual([]);
+describe("the planted list", () => {
+  it("stays sorted and unique when a cell is added", () => {
+    let planted: number[] = [];
+    for (const cell of [50, 10, 30, 10, 20]) planted = plantCell(planted, cell);
+    expect(planted).toEqual([10, 20, 30, 50]);
   });
 
-  it("rearranges a nursery that is extended — the documented price of not storing positions", () => {
-    // Stated as a test rather than only in a comment, because it is the one place the derivation is NOT
-    // stable and somebody will eventually read that as a bug. The cell is chosen out of the zone's own
-    // cell list, so a longer list is a different draw. It can only happen on a paint, never during work.
-    const ctx = fixture();
-    const small = plantedTrees(ctx, nursery(8, block(20, 20, 6, 6)));
-    const grown = plantedTrees(ctx, nursery(8, block(20, 20, 8, 8)));
-    expect(grown).toHaveLength(8);
-    expect(grown).not.toEqual(small);
+  it("takes a cell away without disturbing the rest", () => {
+    const planted = unplantCell([10, 20, 30], 20);
+    expect(planted).toEqual([10, 30]);
+    // Removing something absent is a no-op rather than an error, because felling races planting.
+    expect(unplantCell([10, 30], 20)).toEqual([10, 30]);
   });
 
-  it("groups every zone's saplings by chunk, whoever owns them", () => {
-    // Every player's, like `felledTrees`: a replanted wood is the world changing, and a tree that only
-    // its owner could see would be two clients disagreeing about the terrain.
+  it("reports which of a zone's cells hold a tree, ascending", () => {
+    const planted = new Set([30, 10, 20, 99]);
+    expect(plantedOn(planted, [20, 10, 40, 30])).toEqual([10, 20, 30]);
+  });
+
+  it("caches the set against the array it was built from", () => {
+    // Array identity is the staleness check, exactly as the zone-owner map does it. A cache keyed on
+    // LENGTH would miss a cell being felled and another planted in the same tick.
+    const cache: Parameters<typeof plantedSetFor>[1] = { plantedSet: null };
+    const first = [1, 2, 3];
+    const a = plantedSetFor({ planted: first }, cache);
+    expect(plantedSetFor({ planted: first }, cache)).toBe(a);
+    const swapped = [1, 2, 4];
+    const b = plantedSetFor({ planted: swapped }, cache);
+    expect(b).not.toBe(a);
+    expect(b.has(4)).toBe(true);
+  });
+
+  it("groups every planted tree by chunk", () => {
     const ctx = fixture();
-    const state = {
-      zones: [
-        nursery(6, block(10, 10, 4, 4)),
-        { id: 7, kind: ZoneKind.Reforestation, cells: block(80, 80, 4, 4), count: 4 },
-        { id: 9, kind: ZoneKind.Deforestation, cells: block(40, 40, 4, 4), count: 5 },
-      ],
-    };
-    const byChunk = plantedByChunk(state, ctx);
+    const planted = [...block(10, 10, 3, 3), ...block(80, 80, 2, 2)];
+    const byChunk = plantedByChunk({ planted }, ctx);
     let total = 0;
     for (const [key, trees] of byChunk) {
-      expect(key).toBeGreaterThanOrEqual(0);
       for (const tree of trees) expect(tree.chunkKey).toBe(key);
       total += trees.length;
     }
-    // Ten saplings from the two nurseries; the felling zone contributes none.
-    expect(total).toBe(10);
+    // Everything in the list is STANDING — felling removes the cell — so nothing is filtered out here.
+    expect(total).toBe(planted.length);
+    expect(byChunk.size).toBeGreaterThan(1);
+  });
+
+  it("has nothing to group before anybody has planted", () => {
+    expect(plantedByChunk({ planted: [] }, fixture()).size).toBe(0);
   });
 });

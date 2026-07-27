@@ -62,6 +62,8 @@ export const Stall = {
   NoGrain: 8,
   /** A baker with no bakery — it was demolished, or never built. */
   NoWorkplace: 9,
+  /** A forester whose nursery has a tree in every cell. Nothing left to plant. */
+  NoSpace: 10,
 } as const;
 
 export type StallId = (typeof Stall)[keyof typeof Stall];
@@ -78,6 +80,7 @@ export const STALL_KEYS = [
   "ripening",
   "noGrain",
   "noWorkplace",
+  "noSpace",
 ] as const;
 
 /** Is this family doing something right now? */

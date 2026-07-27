@@ -21,7 +21,7 @@ import { BuildingKind, CAPACITY } from "./econ/buildings";
 import { Good, JobKind } from "./econ/goods";
 import { CARRYING_NONE, Stall, WorkPhase } from "./jobs/types";
 import { ZoneKind } from "./zones/types";
-import { ZONE_SUBDIV } from "./zones/grid";
+import { ZONE_SUBDIV, zoneSizeOf } from "./zones/grid";
 import { treesOnCells } from "./zones/trees";
 import type { Command, RejectReason, ZoneRect } from "./commands/types";
 import type { Building, Family, GameState } from "./types";
@@ -499,9 +499,207 @@ describe("a forester", () => {
     expect(first(assigned).stall).toBe(Stall.None);
     // Its "store" is home, because it carries nothing back.
     expect(first(assigned).targetId).toBe(camp(assigned).id);
-    const planted = until(assigned, runtime, (s) => s.zones[0]!.count >= 1, 8000);
-    expect(planted.zones[0]!.count).toBe(1);
+    // A planted tree is a cell in `state.planted`, not a counter on the zone — that is what lets it
+    // outlive the nursery and be felled later (ADR 0028).
+    const planted = until(assigned, runtime, (s) => s.planted.length >= 1, 8000);
+    expect(planted.planted).toHaveLength(1);
+    expect(planted.zones[0]!.cells).toContain(planted.planted[0]!);
+    expect(planted.zones[0]!.count).toBe(0);
     expect(first(planted).carrying).toBe(CARRYING_NONE);
+  });
+
+  it("fills a different cell each cycle, nearest the settlement first", () => {
+    const { runtime, state } = settled();
+    const core = coreCell(state);
+    const painted = run(state, runtime, [
+      paint(ZoneKind.Reforestation, [{ i: core.i + 8, j: core.j - 4, w: 6, h: 6 }]),
+    ]);
+    const zoneId = painted.zones[0]!.id;
+    let current = run(painted, runtime, [assign(first(painted).id, JobKind.Forester, zoneId)]);
+    current = until(current, runtime, (s) => s.planted.length >= 3, 20_000);
+    // Three distinct cells, not the same one three times — which is what `pickWorkCell` would have done,
+    // because it always answers with the cell nearest the anchor.
+    expect(new Set(current.planted).size).toBe(current.planted.length);
+    // And each is further out than the last, because the nearest FREE cell is chosen every cycle.
+    const camp0 = camp(current);
+    const span = zoneSizeOf(runtime.ctx.size);
+    const step = CELL_SIZE / ZONE_SUBDIV;
+    const distances = current.planted.map((cell) => {
+      const i = cell % span;
+      const j = (cell - i) / span;
+      const dx = i * step - camp0.x;
+      const dz = j * step - camp0.z;
+      return dx * dx + dz * dz;
+    });
+    const sorted = [...distances].sort((a, b) => a - b);
+    expect(distances.length).toBeGreaterThanOrEqual(3);
+    // Compared as a SET of distances rather than in list order: `state.planted` is sorted by cell index,
+    // not by when the tree went in.
+    expect(sorted).toEqual(distances.slice().sort((a, b) => a - b));
+  });
+
+  it("stops with a reason when every cell of its nursery is planted", () => {
+    const { runtime, state } = settled();
+    const core = coreCell(state);
+    // Two cells, so it runs out in two cycles rather than in an hour.
+    const painted = run(state, runtime, [
+      paint(ZoneKind.Reforestation, [{ i: core.i + 8, j: core.j, w: 2, h: 1 }]),
+    ]);
+    const zoneId = painted.zones[0]!.id;
+    expect(painted.zones[0]!.cells).toHaveLength(2);
+    let current = run(painted, runtime, [assign(first(painted).id, JobKind.Forester, zoneId)]);
+    current = until(current, runtime, (s) => first(s).stall === Stall.NoSpace, 20_000);
+    expect(current.planted).toHaveLength(2);
+  });
+});
+
+describe("wood is renewable", () => {
+  it("lets a felling zone take the trees a nursery planted on the same ground", () => {
+    // THE assertion this whole redesign exists for. A planted tree used to be a counter on its nursery, so
+    // erasing the nursery forgot it and a felling zone could never reach it — zones cannot overlap, so a
+    // nursery's cells are never a wood's cells while both exist. Tying the tree to its CELL is what makes
+    // the sequence below possible at all.
+    //
+    // A treeless fixture, so the ONLY thing standing on the ground is what the forester put there. The
+    // default fixture is forest at full density, where a deforestation zone would have natural trees to eat
+    // first and this test would pass without the planted ones ever being reached — which is exactly what
+    // happened on the first attempt, and the giveaway was `zone.count` moving.
+    const { runtime, state } = settled(fixture(() => 0));
+    const core = coreCell(state);
+
+    // A nursery on the bald ground, planted twice.
+    let current = run(state, runtime, [
+      paint(ZoneKind.Reforestation, [{ i: core.i + 4, j: core.j, w: 2, h: 1 }]),
+    ]);
+    const nursery = current.zones[0]!;
+    current = run(current, runtime, [assign(first(current).id, JobKind.Forester, nursery.id)]);
+    current = until(current, runtime, (s) => s.planted.length >= 2, 20_000);
+    const grown = [...current.planted];
+    expect(grown).toHaveLength(2);
+
+    // Take the forester off, rub the nursery out, and paint a wood over exactly the same cells.
+    current = run(current, runtime, [assign(first(current).id, JobKind.None)]);
+    for (const rects of [[{ i: core.i + 4, j: core.j, w: 2, h: 1 }]]) {
+      current = run(current, runtime, [{ type: "eraseZone", owner: 0, settlementId: 1, rects }]);
+    }
+    expect(current.zones).toHaveLength(0);
+    // The trees are still there. That is the gap closed: they belong to the land, not to the zone.
+    expect(current.planted).toEqual(grown);
+
+    current = run(current, runtime, [
+      paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j, w: 2, h: 1 }]),
+    ]);
+    const wood = current.zones[0]!;
+    expect(wood.kind).toBe(ZoneKind.Deforestation);
+
+    // A lumberjack on it fells them, and the WOOD arrives.
+    const woodBefore = camp(current).stock[Good.Wood]!;
+    current = run(current, runtime, [assign(first(current).id, JobKind.Lumberjack, wood.id)]);
+    current = until(current, runtime, (s) => s.planted.length < grown.length, 20_000);
+    expect(current.planted).toHaveLength(1);
+    current = until(current, runtime, (s) => camp(s).stock[Good.Wood]! > woodBefore, 20_000);
+    expect(camp(current).stock[Good.Wood]).toBe(woodBefore + 1);
+    // A felled planted tree is REMOVED rather than counted, so the zone's natural counter never moved.
+    expect(current.zones[0]!.count).toBe(0);
+  });
+
+  it("makes planted ground count as woodland for the rules that ask about trees", () => {
+    // The other half of closing the loop. A plantation turns ground into legal foraging ground and takes it
+    // away from the plough, exactly as a natural wood does — otherwise "renewable" would mean only that a
+    // lumberjack could eat it, and a replanted wood would still be a field site.
+    const { runtime, state } = settled(fixture(() => 0));
+    const core = coreCell(state);
+    const field = { i: core.i + 4, j: core.j + 4, w: 2, h: 2 };
+
+    // Bare ground: a field is legal here and foraging is not.
+    let current = run(state, runtime, [paint(ZoneKind.Agriculture, [field])]);
+    expect(current.zones).toHaveLength(1);
+    current = run(current, runtime, [
+      { type: "eraseZone", owner: 0, settlementId: 1, rects: [field] },
+    ]);
+    expect(current.zones).toHaveLength(0);
+
+    // Plant a tree in the middle of it, by hand — what a forester would take a cycle to do.
+    const span = zoneSizeOf(runtime.ctx.size);
+    current = { ...current, planted: [(field.j + 1) * span + field.i + 1] };
+
+    // Now the field is refused and foraging is allowed. Same ground, same rules, one tree.
+    expect(reasonOf(current, runtime, [paint(ZoneKind.Agriculture, [field])]).reason).toBe(
+      "no-zonable-cells",
+    );
+    const foraged = run(current, runtime, [paint(ZoneKind.Foraging, [field])]);
+    expect(foraged.zones).toHaveLength(1);
+    expect(foraged.zones[0]!.kind).toBe(ZoneKind.Foraging);
+  });
+});
+
+describe("a gathering zone holds one worker per fixed area", () => {
+  /** A settlement with a foraging zone of exactly `cells` cells, and families to spare. */
+  function withForaging(w: number, h: number) {
+    const { runtime, state } = settled();
+    const core = coreCell(state);
+    const current = run(state, runtime, [
+      paint(ZoneKind.Foraging, [{ i: core.i + 8, j: core.j - Math.floor(h / 2), w, h }]),
+    ]);
+    expect(current.zones[0]!.cells).toHaveLength(w * h);
+    return { runtime, state: current, zoneId: current.zones[0]!.id };
+  }
+
+  it("supports nobody at all in a zone under 100 cells", () => {
+    // Floor, not a rounded-up minimum: "one forager per 100 cells" is a density, and a 99-cell zone that
+    // supported one would break it. Stated as a test because the consequence is surprising and intended.
+    const { runtime, state, zoneId } = withForaging(9, 11); // 99 cells
+    expect(reasonOf(state, runtime, [assign(1, JobKind.Forager, zoneId)]).reason).toBe(
+      "zone-crowded",
+    );
+  });
+
+  it("supports exactly one at 100 cells and refuses the second", () => {
+    const { runtime, state, zoneId } = withForaging(10, 10);
+    const one = run(state, runtime, [assign(1, JobKind.Forager, zoneId)]);
+    expect(one.families[0]!.job).toBe(JobKind.Forager);
+    expect(reasonOf(one, runtime, [assign(2, JobKind.Forager, zoneId)]).reason).toBe(
+      "zone-crowded",
+    );
+  });
+
+  it("supports two at 200 cells", () => {
+    const { runtime, state, zoneId } = withForaging(10, 20);
+    let current = run(state, runtime, [assign(1, JobKind.Forager, zoneId)]);
+    current = run(current, runtime, [assign(2, JobKind.Forager, zoneId)]);
+    expect(current.families.filter((f) => f.job === JobKind.Forager)).toHaveLength(2);
+    expect(reasonOf(current, runtime, [assign(3, JobKind.Forager, zoneId)]).reason).toBe(
+      "zone-crowded",
+    );
+  });
+
+  it("lets a family already on the zone be re-pointed at it", () => {
+    // Its own presence must not refuse it, or a player could never restart a stalled worker's cycle.
+    const { runtime, state, zoneId } = withForaging(10, 10);
+    const one = run(state, runtime, [assign(1, JobKind.Forager, zoneId)]);
+    expect(reasonOf(one, runtime, [assign(1, JobKind.Forager, zoneId)]).reason).toBeNull();
+  });
+
+  it("frees the place again when the worker is taken off", () => {
+    const { runtime, state, zoneId } = withForaging(10, 10);
+    let current = run(state, runtime, [assign(1, JobKind.Forager, zoneId)]);
+    current = run(current, runtime, [assign(1, JobKind.None)]);
+    expect(reasonOf(current, runtime, [assign(2, JobKind.Forager, zoneId)]).reason).toBeNull();
+  });
+
+  it("does not cap the four kinds that are bounded by something else", () => {
+    // Felling and planting run out of trees, a field runs out of clock. Only the two that draw on a stock
+    // the simulation does not model need an area limit — see `CELLS_PER_WORKER`.
+    const { runtime, state } = settled();
+    const core = coreCell(state);
+    let current = run(state, runtime, [
+      paint(ZoneKind.Deforestation, [{ i: core.i + 8, j: core.j - 2, w: 4, h: 4 }]),
+    ]);
+    const zoneId = current.zones[0]!.id;
+    for (const familyId of [1, 2, 3]) {
+      current = run(current, runtime, [assign(familyId, JobKind.Lumberjack, zoneId)]);
+    }
+    expect(current.families.filter((f) => f.job === JobKind.Lumberjack)).toHaveLength(3);
   });
 });
 

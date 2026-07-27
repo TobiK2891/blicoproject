@@ -119,6 +119,48 @@ export function growsCrop(kind: ZoneKindId): boolean {
   return kind === ZoneKind.Agriculture;
 }
 
+/**
+ * Zone cells one worker of this kind needs to itself, or 0 for no limit.
+ *
+ * ## Why gathering is capped and the rest is not
+ *
+ * Foraging and fishing take from a stock the ground replenishes on its own, and the simulation does not
+ * model that stock — a forager produces one food per cycle for ever, wherever it stands. Without a limit
+ * the optimal play is therefore a single small zone with twenty families in it, which is both absurd and
+ * boring. The cap makes AREA the input: more food means more ground, which means brushing more of the map
+ * and defending it.
+ *
+ * The other four kinds need no cap because they already have one. Felling and planting are bounded by the
+ * trees actually there; a field is bounded by its own ripening clock; a pasture — like foraging — is
+ * unbounded and is left so deliberately, because wool buys families and a second limit on population
+ * growth would compound with the housing one.
+ *
+ * At 8 m cells, 100 cells is 6 400 m² — an 80 m square — and 50 cells is half that. A fisher gets the
+ * smaller share because a fishing zone is water, and a shoreline strip wide enough to hold 100 cells is
+ * rare enough that the stricter number is the more permissive rule in practice.
+ */
+export const CELLS_PER_WORKER: Record<ZoneKindId, number> = {
+  [ZoneKind.Foraging]: 100,
+  [ZoneKind.Fishing]: 50,
+  [ZoneKind.Deforestation]: 0,
+  [ZoneKind.Reforestation]: 0,
+  [ZoneKind.Agriculture]: 0,
+  [ZoneKind.Meadow]: 0,
+};
+
+/**
+ * How many families may work a zone at once. `Infinity` for the uncapped kinds.
+ *
+ * Floor, not a rounded-up minimum: "one forager per 100 cells" is a DENSITY, and a 99-cell zone that
+ * supported one worker would break it. The consequence is real and intended — a foraging zone smaller than
+ * an 80 m square supports nobody, which the panel says out loud so it reads as a rule rather than a bug.
+ */
+export function workerCapOf(kind: ZoneKindId, cells: number): number {
+  const per = CELLS_PER_WORKER[kind];
+  if (per <= 0) return Infinity;
+  return Math.floor(cells / per);
+}
+
 /** Does this kind's work consume the trees it stands on? Only felling does. */
 export function fellsTrees(kind: ZoneKindId): boolean {
   return kind === ZoneKind.Deforestation;

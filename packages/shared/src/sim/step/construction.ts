@@ -52,16 +52,26 @@ function findBuilding(buildings: readonly Building[], id: number): Building | un
  * Which construction state a site is showing.
  *
  * `foundation` from the moment it is placed — so a site is visible and unmistakable while its wood is
- * still being carried — then the four remaining states over `BUILD_TICKS`. Pure, so the renderer
- * derives it rather than the simulation storing it.
+ * still being carried — then `stage1`, `stage2`, `stage3` in equal thirds of the raising, and `finished`
+ * when it is actually finished. Pure, so the renderer derives it rather than the simulation storing it.
+ *
+ * ## Thirds, not quarters
+ *
+ * There are five authored states and only THREE of them belong to the raising: `foundation` is the wait for
+ * wood and `finished` is the building. Dividing by four and clamping — which is what this did — produced a
+ * sequence nobody would design on purpose: `stage1` held for half the build, `stage2` and `stage3` for a
+ * quarter each, and `finished` for a single tick before `built` took over anyway. So a player watching a
+ * hut go up saw one long step, two short ones, and a flicker.
+ *
+ * `BUILD_TICKS` is 1 200, which divides evenly by three, so each visible step is exactly 400 ticks.
  */
 export function buildStateOf(building: Building): BuildState {
   if (building.built === 1) return "finished";
   if (building.owed > 0 || building.progress <= 0) return "foundation";
-  // Four transitions across the build, so each of stage1..finished holds for a quarter of it.
-  const step = BUILD_TICKS / 4;
-  const reached = Math.floor(building.progress / step);
-  const index = reached < 1 ? 1 : reached > 4 ? 4 : reached;
+  const step = BUILD_TICKS / 3;
+  // `progress - 1` so the first tick of the build lands in the first third rather than one tick before it.
+  const reached = Math.floor((building.progress - 1) / step);
+  const index = reached < 0 ? 1 : reached > 2 ? 3 : reached + 1;
   return BUILD_STATES[index]!;
 }
 

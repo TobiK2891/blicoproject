@@ -37,6 +37,7 @@ import { Control, type GameState, type PlayerState, type Settlement, type Zone }
 import type { SimRuntime } from "../runtime";
 import { NO_ZONE, zoneMapFor, type ZoneMap } from "../zones/overlap";
 import { groundAllows, withinZoneRadius } from "../zones/validate";
+import { plantedSetFor } from "../zones/planting";
 import { zoneSize } from "../zones/grid";
 import { ZONE_COUNT, type ZoneKindId } from "../zones/types";
 import type { Command, Plan, RejectReason, ZoneRect } from "./types";
@@ -134,6 +135,9 @@ export function validatePaintZone(
   const settlement = settlementOf(state, command.settlementId)!;
   const core = coreOf(state, settlement);
   const map = zoneMapFor(runtime.ctx, state, runtime);
+  // Planted trees count as trees for the two rules that ask about them, so a plantation makes ground legal
+  // to forage and illegal to plough — exactly as a natural wood does.
+  const planted = plantedSetFor(state, runtime);
   // ZONE cells throughout: a rect the player brushed is in the 8 m grid, not the 16 m nav grid.
   const size = zoneSize(runtime.ctx);
 
@@ -145,7 +149,7 @@ export function validatePaintZone(
     const j = (cell - i) / size;
     if (!withinZoneRadius(runtime.ctx, core.x, core.z, i, j)) continue;
     if (map.owner[cell] !== NO_ZONE) continue;
-    if (!groundAllows(runtime.ctx, runtime.trees, kind, i, j)) continue;
+    if (!groundAllows(runtime.ctx, runtime.trees, kind, i, j, planted)) continue;
     painted.push(cell);
   }
   if (painted.length === 0) return { ok: false, reason: "no-zonable-cells", command };

@@ -80,6 +80,14 @@ export function groundAllows(
   kind: ZoneKindId,
   zi: number,
   zj: number,
+  /**
+   * Cells holding a planted tree.
+   *
+   * Passed in rather than reached for, because this module knows nothing about `GameState` and should not
+   * start to. A planted tree counts as a tree for both rules that ask about trees — that is what makes a
+   * plantation turn ground into legal foraging ground and take it away from the plough.
+   */
+  planted?: ReadonlySet<number>,
 ): boolean {
   // `(zi, zj)` are ZONE cells — 8 m. Ground is sampled at the nearest NAV vertex, because 16 m is the
   // finest the terrain actually carries; see `zones/grid.ts`.
@@ -92,7 +100,7 @@ export function groundAllows(
 
   switch (kind) {
     case ZoneKind.Foraging:
-      return isFertile(biome) && treeWithin(ctx, trees, x, z, TREE_REACH);
+      return isFertile(biome) && treeWithin(ctx, trees, x, z, TREE_REACH, planted);
     case ZoneKind.Deforestation:
       return isFertile(biome);
     case ZoneKind.Reforestation:
@@ -105,7 +113,7 @@ export function groundAllows(
     case ZoneKind.Agriculture:
       // A field needs open ground: the same tree test as foraging, negated. Trees are not cleared by
       // ploughing — the player fells them first, which is what connects the two zone kinds.
-      return isFertile(biome) && !treeWithin(ctx, trees, x, z, TREE_REACH);
+      return isFertile(biome) && !treeWithin(ctx, trees, x, z, TREE_REACH, planted);
     case ZoneKind.Meadow:
       return isSteppe(biome);
     default:

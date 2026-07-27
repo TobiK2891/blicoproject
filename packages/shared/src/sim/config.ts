@@ -150,8 +150,10 @@ export const FISHING_LAND_REACH = 50;
 /**
  * Ticks a building takes to go up once all its wood is on site — 60 s.
  *
- * Divides evenly by the four state changes after `foundation`, so each state holds for exactly 300
- * ticks and the sequence reads as regular progress rather than as a stutter.
+ * Divides evenly by THREE, which is how many authored states belong to the raising: `foundation` is the
+ * wait for wood and `finished` is the finished building, leaving `stage1`, `stage2` and `stage3` at 400
+ * ticks each. Regular progress rather than a stutter — see `buildStateOf` for the uneven split this
+ * replaced.
  */
 export const BUILD_TICKS = 60 * TICK_RATE;
 

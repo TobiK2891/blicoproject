@@ -170,6 +170,8 @@ export type RejectReason =
   | "no-housing"
   /** A Baker pointed at a building that is not a Bakery. */
   | "wrong-workplace"
+  /** A gathering zone already has as many families in it as its area supports. */
+  | "zone-crowded"
   | "not-enough-food"
   | "not-enough-wool";
 

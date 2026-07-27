@@ -48,6 +48,14 @@ export interface SimRuntime {
    * with no zones is the state it stays in forever.
    */
   zoneMap: ZoneMap | null;
+  /**
+   * The planted cells as a set, cached against the array it was built from.
+   *
+   * Same arrangement and same reason as `zoneMap`: `treeWithin` asks "is this cell planted" once per cell
+   * of a neighbourhood, and a linear scan per question would put a brush stroke into the tens of
+   * milliseconds. Null until something asks, which on a match with no forester is forever.
+   */
+  plantedSet: { readonly cells: ReadonlySet<number>; readonly builtFrom: readonly number[] } | null;
 }
 
 /** Build a runtime for a match. `scratch` may be shared across matches in one process. */
@@ -64,6 +72,7 @@ export function createRuntime(
     fog: new Map(),
     trees: createTreeIndex(ctx),
     zoneMap: null,
+    plantedSet: null,
   };
 }
 
@@ -76,6 +85,7 @@ export function runtimeFor(ctx: SimContext, scratch?: PathScratch): SimRuntime {
     fog: new Map(),
     trees: createTreeIndex(ctx),
     zoneMap: null,
+    plantedSet: null,
   };
 }
 

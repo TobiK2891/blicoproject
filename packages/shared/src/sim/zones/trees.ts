@@ -48,6 +48,7 @@ import { CHUNK_CELLS, type Heightfield } from "../../terrain/field";
 import { scatterChunk } from "../../terrain/scatter";
 import type { SimContext } from "../context";
 import { fellsTrees, type ZoneKindId } from "./types";
+import { plantedOn, plantedTreeAt } from "./planting";
 import { zoneCellAt, zoneCellSize, zoneSize } from "./grid";
 
 /**
@@ -183,7 +184,13 @@ export function treeWithin(
   x: number,
   z: number,
   reach: number,
+  planted?: ReadonlySet<number>,
 ): boolean {
+  // Planted trees first: the set lookup is cheaper than deriving a chunk, and a nursery is precisely the
+  // case where the answer is likely to be yes. This is what makes a planted wood count as woodland —
+  // legal to forage, illegal to plough — exactly as a natural one does.
+  if (planted && planted.size > 0 && plantedWithin(ctx, planted, x, z, reach)) return true;
+
   deriveArea(ctx, index, x - reach, z - reach, x + reach, z + reach);
 
   // The neighbourhood is scanned on the ZONE grid, because that is what the buckets are keyed by. Half
@@ -212,6 +219,66 @@ export function treeWithin(
     }
   }
   return false;
+}
+
+/**
+ * Is a PLANTED tree standing within `reach` of `(x, z)`?
+ *
+ * Walks the same zone-cell neighbourhood the scatter scan does, asking the planted set rather than a
+ * bucket. A planted tree's position is a pure function of its cell (`zones/planting.ts`), so this needs
+ * no index and no derivation.
+ */
+function plantedWithin(
+  ctx: SimContext,
+  planted: ReadonlySet<number>,
+  x: number,
+  z: number,
+  reach: number,
+): boolean {
+  const step = zoneCellSize(ctx);
+  const stride = zoneSize(ctx);
+  const last = stride - 1;
+  // One cell wider than the reach, because a sapling sits anywhere inside its cell rather than at a
+  // corner — so a tree in the ring just outside can still be within reach of the point.
+  const span = Math.ceil(reach / step) + 1;
+  const ci = Math.floor(x / step);
+  const cj = Math.floor(z / step);
+  const reach2 = reach * reach;
+
+  for (let j = cj - span; j <= cj + span; j++) {
+    if (j < 0 || j > last) continue;
+    for (let i = ci - span; i <= ci + span; i++) {
+      if (i < 0 || i > last) continue;
+      const cell = j * stride + i;
+      if (!planted.has(cell)) continue;
+      const tree = plantedTreeAt(ctx, cell);
+      const dx = tree.x - x;
+      const dz = tree.z - z;
+      if (dx * dx + dz * dz <= reach2) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Everything a felling zone may take from `cells`, in the order it takes it.
+ *
+ * **Natural trees first, then planted ones.** That ordering is the intuitive one — a lumberjack clears the
+ * standing wood before touching the plantation — and it is also what lets the two be counted differently:
+ * a felled natural tree is `Zone.count + 1`, because the scatter set is immutable and derived; a felled
+ * planted tree is a cell removed from `state.planted`, because that set IS state and a removed tree is
+ * simply gone. One counter and one list rather than two of either.
+ */
+export function fellableOn(
+  ctx: SimContext,
+  index: TreeIndex,
+  planted: ReadonlySet<number>,
+  cells: readonly number[],
+): { natural: number; plantedCells: number[] } {
+  return {
+    natural: countTreesOnCells(ctx, index, cells),
+    plantedCells: plantedOn(planted, cells),
+  };
 }
 
 /**
@@ -293,15 +360,24 @@ export function felledTrees(
   return gone;
 }
 
-/** How many trees a deforestation zone has left to fell. Clamped: see the test for why. */
+/**
+ * How many trees a deforestation zone has left to fell — natural AND planted.
+ *
+ * `felled` counts only the NATURAL ones taken, so it is clamped against the natural total: a zone whose
+ * trees were re-derived smaller (a density brush in the editor) must report zero rather than a negative
+ * count a job loop would treat as work available. The planted cells are simply added, because every cell
+ * still in the list is a tree still standing.
+ */
 export function treesLeft(
   ctx: SimContext,
   index: TreeIndex,
   cells: readonly number[],
   felled: number,
+  planted?: ReadonlySet<number>,
 ): number {
   const total = countTreesOnCells(ctx, index, cells);
-  return total > felled ? total - felled : 0;
+  const natural = total > felled ? total - felled : 0;
+  return natural + (planted ? plantedOn(planted, cells).length : 0);
 }
 
 /**

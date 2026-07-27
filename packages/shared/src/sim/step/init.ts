@@ -87,6 +87,8 @@ export function createInitialState(
     // Nor any zones: there is nowhere to brush one until a settlement gives it a centre to be
     // within range of.
     zones: [],
+    // Nowhere has been planted yet. Grows only where a forester has been — see `zones/planting.ts`.
+    planted: [],
     nextUnitId,
     nextSettlementId: 1,
     nextBuildingId: 1,

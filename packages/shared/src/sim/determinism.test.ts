@@ -336,6 +336,25 @@ function script(): Map<number, Command[]> {
       zoneId: 3,
       targetId: 0,
     }),
+    // A nursery west of the core, on the ground the refused foraging stroke tried to claim — reforestation
+    // needs only fertile soil, so it is accepted where foraging was not. This is what puts `state.planted`
+    // into the digest: a planted tree is a CELL of world state now, and a new state field the golden run
+    // never exercised would be a field the digest does not protect.
+    at(1945, {
+      type: "paintZone",
+      owner: 1,
+      settlementId: 1,
+      kind: ZoneKind.Reforestation,
+      rects: [{ i: 88, j: 96, w: 4, h: 4 }],
+    }),
+    at(1950, {
+      type: "setJob",
+      owner: 1,
+      familyId: 4,
+      job: JobKind.Forester,
+      zoneId: 4,
+      targetId: 0,
+    }),
     // A family raised out of food and wool, late enough that the shepherd has delivered twice. This is
     // the only thing in the script that adds a record to `families`, so it covers both the purchase and
     // the id allocation that follows it.
@@ -464,15 +483,15 @@ describe("the golden run", () => {
     ).toBe(true);
     expect(events.some((e) => e.type === "buildingFinished")).toBe(true);
 
-    // Three zones: the deforestation one, extended by the second stroke rather than joined by a sibling
-    // and then trimmed by the erase, plus a field and a pasture. Asserted because a digest over REFUSED
-    // zone commands would be just as stable as one over accepted ones — and would prove nothing at all.
-    if (state.zones.length !== 3) {
+    // Four zones: the deforestation one, extended by the second stroke rather than joined by a sibling and
+    // then trimmed by the erase, plus a field, a pasture and a nursery. Asserted because a digest over
+    // REFUSED zone commands would be just as stable as one over accepted ones — and would prove nothing.
+    if (state.zones.length !== 4) {
       const reasons = events
         .filter((e) => e.type === "commandRejected")
         .map((e) => `${e.tick}:${e.reason}`)
         .join(", ");
-      throw new Error(`expected three zones, got ${state.zones.length}. rejections: ${reasons}`);
+      throw new Error(`expected four zones, got ${state.zones.length}. rejections: ${reasons}`);
     }
     const zone = state.zones[0]!;
     expect(zone.kind).toBe(ZoneKind.Deforestation);
@@ -542,6 +561,14 @@ describe("the golden run", () => {
     // future change to `FOOD_INTERVAL_TICKS` shows up here as a deliberate decision rather than as a
     // mystery shift in the digest.
     for (const family of state.families) expect(family.fedTick).toBeLessThan(GOLDEN_TICKS);
+
+    // And the forester planted. `state.planted` is the one per-tree fact that IS state, so a digest that
+    // never saw it non-empty would not be protecting it at all.
+    expect(state.planted.length, "the forester planted at least once").toBeGreaterThan(0);
+    const nursery = state.zones.find((z) => z.kind === ZoneKind.Reforestation)!;
+    for (const cell of state.planted) expect(nursery.cells).toContain(cell);
+    // Planting leaves the felling counter alone — the two are different mechanisms on purpose (ADR 0028).
+    expect(nursery.count).toBe(0);
   });
 });
 
@@ -572,8 +599,12 @@ function ctxSize(state: GameState): number {
  * food and wool. Every behaviour assertion above was made to pass BEFORE this constant moved — which is
  * the whole discipline: a digest updated first is a digest that proves nothing, because it would accept
  * whatever the code happened to do.
+ *
+ * Re-baselined at `SIM_VERSION` 10, when a planted tree became a cell of world state. The script now runs
+ * a forester too, so `state.planted` is non-empty at the end and the digest covers it — a new state field
+ * the golden run never exercised would be a field this test does not protect.
  */
-const GOLDEN_CHECKSUM = "fbfdb89c";
+const GOLDEN_CHECKSUM = "489da609";
 
 describe("pause rules", () => {
   const ctx = fixtureContext();

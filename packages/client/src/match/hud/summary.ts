@@ -12,6 +12,9 @@ import {
   upgradeProblem,
   fellsTrees,
   growsCrop,
+  plantsTrees,
+  plantedOn,
+  workerCapOf,
   treesLeft,
   familyProblem,
   settlersProblem,
@@ -184,23 +187,30 @@ export function zoneRows(
   runtime: SimRuntime,
 ): ZoneRowView[] {
   const rows: ZoneRowView[] = [];
+  const planted = new Set(state.planted);
   for (const zone of state.zones) {
     if (zone.settlementId !== settlement.id) continue;
     let workers = 0;
     for (const family of state.families) if (family.zoneId === zone.id) workers++;
+    const cap = workerCapOf(zone.kind, zone.cells.length);
     rows.push({
       id: zone.id,
       kind: zone.kind,
       key: ZONE_KEYS[zone.kind]!,
       cells: zone.cells.length,
-      count: zone.count,
+      // Trees in the ground, for a nursery. Derived from the world's planted set rather than from a
+      // counter on the zone, which is the change that let a plantation outlive its zone.
+      count: plantsTrees(zone.kind) ? plantedOn(planted, zone.cells).length : zone.count,
       treesLeft: fellsTrees(zone.kind)
-        ? treesLeft(runtime.ctx, runtime.trees, zone.cells, zone.count)
+        ? treesLeft(runtime.ctx, runtime.trees, zone.cells, zone.count, planted)
         : null,
+      workers,
+      // `Infinity` does not survive `JSON.stringify` — which the sync uses as its change fingerprint — so
+      // an uncapped zone reports -1 and the panel reads that as "no limit".
+      workerCap: cap === Infinity ? -1 : cap,
       // The crop, for a field only. `null` rather than the raw stage for every other kind, so the panel
       // shows a growing state where there is one and says nothing where there is not.
       stage: growsCrop(zone.kind) ? zone.stage : null,
-      workers,
     });
   }
   return rows;

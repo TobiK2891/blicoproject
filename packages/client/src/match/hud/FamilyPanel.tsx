@@ -31,6 +31,18 @@ export function FamilyPanel(props: { model: HudModel; actions: HudActions }) {
   const jobForZone = (kind: number): string =>
     t(`match.job.${JOB_KEYS[ZONE_JOB[kind as ZoneKindId]]!}`);
 
+  /**
+   * Is this zone already carrying as many families as its area allows?
+   *
+   * `workerCap` is -1 for the four uncapped kinds. The family being reassigned is discounted, because
+   * `jobProblem` discounts it too — so a worker already on this zone can always be re-pointed at it.
+   */
+  const full = (zone: ZoneRowView, row: FamilyRowView): boolean => {
+    if (zone.workerCap < 0) return false;
+    const others = row.zoneId === zone.id ? zone.workers - 1 : zone.workers;
+    return others >= zone.workerCap;
+  };
+
   return (
     <Show when={props.model.settlement() && props.model.families().length > 0}>
       <div class="hud-panel hud-family">
@@ -96,6 +108,12 @@ export function FamilyPanel(props: { model: HudModel; actions: HudActions }) {
                           <button
                             type="button"
                             class="hud-button hud-family-pick-entry"
+                            // A zone at its worker cap would be refused by `setJob`, so the entry is
+                            // disabled and says why — the same rule as the build menu's costs. The family
+                            // already on this zone is not counted against it, because reassigning it here
+                            // is a no-op rather than a second worker.
+                            disabled={full(zone, row)}
+                            title={full(zone, row) ? t("match.reject.zone-crowded") : undefined}
                             onClick={() => {
                               props.actions.setJob(
                                 row.id,
