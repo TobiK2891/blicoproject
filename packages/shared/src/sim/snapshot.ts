@@ -32,8 +32,10 @@ import {
   EMPTY_PATH,
   Phase,
   UnitKind,
+  type ControlId,
   type GameState,
   type PathPoint,
+  type PhaseId,
   type PlayerState,
   type Settlement,
   type Unit,
@@ -106,7 +108,8 @@ export interface SnapshotUnit {
 
 export interface SnapshotPlayer {
   s: number;
-  c: number;
+  /** Two-valued in the simulation too, so the wire schema cannot be stricter than the source. */
+  c: ControlId;
   lp: number;
   pc: number;
   /**
@@ -150,7 +153,7 @@ export interface Snapshot {
   size: number;
   tick: number;
   seed: number;
-  phase: number;
+  phase: PhaseId;
   /** `[by, sinceTick]`, or null. */
   pause: [number, number] | null;
   nextUnitId: number;

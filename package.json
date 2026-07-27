@@ -12,7 +12,8 @@
     "test:watch": "vitest",
     "lint": "eslint \"packages/*/src/**/*.{ts,tsx}\"",
     "format": "prettier --write \"packages/*/src/**/*.{ts,tsx,css,json,md}\"",
-    "typecheck": "tsc -b && tsc -p packages/client/tsconfig.json --noEmit"
+    "typecheck": "tsc -b && tsc -p packages/client/tsconfig.json --noEmit",
+    "dev:server": "pnpm --filter @blico/server dev"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

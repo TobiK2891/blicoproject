@@ -20,6 +20,11 @@ import {
   SETTLEMENT_HALF_EXTENT,
   SETTLEMENT_MIN_SEPARATION,
 } from "../config";
+// The selection cap is a WIRE bound and a game rule at once, so it has exactly one home — in
+// `protocol/limits.ts`. It used to be declared here too, and the compiler caught the collision when
+// the protocol layer landed. That is the same "a duplicated constant will drift" lesson the editor's
+// paintable-biome list taught, only cheaper.
+import { MAX_SELECTION } from "../../protocol/limits";
 import { makeBuildPad } from "../../terrain/pads";
 import { Control, type GameState, type PlayerState, type Unit } from "../types";
 import type { SimRuntime } from "../runtime";
@@ -27,9 +32,6 @@ import { findPath, pathBudgetFor } from "../path/astar";
 import { sameRegion, snapToWalkable } from "../path/grid";
 import { walkableAt } from "../path/los";
 import { PAUSED_COMMANDS, SYSTEM_SLOT, type Command, type Plan } from "./types";
-
-/** Largest selection a single command may address. */
-export const MAX_SELECTION = 64;
 
 /** Rings `snapToWalkable` searches outward from a click. */
 const SNAP_RINGS = 3;

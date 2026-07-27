@@ -24,15 +24,15 @@
  * for the same reason.
  */
 
+// The exchange cadence is a protocol concern — how often peers compare — so it lives with the other
+// wire limits rather than here.
+import { CHECKSUM_EVERY } from "../protocol/limits";
 import { PAD_STEP } from "../terrain/pads";
 import type { SimContext } from "./context";
 import type { GameState } from "./types";
 
 /** Metres per checksum quantization step. */
 export const CHECKSUM_STEP = 1 / 1024;
-
-/** Ticks between checksum exchanges. */
-export const CHECKSUM_EVERY = 100;
 
 const FNV_OFFSET = 0x811c9dc5;
 const FNV_PRIME = 0x01000193;
