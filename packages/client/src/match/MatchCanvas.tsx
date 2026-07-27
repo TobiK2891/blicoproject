@@ -2,7 +2,14 @@ import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import type { PerspectiveCamera } from "three";
 import type { MapControls } from "three/addons/controls/MapControls.js";
-import { extentOf, PAUSE_FREE_RESUME_TICKS, SETTLER_RADIUS, TICK_RATE } from "@blico/shared";
+import {
+  extentOf,
+  felledTrees,
+  fellsTrees,
+  PAUSE_FREE_RESUME_TICKS,
+  SETTLER_RADIUS,
+  TICK_RATE,
+} from "@blico/shared";
 import { MatchView } from "../render/MatchView";
 import { createMatchControls, createViewCamera } from "../render/core/cameras";
 import { CameraDrive } from "../render/core/cameraDrive";
@@ -22,11 +29,14 @@ import { Hud } from "./hud/Hud";
 import { createHudModel, type HudActions } from "./hud/model";
 import {
   buildOptions,
+  familyRows,
   focusSettlement,
   summariseBuilding,
   summariseSettlement,
+  zoneRows,
 } from "./hud/summary";
 import { Placement } from "./placement";
+import { MAX_BRUSH_RADIUS, ZoneBrush, rectsForCells } from "./zoneBrush";
 import { pauseCooldownSeconds } from "./hud/StatusStrip";
 import { PauseOverlay, EndedOverlay, HotkeySheet } from "./hud/Overlays";
 import { useI18n } from "../i18n";
@@ -143,6 +153,10 @@ export function MatchCanvas(props: { code: string | null }) {
     upgradeCentre: () => live?.upgradeCentre(),
     cancelBuilding: (id) => live?.cancelBuilding(id),
     demolishBuilding: (id) => live?.demolishBuilding(id),
+    armZone: (kind) => live?.armZone(kind),
+    brushBy: (delta) => live?.brushBy(delta),
+    setJob: (familyId, job, zoneId, targetId) => live?.setJob(familyId, job, zoneId, targetId),
+    clearZone: (id) => live?.clearZone(id),
   };
   let minimap: Minimap | null = null;
   let minimapCanvas: HTMLCanvasElement | null = null;
@@ -266,6 +280,33 @@ export function MatchCanvas(props: { code: string | null }) {
       /** The settlement the HUD talks about, and the one a placement belongs to. */
       const focus = () => focusSettlement(driver.state, driver.localSlot);
 
+      /**
+       * The zone brush. Sized from the raster, because a cell index only means anything against it.
+       *
+       * Sends on pointer-UP, one command per stroke. Nothing is painted optimistically: the cells
+       * become a zone when the command comes back inside `tickCommands` (invariant 11).
+       */
+      const brush = new ZoneBrush(driver.runtime.ctx.size);
+      const sendStroke = () => {
+        const settlement = focus();
+        const kind = model.brushKind();
+        const batches = brush.flush();
+        if (!settlement || kind === null || batches.length === 0) return;
+        for (const rects of batches) {
+          driver.submit(
+            model.erasing()
+              ? { type: "eraseZone", owner: driver.localSlot, settlementId: settlement.id, rects }
+              : {
+                  type: "paintZone",
+                  owner: driver.localSlot,
+                  settlementId: settlement.id,
+                  kind,
+                  rects,
+                },
+          );
+        }
+      };
+
       const placement = new Placement({
         driver,
         view: activeView,
@@ -317,6 +358,43 @@ export function MatchCanvas(props: { code: string | null }) {
         demolishBuilding: (id) => {
           driver.submit({ type: "demolishBuilding", owner: driver.localSlot, buildingId: id });
           model.setBuilding(null);
+        },
+        armZone: (kind) => {
+          // Arming a brush disarms a building and vice versa: both take over the left mouse button, and
+          // two tools live at once is how a click ends up doing the thing the player did not pick.
+          const next = model.brushKind() === kind ? null : kind;
+          model.setBrushKind(next);
+          if (next !== null) placement.cancel();
+          brush.cancel();
+        },
+        brushBy: (delta) => {
+          const next = model.brushRadius() + delta;
+          model.setBrushRadius(next < 0 ? 0 : next > MAX_BRUSH_RADIUS ? MAX_BRUSH_RADIUS : next);
+        },
+        setJob: (familyId, job, zoneId, targetId) => {
+          driver.submit({
+            type: "setJob",
+            owner: driver.localSlot,
+            familyId,
+            job,
+            zoneId,
+            targetId,
+          });
+        },
+        clearZone: (id) => {
+          // Erasing a zone is erasing all its cells: there is no delete-by-id command, because a whole
+          // zone is just the limiting case of a rub-out and one code path is easier to trust than two.
+          const zone = driver.state.zones.find((entry) => entry.id === id);
+          const settlement = focusSettlement(driver.state, driver.localSlot);
+          if (!zone || !settlement) return;
+          for (const rects of rectsForCells(zone.cells, driver.runtime.ctx.size)) {
+            driver.submit({
+              type: "eraseZone",
+              owner: driver.localSlot,
+              settlementId: settlement.id,
+              rects,
+            });
+          }
         },
       };
 
@@ -396,6 +474,10 @@ export function MatchCanvas(props: { code: string | null }) {
        */
       let lastSettlement = "";
       let lastOptions = "";
+      let lastZones = "";
+      let lastFamilies = "";
+      let lastFelling = "";
+      let lastZoneCells = "";
 
       const syncEconomy = () => {
         const settlement = focus();
@@ -410,6 +492,55 @@ export function MatchCanvas(props: { code: string | null }) {
         if (optionsKey !== lastOptions) {
           lastOptions = optionsKey;
           model.setBuildOptions(options);
+        }
+        // Zones and families, string-compared for the same reason the options are: these feed `For`
+        // lists, and handing Solid fresh objects twenty times a second would tear the rows down and
+        // rebuild them between a click's press and release.
+        const zoneList = settlement ? zoneRows(driver.state, settlement, driver.runtime) : [];
+        const zoneKey = JSON.stringify(zoneList);
+        if (zoneKey !== lastZones) {
+          lastZones = zoneKey;
+          model.setZones(zoneList);
+        }
+
+        // The ground overlay. Keyed on the CELLS rather than on the panel rows, because a zone's row
+        // changes when a worker is assigned to it and the tint does not — and rebuilding a few thousand
+        // vertices for that would be a stutter on every job change.
+        //
+        // Only this player's zones are drawn: a zone is an instruction to your own families, so showing
+        // an opponent's would be reading their plans off the ground (ADR 0021).
+        let cellKey = "";
+        const own: { kind: number; cells: readonly number[] }[] = [];
+        for (const zone of driver.state.zones) {
+          if (zone.owner !== driver.localSlot) continue;
+          own.push({ kind: zone.kind, cells: zone.cells });
+          cellKey += `${zone.id}:${zone.kind}:${zone.cells.length}:${zone.cells[0] ?? -1},`;
+        }
+        if (cellKey !== lastZoneCells) {
+          lastZoneCells = cellKey;
+          activeView.setZones(own);
+        }
+        const familyList = settlement ? familyRows(driver.state, settlement) : [];
+        const familyKey = JSON.stringify(familyList);
+        if (familyKey !== lastFamilies) {
+          lastFamilies = familyKey;
+          model.setFamilies(familyList);
+        }
+
+        // Felled trees, keyed on the felling COUNTS rather than diffed per tree. A zone's count is the
+        // only thing that changes when a tree comes down, so this is one small string per tick against
+        // re-deriving every zone's canonical trees at 20 Hz.
+        //
+        // Every player's zones, not just the local one's: a foreign wood being cut is terrain changing,
+        // and a stump that only appeared for its owner would be the two windows disagreeing about the
+        // world. The fog decides whether it can be SEEN; the tree either exists or does not.
+        let fellingKey = "";
+        for (const zone of driver.state.zones) {
+          if (fellsTrees(zone.kind)) fellingKey += `${zone.id}:${zone.count},`;
+        }
+        if (fellingKey !== lastFelling) {
+          lastFelling = fellingKey;
+          activeView.setFelledTrees(felledTrees(driver.state, driver.runtime));
         }
         const selected = model.building();
         if (selected) {
@@ -441,6 +572,18 @@ export function MatchCanvas(props: { code: string | null }) {
         placement,
         onBuildingPicked: (id) => {
           model.setBuilding(id === null ? null : summariseBuilding(driver.state, id));
+        },
+        zone: {
+          brush,
+          kind: model.brushKind,
+          radius: model.brushRadius,
+          setErasing: model.setErasing,
+          commit: sendStroke,
+          disarm: () => {
+            model.setBrushKind(null);
+            model.setErasing(false);
+          },
+          resize: (delta) => actions.brushBy(delta),
         },
       });
 

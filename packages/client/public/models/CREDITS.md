@@ -28,7 +28,28 @@ deterministically from one seeded PRNG, so a rebuild is byte-identical.
 | Path | Contents |
 | --- | --- |
 | `units/*.glb` | Nine roles — Settler, Inhabitant, Collector, Fisher, Lumberjack, Sower, Harvester, GoodTransporter, LumberjackTransporter |
-| `buildings/LivingQuarter1/*.glb` | The hut, in its five construction states |
+| `buildings/Bakery/*.glb` | The bakery, five states |
+| `buildings/Encampment/*.glb` | The Camp — a settlement's stage-one core |
+| `buildings/FishingHut/*.glb` | The fishing hut |
+| `buildings/ForagingHut/*.glb` | The collector hut |
+| `buildings/Granary/*.glb` | The granary |
+| `buildings/LivingQuarter1/*.glb` | The hut |
+| `buildings/LogStorage/*.glb` | The log store |
+| `buildings/SettlementCenter/*.glb` | The Centre — stage two of a core |
+| `buildings/Warehouse/*.glb` | The warehouse |
+
+Each building ships all five construction states, so nine kinds is forty-five files.
+
+Three folder names deliberately disagree with the code's name for the kind —
+`Encampment` is the Camp, `ForagingHut` is the collector hut, `LivingQuarter1` is
+the hut, and `SettlementCenter` keeps the American spelling the art uses. The
+mapping lives in `BUILDING_FOLDER`; renaming delivered art to match a code name is
+how a pipeline and a repository drift apart.
+
+**Not shipped**, though the pipeline builds them: `BridgeStraight` and `Outpost`
+are not `BuildingKind`s yet, and copying ten unused files would cost megabytes for
+nothing. `ShepherdHut` has no folder yet and falls back to the procedural
+placeholder, which is the fallback path working as designed rather than a gap.
 
 Every one of these is two materials (`GrayLight`, `GrayDark`), no textures, flat
 shaded, built to the size classes in `Blico Assets\STYLE.md`.

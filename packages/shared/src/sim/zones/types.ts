@@ -76,6 +76,22 @@ function buildJobZone(): Record<JobId, ZoneKindId | null> {
   return table;
 }
 
+/**
+ * Kinds a player may brush from the zone tool.
+ *
+ * All six, including Agriculture and Meadow, whose jobs arrive with the Farmer and the Shepherd. The
+ * same arrangement `PLACEABLE_KINDS` has for the build menu: one list the UI reads, so a kind can be
+ * withheld without touching the enum.
+ */
+export const PAINTABLE_ZONES: ZoneKindId[] = [
+  ZoneKind.Deforestation,
+  ZoneKind.Foraging,
+  ZoneKind.Reforestation,
+  ZoneKind.Fishing,
+  ZoneKind.Agriculture,
+  ZoneKind.Meadow,
+];
+
 /** Does this kind's work consume the trees it stands on? Only felling does. */
 export function fellsTrees(kind: ZoneKindId): boolean {
   return kind === ZoneKind.Deforestation;

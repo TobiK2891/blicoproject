@@ -36,6 +36,10 @@ function delegating(): { actions: HudActions; setLive: (next: HudActions) => voi
       upgradeCentre: () => live?.upgradeCentre(),
       cancelBuilding: (id) => live?.cancelBuilding(id),
       demolishBuilding: (id) => live?.demolishBuilding(id),
+      armZone: (kind) => live?.armZone(kind),
+      brushBy: (delta) => live?.brushBy(delta),
+      setJob: (f, j, z, tgt) => live?.setJob(f, j, z, tgt),
+      clearZone: (id) => live?.clearZone(id),
     },
   };
 }
@@ -51,6 +55,10 @@ function noop(): HudActions {
     upgradeCentre: () => {},
     cancelBuilding: () => {},
     demolishBuilding: () => {},
+    armZone: () => {},
+    brushBy: () => {},
+    setJob: () => {},
+    clearZone: () => {},
   };
 }
 

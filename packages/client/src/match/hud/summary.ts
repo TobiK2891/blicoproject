@@ -10,11 +10,24 @@ import {
   affordProblem,
   isCore,
   upgradeProblem,
+  fellsTrees,
+  treesLeft,
+  JobKind,
+  JOB_KEYS,
+  STALL_KEYS,
+  ZONE_KEYS,
   type Building,
   type GameState,
   type Settlement,
+  type SimRuntime,
 } from "@blico/shared";
-import type { BuildOption, BuildingPanelView, SettlementView } from "./model";
+import type {
+  BuildOption,
+  BuildingPanelView,
+  FamilyRowView,
+  SettlementView,
+  ZoneRowView,
+} from "./model";
 
 /**
  * Turning simulation state into what the HUD shows.
@@ -63,7 +76,13 @@ export function summariseSettlement(state: GameState, settlement: Settlement): S
   for (const family of state.families) {
     if (family.settlementId !== settlement.id) continue;
     families++;
-    if (family.phase === BuildPhase.Idle && family.siteId === 0) idle++;
+    // Idle means idle on BOTH counts. A family with a job is not free to be given a building site even
+    // while it happens to be standing still between cycles, and the simulation's own
+    // `idleFamilyIndex` agrees — a count that disagreed with it would offer a build the placement
+    // would then refuse for "no idle family".
+    if (family.phase === BuildPhase.Idle && family.siteId === 0 && family.job === JobKind.None) {
+      idle++;
+    }
   }
 
   return {
@@ -109,6 +128,62 @@ export function summariseBuilding(state: GameState, id: number): BuildingPanelVi
     residents,
     canDemolish: !isCore(building.kind),
   };
+}
+
+/**
+ * The settlement's zones, in id order.
+ *
+ * `treesLeft` is only asked of a felling zone, because it is the only kind whose work runs out — and
+ * asking it derives that zone's chunks, which is why it is not computed for kinds that would never
+ * show the number.
+ */
+export function zoneRows(
+  state: GameState,
+  settlement: Settlement,
+  runtime: SimRuntime,
+): ZoneRowView[] {
+  const rows: ZoneRowView[] = [];
+  for (const zone of state.zones) {
+    if (zone.settlementId !== settlement.id) continue;
+    let workers = 0;
+    for (const family of state.families) if (family.zoneId === zone.id) workers++;
+    rows.push({
+      id: zone.id,
+      kind: zone.kind,
+      key: ZONE_KEYS[zone.kind]!,
+      cells: zone.cells.length,
+      count: zone.count,
+      treesLeft: fellsTrees(zone.kind)
+        ? treesLeft(runtime.ctx, runtime.trees, zone.cells, zone.count)
+        : null,
+      workers,
+    });
+  }
+  return rows;
+}
+
+/**
+ * One row per family: what it is doing, and why it is not.
+ *
+ * `problem` comes from the simulation's own `jobProblem`, so a row cannot offer a job that would then
+ * be refused — the same arrangement `affordProblem` has with the build menu.
+ */
+export function familyRows(state: GameState, settlement: Settlement): FamilyRowView[] {
+  const rows: FamilyRowView[] = [];
+  for (const family of state.families) {
+    if (family.settlementId !== settlement.id) continue;
+    const home = state.buildings.find((b) => b.id === family.homeId);
+    rows.push({
+      id: family.id,
+      job: family.job,
+      jobKey: JOB_KEYS[family.job]!,
+      zoneId: family.zoneId,
+      building: family.siteId !== 0,
+      stallKey: STALL_KEYS[family.stall]!,
+      homeKey: home ? BUILDING_KEYS[home.kind]! : null,
+    });
+  }
+  return rows;
 }
 
 /**

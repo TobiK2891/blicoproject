@@ -128,21 +128,25 @@ export type BuildingKey = (typeof BUILDING_KEYS)[number];
 /**
  * Which asset folder holds a kind's five states.
  *
- * `Hut` points at `LivingQuarter1` rather than at `Hut` because that is what the authored set
- * calls it, and renaming a delivered asset to match a code name is how an art pipeline and a
- * repository drift apart. Everything else names a folder that does not exist yet; the render
- * catalogue falls back to a placeholder for those and says so once.
+ * Four of these do not match their code name, and the mapping exists rather than the folders being
+ * renamed: renaming a delivered asset to match a code name is how an art pipeline and a repository
+ * drift apart. So `Camp` is `Encampment`, `CollectorHut` is `ForagingHut`, `Hut` is `LivingQuarter1`,
+ * and `Centre` is `SettlementCenter` — with the American spelling the art uses, against the British
+ * one the code uses everywhere else.
+ *
+ * `ShepherdHut` names a folder that does not exist yet; the render catalogue falls back to the
+ * procedural placeholder for it and says so once.
  */
 export const BUILDING_FOLDER: Record<BuildingKindId, string> = {
-  [BuildingKind.Camp]: "Camp",
-  [BuildingKind.Centre]: "SettlementCentre",
+  [BuildingKind.Camp]: "Encampment",
+  [BuildingKind.Centre]: "SettlementCenter",
   [BuildingKind.Hut]: "LivingQuarter1",
   [BuildingKind.Granary]: "Granary",
   [BuildingKind.LogStorage]: "LogStorage",
   [BuildingKind.Warehouse]: "Warehouse",
   [BuildingKind.FishingHut]: "FishingHut",
   [BuildingKind.ShepherdHut]: "ShepherdHut",
-  [BuildingKind.CollectorHut]: "CollectorHut",
+  [BuildingKind.CollectorHut]: "ForagingHut",
   [BuildingKind.Bakery]: "Bakery",
 };
 

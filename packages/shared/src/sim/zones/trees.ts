@@ -47,6 +47,7 @@
 import { CHUNK_CELLS, type Heightfield } from "../../terrain/field";
 import { scatterChunk } from "../../terrain/scatter";
 import type { SimContext } from "../context";
+import { fellsTrees, type ZoneKindId } from "./types";
 
 /**
  * One canonical tree.
@@ -254,6 +255,37 @@ export function countTreesOnCells(
   let total = 0;
   for (const cell of cells) total += index.byCell.get(cell)?.length ?? 0;
   return total;
+}
+
+/**
+ * Which trees have been cut down, as chunk key → instance indices.
+ *
+ * The renderer's question, answered by the simulation's rule: a felling zone's gone trees are the
+ * FIRST `count` of its own trees in canonical order (ADR 0028). Returning the generator's `(chunk,
+ * index)` identity rather than positions is what makes the tree that vanishes on one peer provably the
+ * tree that vanished on the other — no float comparison, no tolerance.
+ *
+ * Every zone in the state, not one player's: a wood being cut is the world changing, and a stump that
+ * appeared only for its owner would be two clients disagreeing about the terrain. Whether it can be
+ * SEEN is the fog's business, which is a separate filter over a shared truth.
+ */
+export function felledTrees(
+  state: { zones: readonly { kind: number; cells: readonly number[]; count: number }[] },
+  runtime: { ctx: SimContext; trees: TreeIndex },
+): Map<number, Set<number>> {
+  const gone = new Map<number, Set<number>>();
+  for (const zone of state.zones) {
+    if (zone.count <= 0 || !fellsTrees(zone.kind as ZoneKindId)) continue;
+    const trees = treesOnCells(runtime.ctx, runtime.trees, zone.cells);
+    const taken = zone.count < trees.length ? zone.count : trees.length;
+    for (let k = 0; k < taken; k++) {
+      const tree = trees[k]!;
+      const set = gone.get(tree.chunkKey);
+      if (set) set.add(tree.index);
+      else gone.set(tree.chunkKey, new Set([tree.index]));
+    }
+  }
+  return gone;
 }
 
 /** How many trees a deforestation zone has left to fell. Clamped: see the test for why. */

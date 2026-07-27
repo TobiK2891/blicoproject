@@ -101,16 +101,41 @@ export class ZoneBrush {
   flush(): ZoneRect[][] {
     this.active = false;
     if (this.touched.size === 0) return [];
-    const rects = coalesce(this.touched, this.size);
+    const batches = rectsForCells(this.touched, this.size);
     this.touched.clear();
-
-    const batches: ZoneRect[][] = [];
-    for (let k = 0; k < rects.length; k += MAX_ZONE_RECTS_PER_COMMAND) {
-      batches.push(rects.slice(k, k + MAX_ZONE_RECTS_PER_COMMAND));
-    }
     return batches;
   }
 }
+
+/**
+ * Coalesce a cell set and split it into per-command batches.
+ *
+ * Shared by the brush and by "rub out this whole zone", which is the same operation over a cell set
+ * that came from the state rather than from the pointer. One code path for both is easier to trust
+ * than a delete-by-id command that would have to agree with the brush about what erasing means.
+ */
+export function rectsForCells(
+  cells: ReadonlySet<number> | readonly number[],
+  size: number,
+): ZoneRect[][] {
+  const set = cells instanceof Set ? cells : new Set(cells);
+  if (set.size === 0) return [];
+  const rects = coalesce(set, size);
+  const batches: ZoneRect[][] = [];
+  for (let k = 0; k < rects.length; k += MAX_ZONE_RECTS_PER_COMMAND) {
+    batches.push(rects.slice(k, k + MAX_ZONE_RECTS_PER_COMMAND));
+  }
+  return batches;
+}
+
+/**
+ * Largest brush radius, in cells.
+ *
+ * Eight cells is a 128 m disc — half a settlement's working radius, so one stroke can rough in a zone
+ * and a smaller brush trims it. Larger would mostly paint outside the radius and be trimmed away by the
+ * validator, which reads as the brush not working.
+ */
+export const MAX_BRUSH_RADIUS = 8;
 
 /**
  * Turn a cell set into rectangles: consecutive runs per row, then merged down columns.

@@ -107,6 +107,7 @@ export class TerrainView {
   /** Stored so a `setScatterGround` before `loadModels` still takes effect. */
   private scatterGround: GroundSampler | undefined;
   private scatterExcludes: ((x: number, z: number) => boolean) | undefined;
+  private felledTrees: ReadonlyMap<number, ReadonlySet<number>> = new Map();
 
   private overlay: OverlayMode = "terrain";
   private extent: number;
@@ -185,6 +186,18 @@ export class TerrainView {
     this.scatter?.setGround(ground, excludes);
   }
 
+  /**
+   * Trees the simulation says are gone.
+   *
+   * Remembered as well as forwarded, for the same reason the ground sampler is: the scatter layer may
+   * not exist yet when a match restores a state that already has felled trees, and re-applying on
+   * creation is what stops those trees growing back on a rejoin.
+   */
+  setFelledTrees(felled: ReadonlyMap<number, ReadonlySet<number>>): void {
+    this.felledTrees = felled;
+    this.scatter?.setFelledTrees(felled);
+  }
+
   /** Load the scatter models once, then start populating chunks. */
   async loadModels(): Promise<void> {
     this.protos = await loadProtos(ALL_MODEL_URLS);
@@ -204,6 +217,9 @@ export class TerrainView {
       ...(this.scatterGround ? { ground: this.scatterGround } : {}),
       ...(this.scatterExcludes ? { excludes: this.scatterExcludes } : {}),
     });
+    // Re-applied on creation: a match that restored a snapshot with felled trees builds this layer
+    // after the fact, and without this those trees would grow back on a rejoin.
+    this.scatter.setFelledTrees(this.felledTrees);
     this.scene.add(this.scatter.group);
   }
 

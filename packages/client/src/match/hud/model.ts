@@ -82,6 +82,36 @@ export interface BuildingPanelView {
   canDemolish: boolean;
 }
 
+/** One of the settlement's zones, for the zone panel. */
+export interface ZoneRowView {
+  id: number;
+  kind: number;
+  /** i18n key suffix, e.g. `deforestation`. */
+  key: string;
+  cells: number;
+  /** Trees felled, or planted. */
+  count: number;
+  /** Trees still standing, for a felling zone only — null for every other kind. */
+  treesLeft: number | null;
+  /** Families assigned to it. */
+  workers: number;
+}
+
+/** One family's row: what it does and why it is stuck. */
+export interface FamilyRowView {
+  id: number;
+  job: number;
+  /** i18n key suffix, e.g. `lumberjack`. */
+  jobKey: string;
+  zoneId: number;
+  /** True while it is occupied on a construction site, which no job may override. */
+  building: boolean;
+  /** i18n key suffix under `match.stall`, `none` when it is fine. */
+  stallKey: string;
+  /** i18n key suffix of the building it lives in, or null. */
+  homeKey: string | null;
+}
+
 export interface HudModel {
   tick: Accessor<number>;
   setTick: Setter<number>;
@@ -130,6 +160,25 @@ export interface HudModel {
   /** The selected building, or null. */
   building: Accessor<BuildingPanelView | null>;
   setBuilding: Setter<BuildingPanelView | null>;
+
+  /** The settlement's zones. */
+  zones: Accessor<ZoneRowView[]>;
+  setZones: Setter<ZoneRowView[]>;
+  /** Its families, one row each. */
+  families: Accessor<FamilyRowView[]>;
+  setFamilies: Setter<FamilyRowView[]>;
+  /** Which zone kind the brush is armed with, or null. */
+  brushKind: Accessor<number | null>;
+  setBrushKind: Setter<number | null>;
+  /** Brush radius in CELLS — the grid the player is painting on. */
+  brushRadius: Accessor<number>;
+  setBrushRadius: Setter<number>;
+  /** True while the brush rubs out instead of painting. */
+  erasing: Accessor<boolean>;
+  setErasing: Setter<boolean>;
+  /** Which family's job picker is open, or null. */
+  pickingFor: Accessor<number | null>;
+  setPickingFor: Setter<number | null>;
 }
 
 export function createHudModel(): HudModel {
@@ -150,8 +199,28 @@ export function createHudModel(): HudModel {
   const [armedRot, setArmedRot] = createSignal(0);
   const [placeProblem, setPlaceProblem] = createSignal<string | null>(null);
   const [building, setBuilding] = createSignal<BuildingPanelView | null>(null);
+  const [zones, setZones] = createSignal<ZoneRowView[]>([]);
+  const [families, setFamilies] = createSignal<FamilyRowView[]>([]);
+  const [brushKind, setBrushKind] = createSignal<number | null>(null);
+  // Two cells across to start: wide enough that a stroke is not pixel work, narrow enough to trace a
+  // shoreline.
+  const [brushRadius, setBrushRadius] = createSignal(2);
+  const [erasing, setErasing] = createSignal(false);
+  const [pickingFor, setPickingFor] = createSignal<number | null>(null);
 
   return {
+    zones,
+    setZones,
+    families,
+    setFamilies,
+    brushKind,
+    setBrushKind,
+    brushRadius,
+    setBrushRadius,
+    erasing,
+    setErasing,
+    pickingFor,
+    setPickingFor,
     settlement,
     setSettlement,
     buildOptions,
@@ -201,4 +270,12 @@ export interface HudActions {
   upgradeCentre: () => void;
   cancelBuilding: (id: number) => void;
   demolishBuilding: (id: number) => void;
+  /** Arm a zone kind for painting, or disarm by passing the one already armed. */
+  armZone: (kind: number) => void;
+  /** Step the brush radius by `delta` cells. */
+  brushBy: (delta: number) => void;
+  /** Give a family a job. `zoneId` for the jobs that need ground, `targetId` for a transporter. */
+  setJob: (familyId: number, job: number, zoneId: number, targetId: number) => void;
+  /** Rub out a whole zone, by erasing every cell it holds. */
+  clearZone: (id: number) => void;
 }

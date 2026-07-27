@@ -135,6 +135,14 @@ export class ScatterLayer {
   private readonly loaded = new Map<ScatterKind, Map<number, LoadedChunk>>();
   private ground: GroundSampler;
   private excludes: ((x: number, z: number) => boolean) | undefined;
+  /**
+   * Trees a lumberjack has taken, as chunk key → instance indices.
+   *
+   * Keyed by the generator's own `(chunk, index)` identity rather than by position, because that is
+   * exactly how the simulation names a felled tree (ADR 0028) — so the tree that vanishes here is
+   * provably the tree the simulation removed, on every peer, without comparing floats.
+   */
+  private felled: ReadonlyMap<number, ReadonlySet<number>> = new Map();
 
   constructor(opts: ScatterLayerOpts) {
     this.field = opts.field;
@@ -173,6 +181,29 @@ export class ScatterLayer {
     this.ground = ground;
     this.excludes = excludes;
     this.clear();
+  }
+
+  /**
+   * Replace the felled set and rebuild the chunks it touches.
+   *
+   * Only the affected chunks, not everything: felling one tree must not drop a map's worth of
+   * vegetation and rebuild it, which at 20 Hz would be a slideshow. Rocks are untouched — nothing
+   * fells a boulder — so only the tree layer is invalidated.
+   */
+  setFelledTrees(felled: ReadonlyMap<number, ReadonlySet<number>>): void {
+    const affected = new Set<number>();
+    for (const key of felled.keys()) affected.add(key);
+    for (const key of this.felled.keys()) affected.add(key);
+    this.felled = felled;
+
+    const trees = this.loaded.get("tree");
+    if (!trees) return;
+    for (const key of affected) {
+      const entry = trees.get(key);
+      if (!entry) continue;
+      this.dropChunk(entry);
+      trees.delete(key);
+    }
   }
 
   /** Drop the built chunks covering a vertex rectangle, so they rebuild. */
@@ -281,6 +312,10 @@ export class ScatterLayer {
       spacingScale: 1,
     });
     const stride = strideFor(band, this.preset.scatterThin);
+    // Felling is per (chunk, index), and `index` below is the position in this same unfiltered output —
+    // which is why the LOD stride had to become an index stride rather than a wider spacing. Under the
+    // old scheme these indices would name different trees at different distances.
+    const gone = kind === "tree" ? this.felled.get(key) : undefined;
 
     const meshes: InstancedMesh[] = [];
     if (instances.length > 0) {
@@ -291,6 +326,9 @@ export class ScatterLayer {
         // band, which is what lets a chunk be rebuilt into a different band without the trees
         // that stay visible appearing to move.
         if (index % stride !== 0) continue;
+        // Cut down. Checked against the FULL index, so a tree stays felled at every quality tier and
+        // in every distance band.
+        if (gone?.has(index)) continue;
         const inst = instances[index]!;
         // Clearance. ADR 0015 lists "no notion of clearance around buildings" as a known
         // limitation; a settlement's levelled pad is what makes it acute — trees standing on a

@@ -24,7 +24,7 @@ export function BuildingPanel(props: { model: HudModel; actions: HudActions }) {
   return (
     <Show when={props.model.building()}>
       {(building) => (
-        <div class="hud-panel hud-building" style={{ "grid-area": "mid-right" }}>
+        <div class="hud-panel hud-building">
           <div class="hud-settlement-head">{t(`match.build.${building().key}`)}</div>
 
           <Show when={!building().built}>

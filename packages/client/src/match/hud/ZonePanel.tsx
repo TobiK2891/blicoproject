@@ -1,0 +1,115 @@
+import { For, Index, Show } from "solid-js";
+import { PAINTABLE_ZONES, ZONE_KEYS } from "@blico/shared";
+import { useI18n } from "../../i18n";
+import type { HudActions, HudModel, ZoneRowView } from "./model";
+
+/**
+ * The zone tool: pick a kind, set a brush, and see what the settlement already has.
+ *
+ * ## The picker is `Index`, the list is `For`
+ *
+ * Both are deliberate and for the reason `BuildMenu` records at length. The KIND buttons are a fixed
+ * set in a fixed order, so `Index` keys them by position and the nodes survive the twenty
+ * recomputations a second the tick pump causes — `For` would tear them down between a real click's
+ * press and release and swallow the click entirely.
+ *
+ * The zone LIST is genuinely a changing set: zones appear, grow and vanish, and their ids are stable
+ * identities. `For` keyed on the row object is right there, and the canvas only replaces those objects
+ * when something about them actually changed.
+ */
+export function ZonePanel(props: { model: HudModel; actions: HudActions }) {
+  const { t } = useI18n();
+
+  const kindLabel = (kind: number): string => t(`match.zone.${ZONE_KEYS[kind]!}`);
+
+  /**
+   * What a row says about its progress: trees left for a felling zone, planted for a nursery, and
+   * otherwise just its size.
+   *
+   * `count` goes in raw — `t` formats numbers for the locale itself and picks the plural form from it,
+   * so pre-formatting with `n()` would hand it a string and lose both.
+   */
+  const rowDetail = (row: ZoneRowView): string => {
+    if (row.treesLeft !== null) return t("match.zone.treesLeft", { count: row.treesLeft });
+    if (row.count > 0) return t("match.zone.planted", { count: row.count });
+    return t("match.zone.cells", { count: row.cells });
+  };
+
+  return (
+    <Show when={props.model.settlement()}>
+      <div class="hud-panel hud-zone">
+        <div class="hud-zone-head">{t("match.zone.title")}</div>
+
+        <div class="hud-zone-kinds">
+          <Index each={PAINTABLE_ZONES}>
+            {(kind) => (
+              <button
+                type="button"
+                class="hud-button hud-zone-kind"
+                classList={{ "hud-zone-armed": props.model.brushKind() === kind() }}
+                title={kindLabel(kind())}
+                onClick={() => props.actions.armZone(kind())}
+              >
+                {kindLabel(kind())}
+              </button>
+            )}
+          </Index>
+        </div>
+
+        <Show when={props.model.brushKind() !== null}>
+          <div class="hud-zone-brush">
+            <span class="hud-dim">{t("match.zone.radius")}</span>
+            <button
+              type="button"
+              class="hud-button hud-zone-step"
+              onClick={() => props.actions.brushBy(-1)}
+            >
+              −
+            </button>
+            <span class="hud-zone-radius">{props.model.brushRadius()}</span>
+            <button
+              type="button"
+              class="hud-button hud-zone-step"
+              onClick={() => props.actions.brushBy(1)}
+            >
+              +
+            </button>
+            <Show when={props.model.erasing()}>
+              <span class="hud-warn hud-zone-erasing">{t("match.zone.erase")}</span>
+            </Show>
+          </div>
+          {/* Only while a kind is armed. A permanent hint is noise; this is exactly when the controls
+              need explaining. */}
+          <div class="hud-dim hud-zone-hint">{t("match.zone.hint")}</div>
+        </Show>
+
+        <Show
+          when={props.model.zones().length > 0}
+          fallback={<div class="hud-dim hud-zone-empty">{t("match.zone.empty")}</div>}
+        >
+          <ul class="hud-zone-list">
+            <For each={props.model.zones()}>
+              {(row) => (
+                <li class="hud-zone-row">
+                  <span class="hud-zone-name">{kindLabel(row.kind)}</span>
+                  <span class="hud-dim hud-zone-detail">{rowDetail(row)}</span>
+                  <span class="hud-dim hud-zone-workers">
+                    {t("match.zone.workers", { count: row.workers })}
+                  </span>
+                  <button
+                    type="button"
+                    class="hud-button hud-zone-clear"
+                    title={t("match.zone.erase")}
+                    onClick={() => props.actions.clearZone(row.id)}
+                  >
+                    ×
+                  </button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+      </div>
+    </Show>
+  );
+}

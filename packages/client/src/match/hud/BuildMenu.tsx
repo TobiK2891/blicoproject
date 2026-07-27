@@ -32,7 +32,7 @@ export function BuildMenu(props: { model: HudModel; actions: HudActions }) {
 
   return (
     <Show when={props.model.settlement() && props.model.buildOptions().length > 0}>
-      <div class="hud-panel hud-build" style={{ "grid-area": "mid-left" }}>
+      <div class="hud-panel hud-build">
         <div class="hud-build-head">{t("match.build.title")}</div>
         {/*
           `Index`, NOT `For`, and this is a correctness fix rather than an optimisation.

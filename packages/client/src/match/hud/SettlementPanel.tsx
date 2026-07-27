@@ -21,7 +21,7 @@ export function SettlementPanel(props: { model: HudModel; actions: HudActions })
   return (
     <Show when={props.model.settlement()}>
       {(settlement) => (
-        <div class="hud-panel hud-settlement" style={{ "grid-area": "mid-right" }}>
+        <div class="hud-panel hud-settlement">
           <div class="hud-settlement-head">
             {t(settlement().upgraded ? "match.build.centre" : "match.build.camp")}
           </div>

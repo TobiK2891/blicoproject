@@ -8,6 +8,7 @@ import { CHARACTER_HEIGHT_M } from "../render/units/catalogue";
 import type { MatchView } from "../render/MatchView";
 import type { MatchDriver } from "./driver";
 import type { Placement } from "./placement";
+import type { ZoneBrush } from "./zoneBrush";
 import {
   CLICK_TOL_PX,
   MARQUEE_MIN_PX,
@@ -52,6 +53,27 @@ export interface MatchInputOpts {
   placement: Placement;
   /** A building was clicked, or the selection was cleared. */
   onBuildingPicked: (id: number | null) => void;
+  /**
+   * Zone mode: the brush, and the state that says whether it is armed.
+   *
+   * A third claimant on the left button, after selection and placement, so the three are resolved in
+   * one place — `onPointerUp` — rather than each guessing whether the others are active.
+   */
+  zone: {
+    brush: ZoneBrush;
+    /** Armed kind, or null when the tool is off. */
+    kind: () => number | null;
+    /** Brush radius in cells. */
+    radius: () => number;
+    /** Called with true while shift is held, so the panel can show it is rubbing out. */
+    setErasing: (erasing: boolean) => void;
+    /** Stroke finished — send it. */
+    commit: () => void;
+    /** Put the tool away. */
+    disarm: () => void;
+    /** Step the radius. */
+    resize: (delta: number) => void;
+  };
 }
 
 /**
@@ -186,9 +208,20 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
         placement.turn(e.code === "KeyE" ? 1 : -1);
         return;
       }
+      // The brush's size, while it is armed. Bracket keys because they are what every paint program
+      // uses for a brush, and because nothing else in the match wants them.
+      if (opts.zone.kind() !== null && (e.code === "BracketLeft" || e.code === "BracketRight")) {
+        opts.zone.resize(e.code === "BracketRight" ? 1 : -1);
+        return;
+      }
       if (e.code === "Escape") {
-        // Escape backs out of build mode first, and only clears the selection once there is no
-        // building armed — one key, most-specific-thing-first.
+        // Escape backs out of the most specific thing first: the brush, then build mode, then the
+        // selection. One key, three depths, and never two at once.
+        if (opts.zone.kind() !== null) {
+          opts.zone.brush.cancel();
+          opts.zone.disarm();
+          return;
+        }
         if (placement.active) {
           placement.cancel();
           return;
@@ -231,6 +264,13 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
       dragFrom = { x: e.clientX, y: e.clientY };
       dragButton = e.button;
       dom.setPointerCapture(e.pointerId);
+      // Start the stroke on the way DOWN and paint the first cell immediately, so a single click
+      // paints rather than needing a wiggle to register.
+      if (e.button === 0 && opts.zone.kind() !== null) {
+        opts.zone.setErasing(e.shiftKey);
+        opts.zone.brush.begin();
+        paintAt(e.clientX, e.clientY);
+      }
     }
   };
 
@@ -238,10 +278,32 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
     const rect = dom.getBoundingClientRect();
     drive.setPointer(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height, true);
     if (placement.active) placement.aim(e.clientX, e.clientY);
+
+    if (opts.zone.kind() !== null) {
+      opts.zone.setErasing(e.shiftKey);
+      // Painting continues on every move while the button is down, so a drag lays a continuous band
+      // rather than dotting the cells the events happened to land on.
+      if (opts.zone.brush.painting) paintAt(e.clientX, e.clientY);
+      // No marquee while the brush owns the button: the two would draw over each other.
+      return;
+    }
+
     if (dragFrom && dragButton === 0) {
       const box = rectFrom(dragFrom.x, dragFrom.y, e.clientX, e.clientY);
       opts.onMarquee(rectSpan(box) >= MARQUEE_MIN_PX ? box : null);
     }
+  };
+
+  /** Project the cursor onto the ground and add its disc of cells to the stroke. */
+  const paintAt = (clientX: number, clientY: number): void => {
+    const ground = screenToGround(clientX, clientY, dom, camera, field());
+    if (!ground) return;
+    const cellSize = match.runtime.ctx.cellSize;
+    opts.zone.brush.paint(
+      Math.round(ground.x / cellSize),
+      Math.round(ground.z / cellSize),
+      opts.zone.radius(),
+    );
   };
 
   const onPointerUp = (e: PointerEvent) => {
@@ -255,6 +317,19 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
     if (!from) return;
 
     const travelled = Math.max(Math.abs(e.clientX - from.x), Math.abs(e.clientY - from.y));
+
+    // Zone mode owns both buttons the same way build mode does, and is checked FIRST because arming a
+    // brush disarms a placement — so if both looked active, the brush is the one the player last asked
+    // for. LEFT ends the stroke and sends it; RIGHT puts the tool away.
+    if (opts.zone.kind() !== null) {
+      if (button === 2) {
+        opts.zone.brush.cancel();
+        opts.zone.disarm();
+      } else {
+        opts.zone.commit();
+      }
+      return;
+    }
 
     // Build mode owns both buttons: LEFT puts the building down, RIGHT disarms. Disarming on RIGHT is
     // the RTS convention and it matters here — without it the only way out would be Escape, and a

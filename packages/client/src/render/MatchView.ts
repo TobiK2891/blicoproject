@@ -15,6 +15,7 @@ import { CharacterLayer, type CharacterStats } from "./units/characterLayer";
 import { SettlerParties, type UnitView } from "./units/settlerParty";
 import { BuildingLayer, type BuildingView } from "./units/buildingLayer";
 import { fitToGround } from "./units/groundFit";
+import { ZoneOverlay, type ZoneCells } from "./units/zoneOverlay";
 import { FogMask, FOG_DIM, FOG_MASK_COLOUR } from "./fog/fogMask";
 import { patchFogMaterial } from "./fog/fogShader";
 import { OrderMarkers, SelectionRings, type OrderMarker } from "./units/groundMarkers";
@@ -67,6 +68,7 @@ export class MatchView {
   private readonly figures: CharacterLayer;
   private readonly parties = new SettlerParties();
   private readonly rings: SelectionRings;
+  private readonly zoneLayer: ZoneOverlay;
   private readonly orders: OrderMarkers;
   /**
    * The one ground sampler for the whole match — see the class header for what it samples and why.
@@ -120,10 +122,19 @@ export class MatchView {
       colour: opts.selectionColour,
       markerRadius: opts.selectionRadius * 0.8,
     });
+    this.zoneLayer = new ZoneOverlay({
+      size: opts.world.field.size,
+      cellSize: opts.world.field.cellSize,
+      // Through the same funnel as everything else this view owns. A zone cannot leak anything — it is
+      // the player's own knowledge — but routing it anyway is what keeps "everything drawn here is
+      // patched" a property rather than a habit.
+      patchWorldMaterial: (material, role) => patchFogMaterial(material, this.fog, role),
+    });
 
     this.terrain.scene.add(this.figures.group);
     this.terrain.scene.add(this.buildings.group);
     this.terrain.scene.add(this.rings.group);
+    this.terrain.scene.add(this.zoneLayer.group);
     this.terrain.scene.add(this.orders.group);
   }
 
@@ -156,6 +167,28 @@ export class MatchView {
     // may grow. It drops every built chunk and rebuilds lazily, which is heavier than the terrain
     // invalidation but happens a handful of times per match.
     this.terrain.setScatterGround(this.groundAt, (x, z) => this.insidePad(x, z));
+  }
+
+  /**
+   * Tell the vegetation which trees have been cut down.
+   *
+   * A map of chunk key → instance indices, computed by the caller from the simulation's zones. The
+   * identity is the generator's own, so the tree that disappears here is the tree the simulation
+   * removed — on every peer, with no float comparison anywhere.
+   */
+  setFelledTrees(felled: ReadonlyMap<number, ReadonlySet<number>>): void {
+    this.terrain.setFelledTrees(felled);
+  }
+
+  /**
+   * Replace the zone overlay. Call on change, not per frame.
+   *
+   * Takes the ground sampler from this class rather than the caller, for the reason the header gives:
+   * there is one sampler in a match, and a zone tint seated on a second one would slice into hillsides
+   * the buildings sit neatly on.
+   */
+  setZones(zones: readonly ZoneCells[]): void {
+    this.zoneLayer.set(zones, this.groundAt);
   }
 
   /**
@@ -341,6 +374,7 @@ export class MatchView {
   dispose(): void {
     this.orders.dispose();
     this.rings.dispose();
+    this.zoneLayer.dispose();
     this.buildings.dispose();
     this.figures.dispose();
     this.parties.dispose();
