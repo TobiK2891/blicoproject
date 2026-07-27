@@ -625,3 +625,15 @@
   padding: 0.2rem 0.4rem;
   text-align: left;
 }
+
+.hud-zone-modes {
+  display: flex;
+  gap: 0.2rem;
+  padding-top: 0.2rem;
+}
+
+.hud-zone-mode {
+  flex: 1;
+  font-size: 0.8em;
+  padding: 0.2rem 0.3rem;
+}

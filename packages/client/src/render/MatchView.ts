@@ -3,6 +3,8 @@ import {
   heightWithPads,
   padBounds,
   sampleHeight,
+  zoneCellSizeOf,
+  zoneSizeOf,
   type BuildPad,
   type BuildingKindId,
   type BuildState,
@@ -123,8 +125,9 @@ export class MatchView {
       markerRadius: opts.selectionRadius * 0.8,
     });
     this.zoneLayer = new ZoneOverlay({
-      size: opts.world.field.size,
-      cellSize: opts.world.field.cellSize,
+      // The ZONE grid — 8 m cells — not the nav raster the rest of this class works in.
+      size: zoneSizeOf(opts.world.field.size),
+      cellSize: zoneCellSizeOf(opts.world.field.cellSize),
       // Through the same funnel as everything else this view owns. A zone cannot leak anything — it is
       // the player's own knowledge — but routing it anyway is what keeps "everything drawn here is
       // patched" a property rather than a habit.
@@ -189,6 +192,11 @@ export class MatchView {
    */
   setZones(zones: readonly ZoneCells[]): void {
     this.zoneLayer.set(zones, this.groundAt);
+  }
+
+  /** The brush cursor. Empty clears it. Same ground sampler, for the same reason. */
+  setZonePreview(cells: readonly number[]): void {
+    this.zoneLayer.setPreview(cells, this.groundAt);
   }
 
   /**

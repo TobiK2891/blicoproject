@@ -21,6 +21,7 @@ import { createInitialState } from "./step/init";
 import { step, type SimEvent } from "./step/step";
 import { NO_ZONE, zoneMapFor } from "./zones/overlap";
 import { ZoneKind } from "./zones/types";
+import { ZONE_SUBDIV, zoneSizeOf } from "./zones/grid";
 import type { Command, RejectReason, ZoneRect } from "./commands/types";
 import { BuildingKind } from "./econ/buildings";
 import type { GameState } from "./types";
@@ -86,10 +87,16 @@ function settled(ctx: SimContext) {
   return { runtime, state };
 }
 
-/** The Camp's cell, which every rect below is positioned relative to. */
+/**
+ * The Camp's ZONE cell, which every rect below is positioned relative to.
+ *
+ * Zone cells are 8 m — half a nav cell — so every offset and extent in this file is in those units.
+ * Reading nav cells here would place each rect at half its intended distance from the core.
+ */
 function coreCell(state: GameState): { i: number; j: number } {
   const core = state.buildings.find((b) => b.kind === BuildingKind.Camp)!;
-  return { i: Math.round(core.x / CELL_SIZE), j: Math.round(core.z / CELL_SIZE) };
+  const step = CELL_SIZE / ZONE_SUBDIV;
+  return { i: Math.round(core.x / step), j: Math.round(core.z / step) };
 }
 
 const paint = (kind: number, rects: ZoneRect[]): Command => ({
@@ -123,11 +130,11 @@ function attempt(
   };
 }
 
-/** Brush one kind onto a 2×2 patch two cells east of the core, and say what happened. */
+/** Brush one kind onto a 4×4 zone-cell patch (32 m) just east of the core, and say what happened. */
 function tryKind(ctx: SimContext, kind: number): RejectReason | null {
   const { runtime, state } = settled(ctx);
   const core = coreCell(state);
-  return attempt(state, runtime, [paint(kind, [{ i: core.i + 2, j: core.j, w: 2, h: 2 }])]).reason;
+  return attempt(state, runtime, [paint(kind, [{ i: core.i + 4, j: core.j, w: 4, h: 4 }])]).reason;
 }
 
 describe("what ground each zone kind accepts", () => {
@@ -183,9 +190,9 @@ describe("what ground each zone kind accepts", () => {
     const river = fixture({ waterAt: (i) => i >= 70 && i <= 71 });
     const { runtime, state } = settled(river);
     const core = coreCell(state);
-    expect(core.i).toBeLessThan(70);
+    expect(core.i).toBeLessThan(140);
     const onWater = attempt(state, runtime, [
-      paint(ZoneKind.Fishing, [{ i: 70, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Fishing, [{ i: 140, j: core.j, w: 4, h: 4 }]),
     ]);
     expect(onWater.reason).toBeNull();
     expect(onWater.state.zones[0]!.kind).toBe(ZoneKind.Fishing);
@@ -203,7 +210,7 @@ describe("what ground each zone kind accepts", () => {
     const core = coreCell(state);
     // Six cells out is 96 m from the island edge — well past the 50 m reach, still inside the
     // 250 m working radius, so the refusal can only be the land rule.
-    const far = { i: core.i + 8, j: core.j, w: 2, h: 2 };
+    const far = { i: core.i + 16, j: core.j, w: 4, h: 4 };
     expect(attempt(state, runtime, [paint(ZoneKind.Fishing, [far])]).reason).toBe(
       "no-zonable-cells",
     );
@@ -228,7 +235,7 @@ describe("where a zone may reach", () => {
     const { runtime, state } = settled(ctx);
     const core = coreCell(state);
     // One cell past the radius, measured in cells so the arithmetic matches the rule's.
-    const beyond = Math.ceil(ZONE_RADIUS / CELL_SIZE) + 1;
+    const beyond = Math.ceil(ZONE_RADIUS / (CELL_SIZE / ZONE_SUBDIV)) + 1;
     const out = attempt(state, runtime, [
       paint(ZoneKind.Deforestation, [{ i: core.i + beyond, j: core.j, w: 1, h: 1 }]),
     ]);
@@ -241,9 +248,9 @@ describe("where a zone may reach", () => {
     const ctx = fixture();
     const { runtime, state } = settled(ctx);
     const core = coreCell(state);
-    const edge = Math.floor(ZONE_RADIUS / CELL_SIZE);
+    const edge = Math.floor(ZONE_RADIUS / (CELL_SIZE / ZONE_SUBDIV));
     const after = attempt(state, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + edge - 2, j: core.j, w: 6, h: 1 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + edge - 4, j: core.j, w: 12, h: 1 }]),
     ]);
     expect(after.reason).toBeNull();
     const zone = after.state.zones[0]!;
@@ -259,29 +266,29 @@ describe("how a stroke lands", () => {
     const { runtime, state } = settled(wooded);
     const core = coreCell(state);
     const first = attempt(state, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + 2, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j, w: 4, h: 4 }]),
     ]);
     expect(first.state.zones).toHaveLength(1);
     const id = first.state.zones[0]!.id;
 
     // Immediately east, sharing an edge.
     const second = attempt(first.state, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + 8, j: core.j, w: 4, h: 4 }]),
     ]);
     expect(second.state.zones).toHaveLength(1);
     expect(second.state.zones[0]!.id).toBe(id);
-    expect(second.state.zones[0]!.cells).toHaveLength(8);
+    expect(second.state.zones[0]!.cells).toHaveLength(32);
   });
 
   it("starts a new zone for a stroke that touches nothing", () => {
     const { runtime, state } = settled(wooded);
     const core = coreCell(state);
     const first = attempt(state, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + 2, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j, w: 4, h: 4 }]),
     ]);
     // A clear cell's gap between them, so they do not share an edge.
     const second = attempt(first.state, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + 6, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + 12, j: core.j, w: 4, h: 4 }]),
     ]);
     expect(second.state.zones).toHaveLength(2);
     expect(second.state.zones[1]!.id).not.toBe(second.state.zones[0]!.id);
@@ -291,10 +298,10 @@ describe("how a stroke lands", () => {
     const { runtime, state } = settled(wooded);
     const core = coreCell(state);
     const first = attempt(state, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + 2, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j, w: 4, h: 4 }]),
     ]);
     const second = attempt(first.state, runtime, [
-      paint(ZoneKind.Foraging, [{ i: core.i + 4, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Foraging, [{ i: core.i + 8, j: core.j, w: 4, h: 4 }]),
     ]);
     expect(second.state.zones).toHaveLength(2);
     expect(second.state.zones[0]!.kind).toBe(ZoneKind.Deforestation);
@@ -305,17 +312,17 @@ describe("how a stroke lands", () => {
     const { runtime, state } = settled(wooded);
     const core = coreCell(state);
     const first = attempt(state, runtime, [
-      paint(ZoneKind.Foraging, [{ i: core.i + 2, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Foraging, [{ i: core.i + 4, j: core.j, w: 4, h: 4 }]),
     ]);
     // A deforestation stroke overlapping half of it. The overlapping cells stay with the forager.
     const second = attempt(first.state, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + 3, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + 6, j: core.j, w: 4, h: 4 }]),
     ]);
     expect(second.reason).toBeNull();
     const forage = second.state.zones.find((z) => z.kind === ZoneKind.Foraging)!;
     const fell = second.state.zones.find((z) => z.kind === ZoneKind.Deforestation)!;
-    expect(forage.cells).toHaveLength(4);
-    expect(fell.cells).toHaveLength(2);
+    expect(forage.cells).toHaveLength(16);
+    expect(fell.cells).toHaveLength(8);
     // No cell is in both — the property the owner map exists to guarantee.
     for (const cell of fell.cells) expect(forage.cells).not.toContain(cell);
   });
@@ -323,7 +330,7 @@ describe("how a stroke lands", () => {
   it("refuses a stroke where every cell is already zoned", () => {
     const { runtime, state } = settled(wooded);
     const core = coreCell(state);
-    const rect = { i: core.i + 2, j: core.j, w: 2, h: 2 };
+    const rect = { i: core.i + 4, j: core.j, w: 4, h: 4 };
     const first = attempt(state, runtime, [paint(ZoneKind.Foraging, [rect])]);
     const again = attempt(first.state, runtime, [paint(ZoneKind.Deforestation, [rect])]);
     expect(again.reason).toBe("no-zonable-cells");
@@ -333,14 +340,14 @@ describe("how a stroke lands", () => {
   it("erases cells and deletes a zone that runs out of them", () => {
     const { runtime, state } = settled(wooded);
     const core = coreCell(state);
-    const rect = { i: core.i + 2, j: core.j, w: 2, h: 2 };
+    const rect = { i: core.i + 4, j: core.j, w: 4, h: 4 };
     const painted = attempt(state, runtime, [paint(ZoneKind.Deforestation, [rect])]);
     expect(painted.state.zones).toHaveLength(1);
 
     const trimmed = attempt(painted.state, runtime, [
-      erase([{ i: core.i + 2, j: core.j, w: 1, h: 2 }]),
+      erase([{ i: core.i + 4, j: core.j, w: 2, h: 4 }]),
     ]);
-    expect(trimmed.state.zones[0]!.cells).toHaveLength(2);
+    expect(trimmed.state.zones[0]!.cells).toHaveLength(8);
 
     // Erasing the remainder removes the zone rather than leaving an empty one, so a family assigned
     // to it stalls with "no zone" instead of finding a zone with nowhere to work.
@@ -352,7 +359,7 @@ describe("how a stroke lands", () => {
     const { runtime, state } = settled(wooded);
     const core = coreCell(state);
     expect(
-      attempt(state, runtime, [erase([{ i: core.i + 2, j: core.j, w: 2, h: 2 }])]).reason,
+      attempt(state, runtime, [erase([{ i: core.i + 4, j: core.j, w: 4, h: 4 }])]).reason,
     ).toBe("no-zonable-cells");
   });
 
@@ -386,7 +393,7 @@ describe("how a stroke lands", () => {
       owner: 1,
       settlementId: 1,
       kind: ZoneKind.Deforestation,
-      rects: [{ i: core.i + 2, j: core.j, w: 2, h: 2 }],
+      rects: [{ i: core.i + 4, j: core.j, w: 4, h: 4 }],
     };
     // Slot 1 is not in this match at all, so it cannot even be resolved as a player.
     expect(attempt(state, runtime, [foreign]).reason).toBe("no-such-unit");
@@ -398,8 +405,8 @@ describe("how a stroke lands", () => {
     // Overlapping rects, given out of order.
     const after = attempt(state, runtime, [
       paint(ZoneKind.Deforestation, [
-        { i: core.i + 3, j: core.j + 1, w: 2, h: 2 },
-        { i: core.i + 2, j: core.j, w: 3, h: 3 },
+        { i: core.i + 6, j: core.j + 2, w: 4, h: 4 },
+        { i: core.i + 4, j: core.j, w: 6, h: 6 },
       ]),
     ]);
     const cells = after.state.zones[0]!.cells;
@@ -416,14 +423,14 @@ describe("the derived owner map", () => {
     const { runtime, state } = settled(ctx);
     const core = coreCell(state);
     const first = attempt(state, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + 2, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j, w: 4, h: 4 }]),
     ]);
     const mapA = zoneMapFor(ctx, first.state, runtime);
     const cell = first.state.zones[0]!.cells[0]!;
     expect(mapA.owner[cell]).not.toBe(NO_ZONE);
 
     const extended = attempt(first.state, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + 8, j: core.j, w: 4, h: 4 }]),
     ]);
     expect(extended.state.zones).toHaveLength(first.state.zones.length);
     const mapB = zoneMapFor(ctx, extended.state, runtime);
@@ -448,7 +455,7 @@ describe("the derived owner map", () => {
     const core = coreCell(state);
     const before = state.zones;
     const after = attempt(state, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + 2, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j, w: 4, h: 4 }]),
     ]);
     expect(after.state.zones).not.toBe(before);
     // And the old array is untouched, which is what makes a snapshot taken last tick still valid.
@@ -463,9 +470,9 @@ describe("zones survive the wire", () => {
     const core = coreCell(state);
     const painted = attempt(state, runtime, [
       paint(ZoneKind.Deforestation, [
-        { i: core.i + 2, j: core.j, w: 4, h: 3 },
+        { i: core.i + 4, j: core.j, w: 8, h: 6 },
         // A detached patch, so the run-length encoding has more than one run to get right.
-        { i: core.i + 8, j: core.j + 5, w: 2, h: 2 },
+        { i: core.i + 16, j: core.j + 10, w: 4, h: 4 },
       ]),
     ]);
     expect(painted.state.zones).toHaveLength(1);
@@ -486,7 +493,7 @@ describe("zones survive the wire", () => {
     const { runtime, state } = settled(ctx);
     const core = coreCell(state);
     const painted = attempt(state, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + 2, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j, w: 4, h: 4 }]),
     ]);
     const original = checksumState(painted.state, ctx, SIM_VERSION);
 
@@ -503,7 +510,7 @@ describe("zones survive the wire", () => {
     const { runtime, state } = settled(ctx);
     const core = coreCell(state);
     const painted = attempt(state, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + 2, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j, w: 4, h: 4 }]),
     ]);
     const original = checksumState(painted.state, ctx, SIM_VERSION);
     const felled: GameState = {
@@ -518,14 +525,14 @@ describe("zones survive the wire", () => {
     const { runtime, state } = settled(ctx);
     const core = coreCell(state);
     const painted = attempt(state, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + 2, j: core.j, w: 2, h: 2 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j, w: 4, h: 4 }]),
     ]);
     const snapshot = toSnapshot(painted.state);
     // A run claiming a length past the raster's end, which the schema's bounds alone would admit.
-    snapshot.zones[0]![5] = [SIZE * SIZE - 2, 500];
+    snapshot.zones[0]![5] = [zoneSizeOf(SIZE) * zoneSizeOf(SIZE) - 2, 500];
     const back = fromSnapshot(snapshot, SIZE);
     for (const cell of back.zones[0]!.cells) {
-      expect(cell).toBeLessThan(SIZE * SIZE);
+      expect(cell).toBeLessThan(zoneSizeOf(SIZE) * zoneSizeOf(SIZE));
       expect(cell).toBeGreaterThanOrEqual(0);
     }
   });
@@ -537,7 +544,7 @@ describe("zones survive the wire", () => {
     const ctx = fixture();
     const { runtime, state } = settled(ctx);
     const core = coreCell(state);
-    const reach = Math.floor(ZONE_RADIUS / CELL_SIZE);
+    const reach = Math.floor(ZONE_RADIUS / (CELL_SIZE / ZONE_SUBDIV));
     let current = state;
     // Paint the whole bounding square in rows, letting the radius rule trim it to a disc.
     for (let dj = -reach; dj <= reach; dj += 1) {

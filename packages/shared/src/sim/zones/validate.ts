@@ -27,6 +27,7 @@ import { Biome } from "../../terrain/biome";
 import { FISHING_LAND_REACH, TREE_REACH, ZONE_RADIUS } from "../config";
 import type { SimContext } from "../context";
 import { treeWithin, type TreeIndex } from "./trees";
+import { navOf, zoneCellSizeOf } from "./grid";
 import { ZoneKind, type ZoneKindId } from "./types";
 
 /** Can something be grown or gathered here? Grass, Forest and Marsh — see the header. */
@@ -77,13 +78,17 @@ export function groundAllows(
   ctx: SimContext,
   trees: TreeIndex,
   kind: ZoneKindId,
-  i: number,
-  j: number,
+  zi: number,
+  zj: number,
 ): boolean {
-  const cell = j * ctx.size + i;
+  // `(zi, zj)` are ZONE cells — 8 m. Ground is sampled at the nearest NAV vertex, because 16 m is the
+  // finest the terrain actually carries; see `zones/grid.ts`.
+  const nav = navOf(ctx, zi, zj);
+  const cell = nav.j * ctx.size + nav.i;
   const biome = ctx.biome[cell]!;
-  const x = i * ctx.cellSize;
-  const z = j * ctx.cellSize;
+  const step = zoneCellSizeOf(ctx.cellSize);
+  const x = zi * step;
+  const z = zj * step;
 
   switch (kind) {
     case ZoneKind.Foraging:
@@ -94,8 +99,9 @@ export function groundAllows(
       return isFertile(biome);
     case ZoneKind.Fishing:
       // Water the fish are in, plus a bank to stand on. `isWater` covers sea, lake AND river channel,
-      // which is what makes a river fishable without a second rule.
-      return ctx.isWater[cell] === 1 && landWithin(ctx, i, j, FISHING_LAND_REACH);
+      // which is what makes a river fishable without a second rule. The bank search runs on the NAV
+      // grid, because walkability is a nav-grid fact.
+      return ctx.isWater[cell] === 1 && landWithin(ctx, nav.i, nav.j, FISHING_LAND_REACH);
     case ZoneKind.Agriculture:
       // A field needs open ground: the same tree test as foraging, negated. Trees are not cleared by
       // ploughing — the player fells them first, which is what connects the two zone kinds.
@@ -118,10 +124,11 @@ export function withinZoneRadius(
   ctx: SimContext,
   coreX: number,
   coreZ: number,
-  i: number,
-  j: number,
+  zi: number,
+  zj: number,
 ): boolean {
-  const dx = i * ctx.cellSize - coreX;
-  const dz = j * ctx.cellSize - coreZ;
+  const step = zoneCellSizeOf(ctx.cellSize);
+  const dx = zi * step - coreX;
+  const dz = zj * step - coreZ;
   return dx * dx + dz * dz <= ZONE_RADIUS * ZONE_RADIUS;
 }

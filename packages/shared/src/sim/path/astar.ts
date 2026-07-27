@@ -31,7 +31,7 @@ import { PATH_BUDGET_PER_QUERY } from "../config";
 import type { PathPoint } from "../types";
 import { IntHeap } from "./heap";
 import { nodeCenterX, nodeCenterZ, pathSizeFor, sameRegion, type PathGrid } from "./grid";
-import { lineClear, stringPull, type FineNav } from "./los";
+import { lineClear, stringPull, walkableAt, type FineNav } from "./los";
 
 /** Octile step costs. Integers, so no float ever enters the search. */
 const COST_ORTHOGONAL = 10;
@@ -136,6 +136,35 @@ export interface FindPathOpts {
   /** Maximum node expansions. A constant of the map size, so failure is identical
    *  on every peer rather than depending on how fast a machine happens to be. */
   budget: number;
+  /**
+   * The exact point the order named, if the caller wants the route to END there.
+   *
+   * Without this every waypoint — including the last — is a coarse NODE CENTRE, so a unit ordered to a
+   * spot stops at the middle of the 32 m node containing it: up to ~23 m away, in a visibly arbitrary
+   * direction. That reads as the click having been ignored, and it was the coarsest thing left in the
+   * game about a control the player uses constantly.
+   *
+   * Applied only when the exact point is itself walkable and the last leg to it is clear, so it can
+   * never route a unit through a wall the search avoided. When it does not hold, the node centre stands
+   * and the order behaves exactly as it used to.
+   */
+  exactGoal?: { x: number; z: number };
+}
+
+/**
+ * Replace the final waypoint with the exact point asked for, when that is safe.
+ *
+ * Mutates the array it is given, which is freshly built by `findPath` and not yet returned.
+ */
+function snapToExactGoal(nav: FineNav, points: PathPoint[], exact: { x: number; z: number }): void {
+  if (points.length === 0) return;
+  if (!walkableAt(nav, exact.x, exact.z)) return;
+  const from = points.length >= 2 ? points[points.length - 2]! : null;
+  // Measured from the waypoint BEFORE the last, so the replacement leg is the one actually walked. With
+  // only one waypoint there is nothing before it, and the start is where the unit already stands — the
+  // straight-line early-out above has its own check for that case.
+  if (from && !lineClear(nav, from.x, from.z, exact.x, exact.z)) return;
+  points[points.length - 1] = { x: exact.x, z: exact.z };
 }
 
 /**
@@ -168,10 +197,20 @@ export function findPath(
   // coarse graph's conservatism rarely shows: a walk across open ground never touches
   // the search at all.
   if (lineClear(nav, startX, startZ, goalX, goalZ)) {
-    const dx = goalX - startX;
-    const dz = goalZ - startZ;
+    // Prefer the exact point when the walk to IT is clear too. Checked separately from the node
+    // centre's line, because the two are different lines and the exact one may clip a corner the
+    // centre's did not.
+    const exact = opts.exactGoal;
+    const useExact =
+      exact !== undefined &&
+      walkableAt(nav, exact.x, exact.z) &&
+      lineClear(nav, startX, startZ, exact.x, exact.z);
+    const endX = useExact ? exact.x : goalX;
+    const endZ = useExact ? exact.z : goalZ;
+    const dx = endX - startX;
+    const dz = endZ - startZ;
     return {
-      points: [{ x: goalX, z: goalZ }],
+      points: [{ x: endX, z: endZ }],
       length: Math.sqrt(dx * dx + dz * dz),
       complete: true,
       expansions: 0,
@@ -278,6 +317,9 @@ export function findPath(
   // Drop the start point: `path` holds waypoints AHEAD of the unit.
   const points = smoothed.slice(1);
   if (points.length === 0) return null;
+  // Only when the route actually REACHED the goal. A partial route ends at the nearest node it could
+  // get to, and moving that to the point the player named would claim it arrived.
+  if (opts.exactGoal && complete) snapToExactGoal(nav, points, opts.exactGoal);
 
   let length = 0;
   let px = startX;

@@ -12,6 +12,7 @@
 
 import { createSignal, type Accessor, type Setter } from "solid-js";
 import type { PlayerColor } from "@blico/shared";
+import type { BrushMode } from "../zoneBrush";
 
 /** A selection's current order, in the words the panel uses. */
 export type OrderState = "idle" | "moving";
@@ -176,6 +177,9 @@ export interface HudModel {
   /** True while the brush rubs out instead of painting. */
   erasing: Accessor<boolean>;
   setErasing: Setter<boolean>;
+  /** How a stroke turns into cells. */
+  brushMode: Accessor<BrushMode>;
+  setBrushMode: Setter<BrushMode>;
   /** Which family's job picker is open, or null. */
   pickingFor: Accessor<number | null>;
   setPickingFor: Setter<number | null>;
@@ -206,6 +210,9 @@ export function createHudModel(): HudModel {
   // shoreline.
   const [brushRadius, setBrushRadius] = createSignal(2);
   const [erasing, setErasing] = createSignal(false);
+  // Rectangle by default: "this patch of wood" is the common case, and a freehand brush needs a dozen
+  // careful passes to express it.
+  const [brushMode, setBrushMode] = createSignal<BrushMode>("rect");
   const [pickingFor, setPickingFor] = createSignal<number | null>(null);
 
   return {
@@ -219,6 +226,8 @@ export function createHudModel(): HudModel {
     setBrushRadius,
     erasing,
     setErasing,
+    brushMode,
+    setBrushMode,
     pickingFor,
     setPickingFor,
     settlement,
@@ -272,6 +281,8 @@ export interface HudActions {
   demolishBuilding: (id: number) => void;
   /** Arm a zone kind for painting, or disarm by passing the one already armed. */
   armZone: (kind: number) => void;
+  /** Freehand disc, or press-and-drag rectangle. */
+  setBrushMode: (mode: BrushMode) => void;
   /** Step the brush radius by `delta` cells. */
   brushBy: (delta: number) => void;
   /** Give a family a job. `zoneId` for the jobs that need ground, `targetId` for a transporter. */

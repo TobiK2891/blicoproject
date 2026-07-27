@@ -49,6 +49,7 @@ import {
   type Zone,
 } from "./types";
 import type { ZoneKindId } from "./zones/types";
+import { zoneSizeOf } from "./zones/grid";
 
 /** Bumped when this layout changes in a way an older file cannot express. */
 export const SNAPSHOT_FORMAT_VERSION = 1;
@@ -260,14 +261,19 @@ function encodeCells(cells: readonly number[]): number[] {
 }
 
 /**
- * Rebuild a cell list from run-length pairs, clamped to the raster.
+ * Rebuild a cell list from run-length pairs, clamped to the ZONE raster.
  *
  * Clamped rather than trusted: this crosses a trust boundary, and a run claiming to start past the
  * end of the map would otherwise put a zone on cells no other peer has. A run reaching past the end
  * is truncated, and one starting past it contributes nothing.
+ *
+ * Bounded by the zone raster and not the nav one. `size` is the nav raster the snapshot carries, and
+ * zone cells are 8 m — so clamping at `size²` would silently discard every cell in the far half of any
+ * map, which would present as a rejoining peer's zones being cut in half along a diagonal.
  */
 function decodeCells(runs: readonly number[], size: number): number[] {
-  const total = size * size;
+  const span = zoneSizeOf(size);
+  const total = span * span;
   const cells: number[] = [];
   for (let r = 0; r + 1 < runs.length; r += 2) {
     const start = runs[r]!;

@@ -47,6 +47,16 @@ const STALL_MAX = 6;
 const MAX_SIZE = 1025;
 const MAX_CELLS = MAX_SIZE * MAX_SIZE;
 
+/**
+ * Largest ZONE cell index, which is a finer grid than the nav raster.
+ *
+ * Zone cells are 8 m — half a nav cell — so the zone raster is `(size - 1) * 2 + 1` per axis and its
+ * indices go four times as high. Bounding zone runs and `workCell` by `MAX_CELLS` would refuse a
+ * perfectly legal zone on the far half of any map. See `sim/zones/grid.ts`.
+ */
+const MAX_ZONE_SPAN = (MAX_SIZE - 1) * 2 + 1;
+const MAX_ZONE_INDEX = MAX_ZONE_SPAN * MAX_ZONE_SPAN;
+
 const Quantized = z.number().int();
 
 const SnapshotUnitSchema = z.object({
@@ -139,8 +149,8 @@ const SnapshotFamilySchema = z.tuple([
   Id,
   /** carrying — a good id, or -1 for empty-handed. NOT nonnegative: `Good.Wood` is 0. */
   z.number().int().min(-1).max(GOOD_SLOTS),
-  /** workCell */
-  z.number().int().nonnegative().max(MAX_CELLS),
+  /** workCell — a ZONE cell, so bounded by the finer raster. */
+  z.number().int().nonnegative().max(MAX_ZONE_INDEX),
   /** travelTicks */
   z.number().int().nonnegative().max(MAX_TIMER_TICKS),
   /** workPhase */
@@ -170,8 +180,8 @@ const SnapshotZoneSchema = z.tuple([
   z.number().int().nonnegative().max(ZONE_KIND_MAX),
   /** count — trees felled or planted */
   z.number().int().nonnegative().max(MAX_ZONE_COUNT),
-  /** cells as `[start, length, …]` */
-  z.array(z.number().int().nonnegative()).max(MAX_ZONE_CELLS * 2),
+  /** cells as `[start, length, …]`, over ZONE cell indices. */
+  z.array(z.number().int().nonnegative().max(MAX_ZONE_INDEX)).max(MAX_ZONE_CELLS * 2),
 ]);
 
 export const SnapshotSchema = z.object({

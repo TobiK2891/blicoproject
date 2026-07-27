@@ -48,6 +48,7 @@ import { CHUNK_CELLS, type Heightfield } from "../../terrain/field";
 import { scatterChunk } from "../../terrain/scatter";
 import type { SimContext } from "../context";
 import { fellsTrees, type ZoneKindId } from "./types";
+import { zoneCellAt, zoneCellSize, zoneSize } from "./grid";
 
 /**
  * One canonical tree.
@@ -69,7 +70,7 @@ export interface TreeIndex {
   readonly chunksPerAxis: number;
   /** Derived chunks by key, each in canonical order. A key present means that chunk is done. */
   readonly chunks: Map<number, readonly CanonicalTree[]>;
-  /** Global 16 m cell index → the trees standing in it. Filled as chunks derive. */
+  /** ZONE cell index (8 m) → the trees standing in it. Filled as chunks derive. */
   readonly byCell: Map<number, CanonicalTree[]>;
 }
 
@@ -96,16 +97,14 @@ export function chunksPerAxisOf(field: Heightfield): number {
   return (field.size - 1) / CHUNK_CELLS;
 }
 
-/** Global 16 m cell index of a world position, clamped to the raster. */
+/**
+ * Zone cell index of a world position.
+ *
+ * ZONE cells, not nav cells, because `treesOnCells` is asked about a zone's own cell set — bucketing at
+ * a different resolution than the caller indexes by would make every lookup a miss.
+ */
 export function cellIndexAt(ctx: SimContext, x: number, z: number): number {
-  const last = ctx.size - 1;
-  let i = Math.floor(x / ctx.cellSize);
-  let j = Math.floor(z / ctx.cellSize);
-  if (i < 0) i = 0;
-  else if (i > last) i = last;
-  if (j < 0) j = 0;
-  else if (j > last) j = last;
-  return j * ctx.size + i;
+  return zoneCellAt(ctx, x, z);
 }
 
 /**
@@ -187,17 +186,23 @@ export function treeWithin(
 ): boolean {
   deriveArea(ctx, index, x - reach, z - reach, x + reach, z + reach);
 
-  const last = ctx.size - 1;
-  const span = Math.ceil(reach / ctx.cellSize);
-  const ci = Math.floor(x / ctx.cellSize);
-  const cj = Math.floor(z / ctx.cellSize);
+  // The neighbourhood is scanned on the ZONE grid, because that is what the buckets are keyed by. Half
+  // the cell size means twice the span and four times the cells — a 20 m reach is 7 × 7 = 49 buckets
+  // rather than 25 — but each holds a quarter as many trees, so the work is the same and only the loop
+  // overhead grows. `sim/budget.test.ts` measures it.
+  const step = zoneCellSize(ctx);
+  const last = zoneSize(ctx) - 1;
+  const stride = zoneSize(ctx);
+  const span = Math.ceil(reach / step);
+  const ci = Math.floor(x / step);
+  const cj = Math.floor(z / step);
   const reach2 = reach * reach;
 
   for (let j = cj - span; j <= cj + span; j++) {
     if (j < 0 || j > last) continue;
     for (let i = ci - span; i <= ci + span; i++) {
       if (i < 0 || i > last) continue;
-      const bucket = index.byCell.get(j * ctx.size + i);
+      const bucket = index.byCell.get(j * stride + i);
       if (!bucket) continue;
       for (const tree of bucket) {
         const dx = tree.x - x;
@@ -306,24 +311,19 @@ export function treesLeft(
  * one rectangle covers them in four `deriveChunk` calls instead of several hundred Map lookups.
  */
 function deriveCells(ctx: SimContext, index: TreeIndex, cells: readonly number[]): void {
-  let minI = ctx.size;
-  let minJ = ctx.size;
+  const stride = zoneSize(ctx);
+  let minI = stride;
+  let minJ = stride;
   let maxI = 0;
   let maxJ = 0;
   for (const cell of cells) {
-    const i = cell % ctx.size;
-    const j = (cell - i) / ctx.size;
+    const i = cell % stride;
+    const j = (cell - i) / stride;
     if (i < minI) minI = i;
     if (i > maxI) maxI = i;
     if (j < minJ) minJ = j;
     if (j > maxJ) maxJ = j;
   }
-  deriveArea(
-    ctx,
-    index,
-    minI * ctx.cellSize,
-    minJ * ctx.cellSize,
-    maxI * ctx.cellSize,
-    maxJ * ctx.cellSize,
-  );
+  const step = zoneCellSize(ctx);
+  deriveArea(ctx, index, minI * step, minJ * step, maxI * step, maxJ * step);
 }

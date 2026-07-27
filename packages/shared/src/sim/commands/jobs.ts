@@ -13,6 +13,7 @@ import { Control, type GameState, type PlayerState } from "../types";
 import { CARRYING_NONE, Stall, WorkPhase } from "../jobs/types";
 import { JOB_ZONE } from "../zones/types";
 import { legTicksBetween, pickWorkCell, storeForJob, buildingById, zoneById } from "../jobs/assign";
+import { zoneCellAt, zoneCellWorld } from "../zones/grid";
 import type { SimRuntime } from "../runtime";
 import type { Command, Plan, RejectReason } from "./types";
 
@@ -128,7 +129,7 @@ export function validateSetJob(
     const anchor =
       store >= 0 ? state.buildings[store]! : buildingById(state.buildings, family.homeId);
     if (!anchor) return { ok: false, reason: "no-housing", command };
-    workCell = pickWorkCell(runtime.ctx.size, runtime.ctx.cellSize, zone, anchor.x, anchor.z);
+    workCell = pickWorkCell(runtime.ctx, zone, anchor.x, anchor.z);
     if (workCell < 0) return { ok: false, reason: "no-such-zone", command };
     targetId = anchor.id;
     fromX = anchor.x;
@@ -174,22 +175,14 @@ export function validateRelocateFamily(
   return { ok: true, command, unitIndices: [], assignment: { familyIndex: index } };
 }
 
-/** World position of a navigation cell. */
+/** World position of a ZONE cell — the grid a zone's cells are indexed in. */
 function worldOf(runtime: SimRuntime, cell: number): { x: number; z: number } {
-  const i = cell % runtime.ctx.size;
-  const j = (cell - i) / runtime.ctx.size;
-  return { x: i * runtime.ctx.cellSize, z: j * runtime.ctx.cellSize };
+  return zoneCellWorld(runtime.ctx, cell);
 }
 
+/** ZONE cell containing a world position. A `workCell` is always a zone cell, never a nav cell. */
 function cellOf(runtime: SimRuntime, x: number, z: number): number {
-  const last = runtime.ctx.size - 1;
-  let i = Math.floor(x / runtime.ctx.cellSize);
-  let j = Math.floor(z / runtime.ctx.cellSize);
-  if (i < 0) i = 0;
-  else if (i > last) i = last;
-  if (j < 0) j = 0;
-  else if (j > last) j = last;
-  return j * runtime.ctx.size + i;
+  return zoneCellAt(runtime.ctx, x, z);
 }
 
 function coreOf(state: GameState, settlementId: number): { x: number; z: number } {

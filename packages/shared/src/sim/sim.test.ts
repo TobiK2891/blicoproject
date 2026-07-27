@@ -356,6 +356,37 @@ describe("commands and one tick", () => {
     expect(current.units[0]!.z).toBeCloseTo(40, 0);
   });
 
+  it("ends the route where the order was aimed, not at a node centre", () => {
+    // The coarse search graph is 32 m, and every waypoint used to be a NODE CENTRE — including the
+    // last. So a unit ordered to a spot stopped at the middle of the node containing it, up to ~23 m
+    // away in an arbitrary direction, which reads as the click having been ignored.
+    //
+    // Asserted on a point deliberately OFF both grids: 137 and 91 are neither multiples of 32 nor of
+    // 16, so a route that still ended on a node centre could not pass by coincidence.
+    const { runtime, state } = fresh();
+    const targetX = 137;
+    const targetZ = 91;
+    const ordered = step(
+      state,
+      [{ type: "moveUnits", owner: 0, unitIds: [1], x: targetX, z: targetZ, queue: false }],
+      config,
+      runtime,
+    );
+    const path = ordered.units[0]!.path;
+    expect(path.length).toBeGreaterThan(0);
+    const last = path[path.length - 1]!;
+    expect(last.x).toBe(targetX);
+    expect(last.z).toBe(targetZ);
+
+    // And the unit actually arrives there, so the waypoint is not merely stored.
+    let current: GameState = ordered;
+    for (let k = 0; k < 2000 && current.units[0]!.path !== EMPTY_PATH; k++) {
+      current = step(current, [], config, runtime);
+    }
+    expect(current.units[0]!.x).toBeCloseTo(targetX, 0);
+    expect(current.units[0]!.z).toBeCloseTo(targetZ, 0);
+  });
+
   it("starts moving in the same tick the order is applied", () => {
     // Commands run before movement inside one tick, so an order does not cost the player
     // an idle tick before anything happens. Also pins the step distance: the predecessor

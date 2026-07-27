@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { Biome } from "../../terrain/biome";
 import { CELL_SIZE, CHUNK_CELLS, createHeightfield } from "../../terrain/field";
 import { buildSimContext, type SimContext } from "../context";
+import { ZONE_SUBDIV, zoneSizeOf } from "./grid";
 import {
   cellIndexAt,
   createTreeIndex,
@@ -51,12 +52,22 @@ function fixture(densityAt?: (i: number, j: number) => number): SimContext {
   );
 }
 
-/** Every cell of one chunk, as global cell indices. */
+/**
+ * Every ZONE cell of one chunk.
+ *
+ * Zone cells, because that is what the tree buckets are keyed by — passing nav-cell indices would look
+ * up entirely different cells and quietly find no trees, which is exactly how this fixture broke when
+ * zones were subdivided. A chunk is `CHUNK_CELLS` nav cells across, so `ZONE_SUBDIV` times as many
+ * zone cells.
+ */
 function chunkCells(ctx: SimContext, chunkX: number, chunkY: number): number[] {
+  const span = zoneSizeOf(ctx.size);
+  const per = CHUNK_CELLS * ZONE_SUBDIV;
   const cells: number[] = [];
-  for (let j = chunkY * CHUNK_CELLS; j < (chunkY + 1) * CHUNK_CELLS; j++) {
-    for (let i = chunkX * CHUNK_CELLS; i < (chunkX + 1) * CHUNK_CELLS; i++) {
-      cells.push(j * ctx.size + i);
+  for (let j = chunkY * per; j < (chunkY + 1) * per; j++) {
+    for (let i = chunkX * per; i < (chunkX + 1) * per; i++) {
+      if (i >= span || j >= span) continue;
+      cells.push(j * span + i);
     }
   }
   return cells;

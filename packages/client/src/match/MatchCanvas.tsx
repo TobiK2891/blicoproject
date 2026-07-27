@@ -6,6 +6,7 @@ import {
   extentOf,
   felledTrees,
   fellsTrees,
+  zoneSizeOf,
   PAUSE_FREE_RESUME_TICKS,
   SETTLER_RADIUS,
   TICK_RATE,
@@ -154,6 +155,7 @@ export function MatchCanvas(props: { code: string | null }) {
     cancelBuilding: (id) => live?.cancelBuilding(id),
     demolishBuilding: (id) => live?.demolishBuilding(id),
     armZone: (kind) => live?.armZone(kind),
+    setBrushMode: (mode) => live?.setBrushMode(mode),
     brushBy: (delta) => live?.brushBy(delta),
     setJob: (familyId, job, zoneId, targetId) => live?.setJob(familyId, job, zoneId, targetId),
     clearZone: (id) => live?.clearZone(id),
@@ -286,7 +288,7 @@ export function MatchCanvas(props: { code: string | null }) {
        * Sends on pointer-UP, one command per stroke. Nothing is painted optimistically: the cells
        * become a zone when the command comes back inside `tickCommands` (invariant 11).
        */
-      const brush = new ZoneBrush(driver.runtime.ctx.size);
+      const brush = new ZoneBrush(zoneSizeOf(driver.runtime.ctx.size));
       const sendStroke = () => {
         const settlement = focus();
         const kind = model.brushKind();
@@ -366,6 +368,14 @@ export function MatchCanvas(props: { code: string | null }) {
           model.setBrushKind(next);
           if (next !== null) placement.cancel();
           brush.cancel();
+          // Putting the tool away takes the cursor with it, or a white outline would be left sitting on
+          // the ground with nothing holding it.
+          if (next === null) activeView.setZonePreview([]);
+        },
+        setBrushMode: (mode) => {
+          brush.setMode(mode);
+          model.setBrushMode(mode);
+          activeView.setZonePreview([]);
         },
         brushBy: (delta) => {
           const next = model.brushRadius() + delta;
@@ -387,7 +397,7 @@ export function MatchCanvas(props: { code: string | null }) {
           const zone = driver.state.zones.find((entry) => entry.id === id);
           const settlement = focusSettlement(driver.state, driver.localSlot);
           if (!zone || !settlement) return;
-          for (const rects of rectsForCells(zone.cells, driver.runtime.ctx.size)) {
+          for (const rects of rectsForCells(zone.cells, zoneSizeOf(driver.runtime.ctx.size))) {
             driver.submit({
               type: "eraseZone",
               owner: driver.localSlot,
@@ -509,12 +519,20 @@ export function MatchCanvas(props: { code: string | null }) {
         //
         // Only this player's zones are drawn: a zone is an instruction to your own families, so showing
         // an opponent's would be reading their plans off the ground (ADR 0021).
-        let cellKey = "";
+        //
+        // Shown only while the zone tool is out. A permanent tint over a settlement's whole working
+        // area is clutter you cannot turn off — the zones are a thing you EDIT, so they appear when you
+        // pick up the brush and go away when you put it down. The panel still lists them either way, so
+        // nothing becomes unknowable.
+        const editing = model.brushKind() !== null;
+        let cellKey = editing ? "on" : "off";
         const own: { kind: number; cells: readonly number[] }[] = [];
-        for (const zone of driver.state.zones) {
-          if (zone.owner !== driver.localSlot) continue;
-          own.push({ kind: zone.kind, cells: zone.cells });
-          cellKey += `${zone.id}:${zone.kind}:${zone.cells.length}:${zone.cells[0] ?? -1},`;
+        if (editing) {
+          for (const zone of driver.state.zones) {
+            if (zone.owner !== driver.localSlot) continue;
+            own.push({ kind: zone.kind, cells: zone.cells });
+            cellKey += `${zone.id}:${zone.kind}:${zone.cells.length}:${zone.cells[0] ?? -1},`;
+          }
         }
         if (cellKey !== lastZoneCells) {
           lastZoneCells = cellKey;

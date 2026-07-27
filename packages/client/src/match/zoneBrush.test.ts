@@ -172,14 +172,82 @@ describe("the brush", () => {
     expect(brush.painting).toBe(false);
   });
 
+  it("encloses a rectangle from the press to the release", () => {
+    // The mode that exists because "this square patch of wood" is the common case and a freehand disc
+    // takes a dozen careful passes to express it.
+    const brush = new ZoneBrush(SIZE);
+    brush.setMode("rect");
+    brush.begin();
+    brush.paint(10, 20, 0);
+    // Dragged out and then partway back, so the rectangle tracks the CURRENT cursor rather than
+    // accumulating everything the pointer passed over.
+    brush.paint(19, 29, 0);
+    brush.paint(15, 25, 0);
+    const batches = brush.flush();
+    expect(batches).toHaveLength(1);
+    // One rectangle, exactly — which is the whole point of the mode.
+    expect(batches[0]).toEqual([{ i: 10, j: 20, w: 6, h: 6 }]);
+  });
+
+  it("draws a rectangle the same way whichever corner it started from", () => {
+    const forwards = new ZoneBrush(SIZE);
+    forwards.setMode("rect");
+    forwards.begin();
+    forwards.paint(10, 20, 0);
+    forwards.paint(14, 24, 0);
+
+    const backwards = new ZoneBrush(SIZE);
+    backwards.setMode("rect");
+    backwards.begin();
+    backwards.paint(14, 24, 0);
+    backwards.paint(10, 20, 0);
+
+    expect(forwards.flush()).toEqual(backwards.flush());
+  });
+
+  it("previews without committing anything to the stroke", () => {
+    // The cursor has to be the same shape the stroke will be, computed by the same code — a preview
+    // with its own geometry would eventually promise a shape the command does not paint.
+    const brush = new ZoneBrush(SIZE);
+    brush.setMode("freehand");
+    brush.begin();
+    const shown = brush.preview(30, 30, 2);
+    expect(shown.length).toBeGreaterThan(1);
+    // Nothing was painted by asking.
+    expect(brush.cells.size).toBe(0);
+    brush.paint(30, 30, 2);
+    expect([...brush.cells].sort((a, b) => a - b)).toEqual([...shown].sort((a, b) => a - b));
+  });
+
+  it("abandons a stroke rather than reinterpreting it when the mode changes", () => {
+    // Switching mid-drag would leave a rectangle anchored where a freehand stroke happened to start,
+    // which is a shape the player never dragged.
+    const brush = new ZoneBrush(SIZE);
+    brush.setMode("freehand");
+    brush.begin();
+    brush.paint(10, 10, 2);
+    expect(brush.cells.size).toBeGreaterThan(0);
+    brush.setMode("rect");
+    expect(brush.painting).toBe(false);
+    expect(brush.cells.size).toBe(0);
+  });
+
   it("splits into several commands rather than losing the tail of a huge stroke", () => {
-    // A comb: alternating single cells across many rows, which is the worst case for coalescing and
-    // the only realistic way to exceed the bound. Truncating would leave the player with a zone that
-    // does not match what they dragged over.
+    // A comb of isolated single cells — the worst case for coalescing, and the only realistic way to
+    // exceed the bound. Truncating would leave the player with a zone that does not match what they
+    // dragged over.
+    //
+    // Spread across BOTH axes on purpose. An earlier version marched down one column, which silently
+    // stopped working when the rectangle cap rose past the raster's height: the cells beyond the edge
+    // were clamped away and the stroke never reached the bound it was meant to exceed.
     const brush = new ZoneBrush(SIZE);
     brush.begin();
-    for (let j = 0; j < MAX_ZONE_RECTS_PER_COMMAND + 20; j++)
-      brush.paint(j % 2 === 0 ? 10 : 40, j, 0);
+    const wanted = MAX_ZONE_RECTS_PER_COMMAND + 20;
+    // Every other cell in both directions, so no two are adjacent and none can merge.
+    const perRow = Math.floor((SIZE - 1) / 2);
+    for (let k = 0; k < wanted; k++) {
+      brush.paint((k % perRow) * 2, Math.floor(k / perRow) * 2, 0);
+    }
     const batches = brush.flush();
     expect(batches.length).toBeGreaterThan(1);
     for (const batch of batches) {
@@ -187,6 +255,6 @@ describe("the brush", () => {
     }
     // Nothing was lost.
     const total = batches.reduce((sum, batch) => sum + covered(batch).size, 0);
-    expect(total).toBe(MAX_ZONE_RECTS_PER_COMMAND + 20);
+    expect(total).toBe(wanted);
   });
 });

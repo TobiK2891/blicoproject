@@ -38,10 +38,22 @@ export interface BrushStroke {
  * Holds no opinion about zone kinds or validity — the caller owns which kind is armed, and the
  * simulation owns whether a cell may take it. This is only the geometry.
  */
+/**
+ * How a stroke turns pointer positions into cells.
+ *
+ * Freehand is a disc dragged along a path — right for tracing a treeline or a shoreline. Rectangle
+ * anchors on the press and stretches to the cursor, which is right for the far more common case of
+ * "this square patch of wood": with a brush that takes a dozen careful passes and comes out ragged.
+ */
+export type BrushMode = "freehand" | "rect";
+
 export class ZoneBrush {
-  private readonly touched = new Set<number>();
+  private touched = new Set<number>();
   private active = false;
   private readonly size: number;
+  private mode: BrushMode = "freehand";
+  /** Where a rectangle stroke was anchored, in cells. Null in freehand. */
+  private anchor: { i: number; j: number } | null = null;
 
   constructor(rasterSize: number) {
     this.size = rasterSize;
@@ -55,14 +67,27 @@ export class ZoneBrush {
     return this.active;
   }
 
+  setMode(mode: BrushMode): void {
+    // Switching mid-stroke would leave an anchor describing a rectangle the player never dragged, so
+    // the stroke is abandoned rather than reinterpreted.
+    if (this.active) this.cancel();
+    this.mode = mode;
+  }
+
+  get brushMode(): BrushMode {
+    return this.mode;
+  }
+
   begin(): void {
     this.active = true;
-    this.touched.clear();
+    this.anchor = null;
+    this.touched = new Set();
   }
 
   cancel(): void {
     this.active = false;
-    this.touched.clear();
+    this.anchor = null;
+    this.touched = new Set();
   }
 
   /**
@@ -75,20 +100,31 @@ export class ZoneBrush {
    */
   paint(i: number, j: number, radius: number): void {
     if (!this.active) return;
-    const last = this.size - 1;
-    const r = radius < 0 ? 0 : radius;
-    const r2 = r * r;
-    for (let dj = -r; dj <= r; dj++) {
-      const nj = j + dj;
-      if (nj < 0 || nj > last) continue;
-      for (let di = -r; di <= r; di++) {
-        const ni = i + di;
-        if (ni < 0 || ni > last) continue;
-        // `<=` so a radius of 0 paints the single cell under the cursor rather than nothing.
-        if (di * di + dj * dj > r2) continue;
-        this.touched.add(nj * this.size + ni);
-      }
+    if (this.mode === "rect") {
+      // Anchored on the first call, so a rectangle is always press-to-release and never depends on
+      // which direction the drag went.
+      this.anchor ??= { i, j };
+      this.touched = rectCells(this.size, this.anchor, { i, j });
+      return;
     }
+    discInto(this.touched, this.size, i, j, radius);
+  }
+
+  /**
+   * The cells a stroke WOULD cover if it ended at `(i, j)`, without changing the stroke.
+   *
+   * What the cursor draws. Two different shapes depending on mode — the disc under the pointer, or the
+   * rectangle from the anchor — and computing it here rather than in the renderer means the preview is
+   * the same code that will produce the command, so it cannot promise a shape the stroke will not paint.
+   */
+  preview(i: number, j: number, radius: number): number[] {
+    if (this.mode === "rect") {
+      const from = this.anchor ?? { i, j };
+      return [...rectCells(this.size, from, { i, j })];
+    }
+    const cells = new Set<number>();
+    discInto(cells, this.size, i, j, radius);
+    return [...cells];
   }
 
   /**
@@ -105,6 +141,42 @@ export class ZoneBrush {
     this.touched.clear();
     return batches;
   }
+}
+
+/** Add the disc of radius `radius` around `(i, j)` to `into`, clamped to the raster. */
+function discInto(into: Set<number>, size: number, i: number, j: number, radius: number): void {
+  const last = size - 1;
+  const r = radius < 0 ? 0 : radius;
+  const r2 = r * r;
+  for (let dj = -r; dj <= r; dj++) {
+    const nj = j + dj;
+    if (nj < 0 || nj > last) continue;
+    for (let di = -r; di <= r; di++) {
+      const ni = i + di;
+      if (ni < 0 || ni > last) continue;
+      // `<=` so a radius of 0 paints the single cell under the cursor rather than nothing.
+      if (di * di + dj * dj > r2) continue;
+      into.add(nj * size + ni);
+    }
+  }
+}
+
+/** Every cell in the axis-aligned rectangle spanned by two corners, inclusive, clamped. */
+function rectCells(
+  size: number,
+  from: { i: number; j: number },
+  to: { i: number; j: number },
+): Set<number> {
+  const last = size - 1;
+  const i0 = Math.max(0, Math.min(from.i, to.i));
+  const i1 = Math.min(last, Math.max(from.i, to.i));
+  const j0 = Math.max(0, Math.min(from.j, to.j));
+  const j1 = Math.min(last, Math.max(from.j, to.j));
+  const cells = new Set<number>();
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) cells.add(j * size + i);
+  }
+  return cells;
 }
 
 /**

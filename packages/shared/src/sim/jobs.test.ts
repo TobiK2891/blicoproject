@@ -21,6 +21,7 @@ import { BuildingKind, CAPACITY } from "./econ/buildings";
 import { Good, JobKind } from "./econ/goods";
 import { CARRYING_NONE, Stall, WorkPhase } from "./jobs/types";
 import { ZoneKind } from "./zones/types";
+import { ZONE_SUBDIV } from "./zones/grid";
 import { treesOnCells } from "./zones/trees";
 import type { Command, RejectReason, ZoneRect } from "./commands/types";
 import type { Building, Family, GameState } from "./types";
@@ -96,9 +97,16 @@ function reasonOf(state: GameState, runtime: Runtime, commands: Command[]) {
 const camp = (s: GameState): Building => s.buildings.find((b) => b.kind === BuildingKind.Camp)!;
 const first = (s: GameState): Family => s.families[0]!;
 
+/**
+ * The Camp's ZONE cell, which every rect below is positioned relative to.
+ *
+ * Zone cells are 8 m — half a nav cell — so every offset and extent in this file is in those units.
+ * Reading nav cells here would place each rect at half its intended distance from the core.
+ */
 function coreCell(state: GameState): { i: number; j: number } {
   const core = camp(state);
-  return { i: Math.round(core.x / CELL_SIZE), j: Math.round(core.z / CELL_SIZE) };
+  const step = CELL_SIZE / ZONE_SUBDIV;
+  return { i: Math.round(core.x / step), j: Math.round(core.z / step) };
 }
 
 const paint = (kind: number, rects: ZoneRect[]): Command => ({
@@ -139,7 +147,7 @@ function withWoodyard(context = ctx) {
   );
   // Every family is free again once the store is up.
   current = run(current, runtime, [
-    paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j - 2, w: 4, h: 4 }]),
+    paint(ZoneKind.Deforestation, [{ i: core.i + 8, j: core.j - 4, w: 8, h: 8 }]),
   ]);
   const zone = current.zones[0]!;
   expect(zone).toBeDefined();
@@ -285,7 +293,7 @@ describe("a lumberjack", () => {
         type: "eraseZone",
         owner: 0,
         settlementId: 1,
-        rects: [{ i: core.i + 4, j: core.j - 2, w: 4, h: 4 }],
+        rects: [{ i: core.i + 8, j: core.j - 4, w: 8, h: 8 }],
       },
     ]);
     expect(erased.zones).toHaveLength(0);
@@ -296,7 +304,7 @@ describe("a lumberjack", () => {
     // The zone gets a NEW id, so the family cannot resume: its zoneId names something gone. That is
     // the documented behaviour, and this asserts it rather than pretending otherwise.
     const repainted = run(stalled, runtime, [
-      paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j - 2, w: 4, h: 4 }]),
+      paint(ZoneKind.Deforestation, [{ i: core.i + 8, j: core.j - 4, w: 8, h: 8 }]),
     ]);
     const after = until(repainted, runtime, () => true);
     expect(first(after).stall).toBe(Stall.NoZone);
@@ -431,7 +439,7 @@ describe("a forester", () => {
     const { runtime, state } = settled();
     const core = coreCell(state);
     const painted = run(state, runtime, [
-      paint(ZoneKind.Reforestation, [{ i: core.i + 4, j: core.j - 2, w: 3, h: 3 }]),
+      paint(ZoneKind.Reforestation, [{ i: core.i + 8, j: core.j - 4, w: 6, h: 6 }]),
     ]);
     const zoneId = painted.zones[0]!.id;
     const assigned = run(painted, runtime, [assign(first(painted).id, JobKind.Forester, zoneId)]);

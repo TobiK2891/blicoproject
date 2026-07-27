@@ -69,11 +69,14 @@ export const MAX_STOCK_PER_BUILDING = 4096;
 /**
  * Cells one zone may hold.
  *
- * A zone cannot leave its settlement's `ZONE_RADIUS`, and that disc is ~770 cells at 16 m — so this
- * is the geometric ceiling rounded up, not a policy. Stated as its own number anyway, because the
- * schema has to bound the array before anything has told it what a settlement's radius is.
+ * A zone cannot leave its settlement's `ZONE_RADIUS`, and at 8 m zone cells that disc is ~3 070 cells —
+ * so this is the geometric ceiling with headroom, not a policy. Stated as its own number anyway,
+ * because the schema has to bound the array before anything has told it what a settlement's radius is.
+ *
+ * Quadrupled when zone cells were subdivided from the 16 m nav grid to 8 m: the same ground, four
+ * times the cells. If the subdivision ever changes again, this is the number that has to move with it.
  */
-export const MAX_ZONE_CELLS = 1024;
+export const MAX_ZONE_CELLS = 4096;
 
 /** Zones one settlement may hold, across every kind. */
 export const MAX_ZONES_PER_SETTLEMENT = 12;
@@ -84,11 +87,12 @@ export const MAX_ZONES_PER_MATCH = MAX_ZONES_PER_SETTLEMENT * 16;
 /**
  * Rectangles one `paintZone` may carry.
  *
- * A brush stroke is coalesced into rectangles and sent as ONE command on pointer-up, so this bounds
- * a stroke rather than a click. 64 rows of a ragged disc is a generous stroke; the client stops
- * accumulating at the same number, which is what keeps the bound from being a surprise refusal.
+ * A brush stroke is coalesced into rectangles and sent as ONE command on pointer-up, so this bounds a
+ * stroke rather than a click. A full-radius disc at 8 m cells is ~62 rows, and a ragged freehand stroke
+ * can be worse, so 160 leaves real headroom — the client splits into several commands rather than
+ * truncating if it ever exceeds this, which is what keeps the bound from being a surprise refusal.
  */
-export const MAX_ZONE_RECTS_PER_COMMAND = 64;
+export const MAX_ZONE_RECTS_PER_COMMAND = 160;
 
 /**
  * Cells along one edge of a single painted rectangle.
@@ -96,7 +100,7 @@ export const MAX_ZONE_RECTS_PER_COMMAND = 64;
  * Bounds the WORK a rect can ask for before the cells are even enumerated: without it, one rect
  * claiming a 100 000-cell edge would be rejected only after the validator had tried to expand it.
  */
-export const MAX_ZONE_RECT_EDGE = 64;
+export const MAX_ZONE_RECT_EDGE = 128;
 
 /**
  * Trees one zone may record as felled or planted.

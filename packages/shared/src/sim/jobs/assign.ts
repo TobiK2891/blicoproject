@@ -28,6 +28,8 @@ import { findPath, pathBudgetFor } from "../path/astar";
 import { snapToWalkable } from "../path/grid";
 import type { SimRuntime } from "../runtime";
 import type { Building, GameState, Zone } from "../types";
+import type { SimContext } from "../context";
+import { zoneCellSize, zoneSize } from "../zones/grid";
 
 /** Rings of neighbouring nodes to search when a point is not itself on walkable ground. */
 const SNAP_RINGS = 6;
@@ -100,20 +102,19 @@ function straightTicks(
  * happens to be in, which is stable but not obviously so — and "obviously so" is the standard for
  * anything two peers compute separately.
  */
-export function pickWorkCell(
-  size: number,
-  cellSize: number,
-  zone: Zone,
-  toX: number,
-  toZ: number,
-): number {
+export function pickWorkCell(ctx: SimContext, zone: Zone, toX: number, toZ: number): number {
+  // A zone's cells are ZONE cells (8 m). Taking the context rather than a size and a cell size means a
+  // caller cannot pass the nav grid's numbers by mistake, which is exactly the error that would put
+  // every worker at a quarter of its intended distance from the store.
+  const span = zoneSize(ctx);
+  const step = zoneCellSize(ctx);
   let best = -1;
   let bestDistance = 0;
   for (const cell of zone.cells) {
-    const i = cell % size;
-    const j = (cell - i) / size;
-    const dx = i * cellSize - toX;
-    const dz = j * cellSize - toZ;
+    const i = cell % span;
+    const j = (cell - i) / span;
+    const dx = i * step - toX;
+    const dz = j * step - toZ;
     const distance = dx * dx + dz * dz;
     if (best >= 0 && distance >= bestDistance) continue;
     best = cell;

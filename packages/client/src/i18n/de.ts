@@ -365,8 +365,10 @@ export const de: Dictionary = {
 
     zone: {
       title: "Zonen",
-      hint: "Ziehen zum Malen · Umschalt und ziehen zum Wegwischen · Esc beendet",
+      hint: "Ziehen zum Malen · Umschalt und ziehen zum Wegwischen · [ und ] ändern die Größe · Esc beendet",
       radius: "Pinsel",
+      rect: "Rechteck",
+      freehand: "Freihand",
       erase: "Wegwischen",
       cells: { one: "{count} Feld", other: "{count} Felder" },
       treesLeft: { one: "{count} Baum steht noch", other: "{count} Bäume stehen noch" },

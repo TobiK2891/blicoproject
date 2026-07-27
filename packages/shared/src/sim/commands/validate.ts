@@ -258,6 +258,8 @@ export function validateCommand(
 
       const result = findPath(grid, nav, runtime.scratch, startNode, goalNode, leader.x, leader.z, {
         budget: queryBudget,
+        // The unit stops where the player clicked, not at the middle of the 32 m node containing it.
+        exactGoal: { x: command.x, z: command.z },
       });
       // Charged whether or not the search succeeded: a failed search did the work anyway.
       budget.expansions -= Math.max(result?.expansions ?? 0, PATH_MIN_QUERY_CHARGE);

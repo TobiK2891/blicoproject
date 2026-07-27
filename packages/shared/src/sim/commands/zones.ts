@@ -37,6 +37,7 @@ import { Control, type GameState, type PlayerState, type Settlement, type Zone }
 import type { SimRuntime } from "../runtime";
 import { NO_ZONE, zoneMapFor, type ZoneMap } from "../zones/overlap";
 import { groundAllows, withinZoneRadius } from "../zones/validate";
+import { zoneSize } from "../zones/grid";
 import { ZONE_COUNT, type ZoneKindId } from "../zones/types";
 import type { Command, Plan, RejectReason, ZoneRect } from "./types";
 
@@ -81,7 +82,7 @@ function strokeProblem(
     // Bounded BEFORE the cells are enumerated, so a hostile rect cannot ask for the work of
     // expanding a billion cells only to be refused afterwards.
     if (rect.w > MAX_ZONE_RECT_EDGE || rect.h > MAX_ZONE_RECT_EDGE) return "rect-too-large";
-    const last = runtime.ctx.size - 1;
+    const last = zoneSize(runtime.ctx) - 1;
     if (rect.i < 0 || rect.j < 0 || rect.i + rect.w > last + 1 || rect.j + rect.h > last + 1) {
       return "out-of-bounds";
     }
@@ -133,7 +134,8 @@ export function validatePaintZone(
   const settlement = settlementOf(state, command.settlementId)!;
   const core = coreOf(state, settlement);
   const map = zoneMapFor(runtime.ctx, state, runtime);
-  const size = runtime.ctx.size;
+  // ZONE cells throughout: a rect the player brushed is in the 8 m grid, not the 16 m nav grid.
+  const size = zoneSize(runtime.ctx);
 
   // Cheapest first: range, then ownership, then the ground rules — which are the only ones that may
   // derive a chunk of trees.
@@ -185,7 +187,8 @@ export function validateEraseZone(
   if (bad) return { ok: false, reason: bad, command };
 
   const map = zoneMapFor(runtime.ctx, state, runtime);
-  const size = runtime.ctx.size;
+  // ZONE cells throughout: a rect the player brushed is in the 8 m grid, not the 16 m nav grid.
+  const size = zoneSize(runtime.ctx);
 
   // Only cells belonging to a zone of THIS settlement. Erasing is otherwise unconditional: deleting
   // a zone is always allowed, whatever a family assigned to it is in the middle of, because the

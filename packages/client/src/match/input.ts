@@ -1,6 +1,6 @@
 import type { PerspectiveCamera } from "three";
 import type { MapControls } from "three/addons/controls/MapControls.js";
-import { radiusOf, sampleHeight, SETTLER_RADIUS, type Unit } from "@blico/shared";
+import { radiusOf, sampleHeight, SETTLER_RADIUS, zoneCellSizeOf, type Unit } from "@blico/shared";
 import type { CameraDrive } from "../render/core/cameraDrive";
 import { screenToGround } from "../render/core/coords";
 import { pickAtScreen, pickInRect, type PickTarget } from "../render/core/pick";
@@ -220,6 +220,7 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
         if (opts.zone.kind() !== null) {
           opts.zone.brush.cancel();
           opts.zone.disarm();
+          view.setZonePreview([]);
           return;
         }
         if (placement.active) {
@@ -284,6 +285,9 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
       // Painting continues on every move while the button is down, so a drag lays a continuous band
       // rather than dotting the cells the events happened to land on.
       if (opts.zone.brush.painting) paintAt(e.clientX, e.clientY);
+      // The cursor, painting or not. Shown while merely hovering too, because that is the only way to
+      // learn how wide the brush is before committing a stroke with it.
+      previewAt(e.clientX, e.clientY);
       // No marquee while the brush owns the button: the two would draw over each other.
       return;
     }
@@ -294,16 +298,31 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
     }
   };
 
+  /** Show what the stroke would take if it ended here. */
+  const previewAt = (clientX: number, clientY: number): void => {
+    const cell = cellUnder(clientX, clientY);
+    if (!cell) {
+      view.setZonePreview([]);
+      return;
+    }
+    view.setZonePreview(opts.zone.brush.preview(cell.i, cell.j, opts.zone.radius()));
+  };
+
+  /** The zone cell under the cursor, or null when the pointer is off the ground. */
+  const cellUnder = (clientX: number, clientY: number): { i: number; j: number } | null => {
+    const ground = screenToGround(clientX, clientY, dom, camera, field());
+    if (!ground) return null;
+    // ZONE cells (8 m), which is the grid a zone's cells are indexed in. Rounding on the nav grid would
+    // paint at half resolution and put every stroke at half its intended distance from the cursor.
+    const step = zoneCellSizeOf(match.runtime.ctx.cellSize);
+    return { i: Math.round(ground.x / step), j: Math.round(ground.z / step) };
+  };
+
   /** Project the cursor onto the ground and add its disc of cells to the stroke. */
   const paintAt = (clientX: number, clientY: number): void => {
-    const ground = screenToGround(clientX, clientY, dom, camera, field());
-    if (!ground) return;
-    const cellSize = match.runtime.ctx.cellSize;
-    opts.zone.brush.paint(
-      Math.round(ground.x / cellSize),
-      Math.round(ground.z / cellSize),
-      opts.zone.radius(),
-    );
+    const cell = cellUnder(clientX, clientY);
+    if (!cell) return;
+    opts.zone.brush.paint(cell.i, cell.j, opts.zone.radius());
   };
 
   const onPointerUp = (e: PointerEvent) => {
@@ -325,8 +344,11 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
       if (button === 2) {
         opts.zone.brush.cancel();
         opts.zone.disarm();
+        view.setZonePreview([]);
       } else {
         opts.zone.commit();
+        // Re-shown at the release point, so the cursor survives the stroke it just finished.
+        previewAt(e.clientX, e.clientY);
       }
       return;
     }

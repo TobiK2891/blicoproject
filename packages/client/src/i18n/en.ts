@@ -387,8 +387,10 @@ export const en = {
 
     zone: {
       title: "Zones",
-      hint: "Drag to paint · shift and drag to rub out · Esc to stop",
+      hint: "Drag to paint · shift and drag to rub out · [ and ] resize · Esc to stop",
       radius: "Brush",
+      rect: "Rectangle",
+      freehand: "Freehand",
       erase: "Rub out",
       cells: { one: "{count} cell", other: "{count} cells" },
       treesLeft: { one: "{count} tree standing", other: "{count} trees standing" },

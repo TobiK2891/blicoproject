@@ -27,6 +27,7 @@ export * from "./econ/goods";
 export * from "./econ/stock";
 export * from "./commands/buildings";
 export * from "./zones/types";
+export * from "./zones/grid";
 export * from "./zones/trees";
 export * from "./zones/validate";
 export * from "./zones/overlap";

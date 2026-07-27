@@ -38,6 +38,7 @@ import {
 } from "./config";
 import { BuildingKind, COST_WOOD } from "./econ/buildings";
 import { ZoneKind } from "./zones/types";
+import { zoneSizeOf } from "./zones/grid";
 import { Good, JobKind } from "./econ/goods";
 import { buildSimContext, contextFingerprint, type SimContext, type SimTerrain } from "./context";
 import { runtimeFor } from "./runtime";
@@ -243,14 +244,14 @@ function script(): Map<number, Command[]> {
     // this is the kind whose ground rule the fixture can satisfy — and it puts a cell SET into the
     // digest, which is the part of a zone that a length-only checksum would miss.
     //
-    // Cells (52..55, 48..51): the farthest corner is 5 cells east and 1 north of the core, ~81 m,
-    // comfortably inside the 250 m working radius.
+    // ZONE cells (8 m), so these are the same patch of ground the nav-cell numbers used to name: cells
+    // (104..111, 96..103) reach ~81 m east of the core, comfortably inside the 250 m working radius.
     at(1900, {
       type: "paintZone",
       owner: 1,
       settlementId: 1,
       kind: ZoneKind.Deforestation,
-      rects: [{ i: 52, j: 48, w: 4, h: 4 }],
+      rects: [{ i: 104, j: 96, w: 8, h: 8 }],
     }),
     // Adjacent to the east edge of the first stroke, so it EXTENDS that zone rather than starting a
     // second one. Merge-on-contact is the one command outcome that depends on the derived owner map,
@@ -260,7 +261,7 @@ function script(): Map<number, Command[]> {
       owner: 1,
       settlementId: 1,
       kind: ZoneKind.Deforestation,
-      rects: [{ i: 56, j: 48, w: 2, h: 4 }],
+      rects: [{ i: 112, j: 96, w: 4, h: 8 }],
     }),
     // Refused: a foraging zone needs a canonical tree within reach, and this is WEST of the wood the
     // fixture plants. Exercises the tree derivation by way of its negative answer.
@@ -269,14 +270,14 @@ function script(): Map<number, Command[]> {
       owner: 1,
       settlementId: 1,
       kind: ZoneKind.Foraging,
-      rects: [{ i: 44, j: 48, w: 2, h: 2 }],
+      rects: [{ i: 88, j: 96, w: 4, h: 4 }],
     }),
     // Unpaint the westmost column, so the run covers a zone SHRINKING as well as growing.
     at(1915, {
       type: "eraseZone",
       owner: 1,
       settlementId: 1,
-      rects: [{ i: 52, j: 48, w: 1, h: 4 }],
+      rects: [{ i: 104, j: 96, w: 2, h: 8 }],
     }),
     // A lumberjack on that zone. Family 5, not 1: the hut placed at tick 1810 occupied the first idle
     // family for its whole build, and a family at a site cannot take a job.
@@ -417,16 +418,16 @@ describe("the golden run", () => {
     }
     const zone = state.zones[0]!;
     expect(zone.kind).toBe(ZoneKind.Deforestation);
-    // 4×4 painted, 2×4 merged in, 1×4 erased: 16 + 8 − 4.
-    expect(zone.cells).toHaveLength(20);
+    // 8×8 painted, 4×8 merged in, 2×8 erased: 64 + 32 − 16.
+    expect(zone.cells).toHaveLength(80);
     // Ascending and distinct is the invariant the RLE and the checksum both rely on.
     for (let k = 1; k < zone.cells.length; k++) {
       expect(zone.cells[k]!).toBeGreaterThan(zone.cells[k - 1]!);
     }
     // The erased column really is gone, and the merged column really is there.
-    const cellAt = (i: number, j: number) => j * ctxSize(state) + i;
-    expect(zone.cells).not.toContain(cellAt(52, 48));
-    expect(zone.cells).toContain(cellAt(57, 51));
+    const cellAt = (i: number, j: number) => j * zoneSizeOf(ctxSize(state)) + i;
+    expect(zone.cells).not.toContain(cellAt(104, 96));
+    expect(zone.cells).toContain(cellAt(115, 103));
     // The foraging stroke was refused: west of the wood, so no tree in reach.
     expect(
       events.some((e) => e.type === "commandRejected" && e.reason === "no-zonable-cells"),
@@ -477,7 +478,7 @@ function ctxSize(state: GameState): number {
  * failed first and this constant was changed second, which is the order that makes it a check
  * rather than a formality.
  */
-const GOLDEN_CHECKSUM = "cd39274c";
+const GOLDEN_CHECKSUM = "ad4fc808";
 
 describe("pause rules", () => {
   const ctx = fixtureContext();

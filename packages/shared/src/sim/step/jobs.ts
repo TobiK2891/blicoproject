@@ -36,6 +36,7 @@ import {
 } from "../jobs/assign";
 import { fellsTrees, plantsTrees, ZONE_JOB } from "../zones/types";
 import { treesLeft } from "../zones/trees";
+import { zoneCellWorld } from "../zones/grid";
 import type { SimRuntime } from "../runtime";
 import type { Building, Family, GameState, Zone } from "../types";
 import type { SimEvent } from "./step";
@@ -187,13 +188,7 @@ function tryBegin(
   let workCell = family.workCell;
   if (!zone.cells.includes(workCell)) {
     const store = buildingById(buildings, targetId);
-    workCell = pickWorkCell(
-      runtime.ctx.size,
-      runtime.ctx.cellSize,
-      zone,
-      store?.x ?? 0,
-      store?.z ?? 0,
-    );
+    workCell = pickWorkCell(runtime.ctx, zone, store?.x ?? 0, store?.z ?? 0);
     if (workCell < 0) {
       stall(state, w, index, family, Stall.NoZone);
       return;
@@ -290,13 +285,15 @@ function standingAt(
   return { x: cellX(runtime, family.workCell), z: cellZ(runtime, family.workCell) };
 }
 
+// `workCell` is a ZONE cell (8 m), not a nav cell. Reading it on the nav grid would put every worker at
+// a quarter of its true distance from the store — which is a wrong travel time, not a crash, so nothing
+// would report it.
 function cellX(runtime: SimRuntime, cell: number): number {
-  return (cell % runtime.ctx.size) * runtime.ctx.cellSize;
+  return zoneCellWorld(runtime.ctx, cell).x;
 }
 
 function cellZ(runtime: SimRuntime, cell: number): number {
-  const i = cell % runtime.ctx.size;
-  return ((cell - i) / runtime.ctx.size) * runtime.ctx.cellSize;
+  return zoneCellWorld(runtime.ctx, cell).z;
 }
 
 /** A phase's timer ran out. Move to the next one and act on the transition. */

@@ -20,7 +20,7 @@
  *
  * ## What it costs
  *
- * A rebuild clears `size²` int32s — 4 MB and about a millisecond on the largest map. It happens when a
+ * A rebuild clears `zoneSize²` int32s — 16 MB and a few milliseconds on the largest map. It happens when a
  * zone changes, which is once per brush stroke, so roughly once a second while a player is actively
  * painting and never otherwise. Cheap enough not to need an incremental path; if the budget table ever
  * says otherwise, the fix is to write only the changed cells and keep a revision counter.
@@ -28,6 +28,7 @@
 
 import type { SimContext } from "../context";
 import type { GameState, Zone } from "../types";
+import { zoneSize } from "./grid";
 
 /** No zone owns this cell. Zone ids start at 1, so zero is free by construction. */
 export const NO_ZONE = 0;
@@ -41,7 +42,10 @@ export interface ZoneMap {
 
 /** Build the map from scratch. Callers should go through `zoneMapFor`, which memoises. */
 export function buildZoneMap(ctx: SimContext, zones: readonly Zone[]): ZoneMap {
-  const owner = new Int32Array(ctx.size * ctx.size);
+  // Indexed by ZONE cell, so four times the nav raster: 16 MB on the largest map against 4 MB before
+  // zones were subdivided. Paid on a paint or an erase, roughly once a second while a player brushes.
+  const span = zoneSize(ctx);
+  const owner = new Int32Array(span * span);
   for (const zone of zones) {
     for (const cell of zone.cells) owner[cell] = zone.id;
   }

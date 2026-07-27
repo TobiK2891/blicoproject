@@ -78,6 +78,25 @@ export function ZonePanel(props: { model: HudModel; actions: HudActions }) {
               <span class="hud-warn hud-zone-erasing">{t("match.zone.erase")}</span>
             </Show>
           </div>
+          <div class="hud-zone-modes">
+            {/* Rectangle first, because it is the default and the common case. */}
+            <button
+              type="button"
+              class="hud-button hud-zone-mode"
+              classList={{ "hud-zone-armed": props.model.brushMode() === "rect" }}
+              onClick={() => props.actions.setBrushMode("rect")}
+            >
+              {t("match.zone.rect")}
+            </button>
+            <button
+              type="button"
+              class="hud-button hud-zone-mode"
+              classList={{ "hud-zone-armed": props.model.brushMode() === "freehand" }}
+              onClick={() => props.actions.setBrushMode("freehand")}
+            >
+              {t("match.zone.freehand")}
+            </button>
+          </div>
           {/* Only while a kind is armed. A permanent hint is noise; this is exactly when the controls
               need explaining. */}
           <div class="hud-dim hud-zone-hint">{t("match.zone.hint")}</div>
