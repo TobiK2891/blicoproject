@@ -101,4 +101,48 @@ describe("scatterChunk", () => {
   it("returns nothing when there are no model variants", () => {
     expect(scatterChunk(opts({ variants: 0 }))).toEqual([]);
   });
+
+  it("places instances in the same POSITIONS however many variants there are", () => {
+    // The property the simulation's tree derivation rests on. `sim/zones/trees.ts` asks for one
+    // variant because it does not care which model a tree is; the renderer asks for as many as the
+    // catalogue holds. They must still name the same trees, and they do because every candidate
+    // slot draws its six random values unconditionally — the variant count only scales the draw
+    // that has already been made.
+    //
+    // Worth pinning rather than reading off the source, because the obvious "optimisation" of
+    // skipping the variant draw when there is only one variant would shift the stream and move
+    // every tree after the first. That would desync the simulation from the renderer silently, and
+    // the symptom would be a foraging zone refused next to a visible tree.
+    const one = scatterChunk(opts({ variants: 1 }));
+    const many = scatterChunk(opts({ variants: 7 }));
+    expect(one.length).toBe(many.length);
+    expect(one.length).toBeGreaterThan(0);
+    for (let k = 0; k < one.length; k++) {
+      expect(one[k]!.x).toBe(many[k]!.x);
+      expect(one[k]!.z).toBe(many[k]!.z);
+    }
+    // And the variant really does differ, so the test above is not passing by accident.
+    expect(new Set(many.map((inst) => inst.variant)).size).toBeGreaterThan(1);
+  });
+
+  it("does NOT produce a subset when the spacing is scaled — the trap the renderer must avoid", () => {
+    // Recorded as a property of the generator because a renderer once relied on the opposite
+    // without saying so. Scaling the spacing changes the jittered grid's PITCH, so every candidate
+    // slot moves: the wider set is a different set of positions, not a thinned-out version of the
+    // same ones.
+    //
+    // That is fine for scenery and wrong as soon as the simulation has an opinion about individual
+    // trees — a foraging zone is legal within 20 m of one, derived at canonical density, so a
+    // renderer that drew a differently-spaced set would show trees the simulation does not have and
+    // hide ones it does. `ScatterLayer` therefore thins by index stride over the canonical set, and
+    // this test is here so that anyone who "optimises" it back to a spacing scale fails loudly.
+    const canonical = scatterChunk(opts());
+    const wider = scatterChunk(opts({ spacingScale: 2 }));
+    const at = new Set(canonical.map((inst) => `${inst.x.toFixed(4)},${inst.z.toFixed(4)}`));
+    const shared = wider.filter((inst) => at.has(`${inst.x.toFixed(4)},${inst.z.toFixed(4)}`));
+    expect(wider.length).toBeGreaterThan(0);
+    // Essentially nothing coincides. Stated as a bound rather than as zero because a coincidence at
+    // the chunk origin is possible in principle and would not weaken the point.
+    expect(shared.length / wider.length).toBeLessThan(0.1);
+  });
 });

@@ -104,12 +104,10 @@ export async function joinMatch(
 
   const tDerive = performance.now();
   const decoded = decodeBake(bytes);
-  const analysis = analyseBake(decoded, {}, (progress: BakeProgress) =>
+  const analysis = analyseBake(decoded, (progress: BakeProgress) =>
     onProgress?.({ phase: "deriving", fraction: progress.overall }),
   );
   const deriveMs = performance.now() - tDerive;
-
-  if (!analysis.biomeField) throw new Error("match.join.noBiomes");
 
   const terrain: SimTerrain = {
     size: analysis.size,
@@ -118,6 +116,8 @@ export async function joinMatch(
     field: analysis.field,
     walkable: analysis.nav.walkable,
     isWater: analysis.hydrology.isWater,
+    biome: analysis.biomeField.biome,
+    treeDensity: analysis.biomeField.treeDensity,
     spawns: analysis.spawns,
   };
   const ctx: SimContext = buildSimContext(terrain, resume.config.map.bakeHash);

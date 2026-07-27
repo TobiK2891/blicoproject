@@ -19,6 +19,19 @@ import type { BuildPad } from "../../terrain/pads";
  */
 export const SYSTEM_SLOT = -1;
 
+/**
+ * A rectangle of navigation cells, in cell coordinates.
+ *
+ * `w` and `h` are counts, not offsets, so a single cell is `{ w: 1, h: 1 }` rather than a zero-sized
+ * rect nobody can decide the meaning of.
+ */
+export interface ZoneRect {
+  i: number;
+  j: number;
+  w: number;
+  h: number;
+}
+
 export type Command =
   | {
       type: "moveUnits";
@@ -31,6 +44,41 @@ export type Command =
     }
   | { type: "stopUnits"; owner: number; unitIds: number[] }
   | { type: "foundSettlement"; owner: number; unitId: number }
+  | {
+      type: "placeBuilding";
+      owner: number;
+      settlementId: number;
+      kind: number;
+      x: number;
+      z: number;
+      /** One of 24 fifteen-degree steps. No rule reads it — see `Building.rot`. */
+      rot: number;
+    }
+  /** Abandon a site that has not finished. Refunds its wood and frees its family. */
+  | { type: "cancelBuilding"; owner: number; buildingId: number }
+  | { type: "demolishBuilding"; owner: number; buildingId: number }
+  /** Camp → Centre: gives up the housing, keeps the storage. */
+  | { type: "upgradeCentre"; owner: number; settlementId: number }
+  /**
+   * Brush cells into a work zone.
+   *
+   * Rectangles rather than cells because a whole stroke travels as ONE command: the client
+   * accumulates the drag and coalesces it on pointer-up. A cell-per-command scheme would blow the
+   * 16-command-per-tick cap on any real brush stroke.
+   *
+   * Cells that are unsuitable or already zoned are SKIPPED, not refused — a stroke that clips the
+   * edge of an existing zone should paint what it legally can, the way a paint tool behaves. The
+   * command only fails when nothing at all could be painted.
+   */
+  | {
+      type: "paintZone";
+      owner: number;
+      settlementId: number;
+      kind: number;
+      rects: ZoneRect[];
+    }
+  /** Unpaint cells. Removes from whichever of the player's zones holds them; empties are deleted. */
+  | { type: "eraseZone"; owner: number; settlementId: number; rects: ZoneRect[] }
   | { type: "pauseMatch"; owner: number }
   | { type: "resumeMatch"; owner: number }
   | { type: "setControl"; owner: typeof SYSTEM_SLOT; slot: number; control: 0 | 1 };
@@ -66,7 +114,28 @@ export type RejectReason =
   | "too-close-to-settlement"
   | "settlement-limit"
   | "settlement-budget"
-  | "unsuitable-ground";
+  | "unsuitable-ground"
+  | "no-such-settlement"
+  | "no-such-building"
+  | "unknown-building-kind"
+  | "bad-rotation"
+  | "out-of-settlement-range"
+  | "overlaps-building"
+  | "ground-too-steep"
+  | "not-enough-wood"
+  | "no-idle-family"
+  | "too-many-sites"
+  | "building-limit"
+  | "already-built"
+  | "core-not-upgradable"
+  | "families-not-housed"
+  | "unknown-zone-kind"
+  | "too-many-rects"
+  | "rect-too-large"
+  /** Nothing in the stroke could be painted: wrong ground, out of range, or already zoned. */
+  | "no-zonable-cells"
+  | "zone-full"
+  | "too-many-zones";
 
 /**
  * A validated command plus everything expensive that validation already worked out.
@@ -90,5 +159,26 @@ export type Plan =
       complete?: boolean;
       /** For `foundSettlement`: the quantized pad, already validated and levelled. */
       pad?: BuildPad;
+      /**
+       * For `placeBuilding`: the quantized site and how much wood it needs.
+       *
+       * Worked out by `validate` because deciding whether the wood exists and deciding where it
+       * comes from are the same question — and `apply` must not be able to discover, halfway
+       * through, that it cannot pay.
+       */
+      site?: { x: number; z: number; cost: number; familyIndex: number };
+      /**
+       * For `paintZone` and `eraseZone`: exactly which cells change, and for a paint, which zone
+       * they join.
+       *
+       * Worked out by `validate` for the usual reason — deciding whether a stroke is legal IS
+       * deciding which of its cells are, and re-deriving that in `apply` would mean running every
+       * ground rule twice and being free to reach a different answer the second time.
+       *
+       * `zoneIndex` is an index into `state.zones` for a paint that extends an existing zone, or
+       * -1 when a new zone is to be created.
+       */
+      zoneCells?: number[];
+      zoneIndex?: number;
     }
   | { ok: false; reason: RejectReason; command: Command };

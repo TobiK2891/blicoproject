@@ -13,11 +13,40 @@
  */
 
 import { z } from "zod";
-import { MAX_SELECTION } from "./limits";
+import { MAX_SELECTION, MAX_ZONE_RECTS_PER_COMMAND, MAX_ZONE_RECT_EDGE } from "./limits";
 
 const UnitIds = z.array(z.number().int().nonnegative()).min(1).max(MAX_SELECTION);
 
 const Coord = z.number().finite();
+
+const Id = z.number().int().nonnegative();
+
+/**
+ * Bounds for the building commands.
+ *
+ * Stated here rather than imported from `sim/`, which imports this package — the dependency runs one
+ * way. `protocol.test.ts` asserts both still match the simulation's own tables, so they cannot drift
+ * silently.
+ */
+const BUILDING_KIND_COUNT = 10;
+const BUILDING_ROTATIONS = 24;
+const ZONE_KIND_COUNT = 6;
+
+/**
+ * One brushed rectangle.
+ *
+ * `MAX_ZONE_RECT_EDGE` is enforced here rather than only in the simulation because the edge bounds
+ * the WORK of expanding a rect into cells: a rect claiming a 10⁹-cell edge has to be refused before
+ * anything iterates it, and the schema is the first place that can.
+ */
+const ZoneRectSchema = z.object({
+  i: Id,
+  j: Id,
+  w: z.number().int().min(1).max(MAX_ZONE_RECT_EDGE),
+  h: z.number().int().min(1).max(MAX_ZONE_RECT_EDGE),
+});
+
+const ZoneRects = z.array(ZoneRectSchema).min(1).max(MAX_ZONE_RECTS_PER_COMMAND);
 
 export const CommandSchema = z.discriminatedUnion("type", [
   z.object({
@@ -37,6 +66,62 @@ export const CommandSchema = z.discriminatedUnion("type", [
     type: z.literal("foundSettlement"),
     owner: z.number().int().nonnegative(),
     unitId: z.number().int().nonnegative(),
+  }),
+  z.object({
+    type: z.literal("placeBuilding"),
+    owner: z.number().int().nonnegative(),
+    settlementId: Id,
+    /**
+     * Bounded here as well as in `validate`.
+     *
+     * The simulation checks the kind against the PLACEABLE list, which is the game rule; this checks
+     * it against the enum's range, which is the allocation guard. Both matter: the schema stops a
+     * number that would index past a table before any rule runs.
+     */
+    kind: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(BUILDING_KIND_COUNT - 1),
+    x: Coord,
+    z: Coord,
+    rot: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(BUILDING_ROTATIONS - 1),
+  }),
+  z.object({
+    type: z.literal("cancelBuilding"),
+    owner: z.number().int().nonnegative(),
+    buildingId: Id,
+  }),
+  z.object({
+    type: z.literal("demolishBuilding"),
+    owner: z.number().int().nonnegative(),
+    buildingId: Id,
+  }),
+  z.object({
+    type: z.literal("upgradeCentre"),
+    owner: z.number().int().nonnegative(),
+    settlementId: Id,
+  }),
+  z.object({
+    type: z.literal("paintZone"),
+    owner: z.number().int().nonnegative(),
+    settlementId: Id,
+    kind: z
+      .number()
+      .int()
+      .min(0)
+      .max(ZONE_KIND_COUNT - 1),
+    rects: ZoneRects,
+  }),
+  z.object({
+    type: z.literal("eraseZone"),
+    owner: z.number().int().nonnegative(),
+    settlementId: Id,
+    rects: ZoneRects,
   }),
   z.object({ type: z.literal("pauseMatch"), owner: z.number().int().nonnegative() }),
   z.object({ type: z.literal("resumeMatch"), owner: z.number().int().nonnegative() }),

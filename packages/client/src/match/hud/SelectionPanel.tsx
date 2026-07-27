@@ -1,4 +1,5 @@
 import { Show } from "solid-js";
+import { FAMILIES_PER_PARTY } from "@blico/shared";
 import { useI18n } from "../../i18n";
 import type { HudActions, HudModel } from "./model";
 
@@ -24,6 +25,14 @@ export function SelectionPanel(props: { model: HudModel; actions: HudActions }) 
         <div>
           {t("match.unit.settlers", { count: props.model.selectedCount() })} ·{" "}
           <span class="hud-dim">{t(`match.selection.order.${props.model.order()}`)}</span>
+        </div>
+        {/* What the party is actually FOR. A settler group is fifteen figures and five families, and
+            the families are the thing the player is moving — founding turns them into a settlement,
+            so the count is the payload rather than a detail. */}
+        <div class="hud-dim hud-party">
+          {t("match.unit.families", {
+            count: props.model.selectedCount() * FAMILIES_PER_PARTY,
+          })}
         </div>
         <div class="hud-actions">
           <button type="button" class="hud-button" onClick={() => props.actions.centreCamera()}>

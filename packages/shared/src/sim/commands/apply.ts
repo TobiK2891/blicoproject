@@ -11,6 +11,14 @@
 
 import { Control, EMPTY_PATH, type GameState, type PathPoint } from "../types";
 import type { Plan } from "./types";
+import { applyEraseZone, applyPaintZone } from "./applyZones";
+import {
+  applyCancelBuilding,
+  applyDemolishBuilding,
+  applyFoundSettlement,
+  applyPlaceBuilding,
+  applyUpgradeCentre,
+} from "./applyBuildings";
 
 /**
  * Ring offsets for a group's formation slots, in units of one radius.
@@ -77,20 +85,34 @@ export function applyCommand(
       return;
     }
 
-    case "foundSettlement": {
-      // `validate` already levelled and quantized the pad; this only records it.
-      state.settlements = [
-        ...state.settlements,
-        { id: state.nextSettlementId, owner: command.owner, pad: plan.pad! },
-      ];
-      state.nextSettlementId++;
-      for (let k = 0; k < state.players.length; k++) {
-        const player = state.players[k]!;
-        if (player.slot !== command.owner) continue;
-        state.players[k] = { ...player, padCount: player.padCount + 1 };
-      }
+    case "foundSettlement":
+      // Consumes the party and raises its Camp — see `applyBuildings.ts`.
+      applyFoundSettlement(state, plan, command);
       return;
-    }
+
+    case "placeBuilding":
+      applyPlaceBuilding(state, plan, command);
+      return;
+
+    case "cancelBuilding":
+      applyCancelBuilding(state, command);
+      return;
+
+    case "demolishBuilding":
+      applyDemolishBuilding(state, command);
+      return;
+
+    case "upgradeCentre":
+      applyUpgradeCentre(state, command);
+      return;
+
+    case "paintZone":
+      applyPaintZone(state, plan);
+      return;
+
+    case "eraseZone":
+      applyEraseZone(state, plan);
+      return;
 
     case "setControl": {
       for (let k = 0; k < state.players.length; k++) {

@@ -19,6 +19,16 @@ export interface MatchDriver {
   readonly runtime: SimRuntime;
   /** Rolling event log. Bounded by the driver; the HUD shows the last few. */
   readonly events: SimEvent[];
+  /**
+   * How many events have EVER been produced, including ones already trimmed from `events`.
+   *
+   * A consumer cannot use `events.length` to notice new ones, and the failure is silent: the log is
+   * capped, so once it saturates its length never changes again and every later event looks like
+   * nothing happened. That is precisely what made "found settlement does nothing" so hard to
+   * diagnose — the simulation was refusing the command and explaining why, and the toast that would
+   * have said so had stopped firing.
+   */
+  readonly eventSerial: number;
   readonly state: GameState;
   /** State one tick ago, for interpolation. Equals `state` before the first tick. */
   readonly prevState: GameState;

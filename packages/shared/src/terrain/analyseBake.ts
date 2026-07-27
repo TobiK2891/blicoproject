@@ -64,16 +64,16 @@ export interface BakeProgress {
 
 export type BakeProgressFn = (r: BakeProgress) => void;
 
-export interface BakeAnalysisOpts {
-  /**
-   * Skip the biome pass and its three density fields. A MATCH never reads them —
-   * biomes are a renderer and editor concern — and skipping them costs the
-   * simulation nothing, because `buildNavField` takes `hydrology.slope` and
-   * `biomeField.slope` is that same array passed through.
-   */
-  forSim?: boolean;
-}
-
+/**
+ * There used to be a `forSim` flag here that skipped the biome pass, on the grounds that a
+ * match never reads a biome. That stopped being true when zones arrived: every zone validity
+ * rule asks what kind of ground a cell is, and a tree is a scatter sample off `treeDensity`.
+ * Both peers must derive both fields, so the flag would now only be a way to build a context
+ * the simulation cannot run on — deleted rather than left as a trap.
+ *
+ * `rockDensity` is still derived and still unread by the simulation. It comes free with the
+ * pass rather than being worth a second code path to avoid.
+ */
 export interface BakeAnalysis {
   size: number;
   cellSize: number;
@@ -81,8 +81,7 @@ export interface BakeAnalysis {
   /** Final elevation. Heights come straight from the bake; nothing is re-eroded. */
   field: Heightfield;
   hydrology: HydrologyResult;
-  /** `null` when `forSim` was set. */
-  biomeField: BiomeField | null;
+  biomeField: BiomeField;
   nav: NavField;
   /** The author's placements, not proposals — no spawn scoring runs here. */
   spawns: readonly BakeSpawn[];
@@ -120,15 +119,8 @@ function makeReporter(stages: BakeStage[], onProgress?: BakeProgressFn) {
  * pull in `buildSpawnContext`, which builds four summed-area tables for a scorer no
  * match runs, and would force a caller to invent a `TerrainBase` it does not have.
  */
-export function analyseBake(
-  bake: MapBake,
-  opts: BakeAnalysisOpts = {},
-  onProgress?: BakeProgressFn,
-): BakeAnalysis {
-  const stages: BakeStage[] = opts.forSim
-    ? ["hydrology", "navigation"]
-    : ["hydrology", "biomes", "navigation"];
-  const report = makeReporter(stages, onProgress);
+export function analyseBake(bake: MapBake, onProgress?: BakeProgressFn): BakeAnalysis {
+  const report = makeReporter(BAKE_STAGES, onProgress);
 
   const field = bakeToHeightfield(bake);
 
@@ -137,24 +129,25 @@ export function analyseBake(
     report.stage("hydrology", lo + (hi - lo) * f);
   });
 
-  let biomeField: BiomeField | null = null;
-  if (!opts.forSim) {
-    report.stage("biomes", 0);
-    biomeField = buildBiomeField(
-      field,
-      hydrology.moisture,
-      hydrology.isWater,
-      hydrology.isMarsh,
-      hydrology.slope,
-      bake.biome,
-    );
-    applyBiomeOverrides(biomeField, bake.overrides, field.size);
-    report.stage("biomes", 1);
-  }
+  report.stage("biomes", 0);
+  const biomeField = buildBiomeField(
+    field,
+    hydrology.moisture,
+    hydrology.isWater,
+    hydrology.isMarsh,
+    hydrology.slope,
+    bake.biome,
+  );
+  // Overrides land on the biome BEFORE anything reads it, so a hand-painted meadow is meadow to
+  // the zone rules as much as to the renderer. Skipping this on one peer and not the other would
+  // make a zone valid on one screen and refused on the next.
+  applyBiomeOverrides(biomeField, bake.overrides, field.size);
+  report.stage("biomes", 1);
 
   report.stage("navigation", 0);
-  // `hydrology.slope` and not `biomeField.slope`: they are the same array, and
-  // reading it here is what lets `forSim` skip the biome pass entirely.
+  // `hydrology.slope` and not `biomeField.slope`: they are the same array. Reading the hydrology's
+  // keeps the navigation pass independent of the biome pass, which is what lets the two be reordered
+  // or parallelised later without changing a single walkable byte.
   const nav = buildNavField(field, hydrology.slope, hydrology.isWater);
   report.stage("navigation", 1);
 

@@ -7,6 +7,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { Biome } from "../terrain/biome";
 import { CELL_SIZE, createHeightfield } from "../terrain/field";
 import {
   createExploredMask,
@@ -50,6 +51,8 @@ function contextWith(heightAt?: (i: number, j: number) => number): SimContext {
     field,
     walkable,
     isWater: new Uint8Array(SIZE * SIZE),
+    biome: new Uint8Array(SIZE * SIZE).fill(Biome.Grass),
+    treeDensity: new Uint8Array(SIZE * SIZE),
     spawns: [{ x: 32 * CELL_SIZE, z: 32 * CELL_SIZE }],
   };
   return buildSimContext(terrain, "9".repeat(64));

@@ -33,8 +33,19 @@ export interface QualityPreset {
   fog: number;
   /** Beyond this distance in metres, scatter instances are not built at all. */
   scatterDistance: number;
-  /** Multiplier on scatter spacing; > 1 thins vegetation out. */
-  scatterSpacing: number;
+  /**
+   * How aggressively the DISTANT scatter bands are thinned; 1 keeps everything.
+   *
+   * Expressed as an equivalent spacing multiplier, and `ScatterLayer` squares it into an instance
+   * stride — instance count falls with the square of spacing, so a 1.6× "spacing" is a 1-in-3
+   * stride. Kept in spacing units because that is what the original per-band numbers were
+   * measured in, and reinterpreting them would silently change what was measured.
+   *
+   * It deliberately does NOT apply to the nearest band, which is always the full canonical set on
+   * every tier: the simulation derives tree positions from the same generator at canonical
+   * density, and a player on low quality must not be told there is no tree where there is one.
+   */
+  scatterThin: number;
 }
 
 export const QUALITY: Record<ResolvedTier, QualityPreset> = {
@@ -46,7 +57,7 @@ export const QUALITY: Record<ResolvedTier, QualityPreset> = {
     oceanSegments: 64,
     fog: 0.00018,
     scatterDistance: 1800,
-    scatterSpacing: 1.6,
+    scatterThin: 1.6,
   },
   med: {
     shadows: true,
@@ -60,7 +71,7 @@ export const QUALITY: Record<ResolvedTier, QualityPreset> = {
     // magnitude, so the horizon can go further out than the cost alone suggests —
     // a forest that stops 1 km away is far more noticeable than one that thins.
     scatterDistance: 4000,
-    scatterSpacing: 1.15,
+    scatterThin: 1.15,
   },
   high: {
     shadows: true,
@@ -70,7 +81,7 @@ export const QUALITY: Record<ResolvedTier, QualityPreset> = {
     oceanSegments: 256,
     fog: 0.00009,
     scatterDistance: 6500,
-    scatterSpacing: 1,
+    scatterThin: 1,
   },
 };
 

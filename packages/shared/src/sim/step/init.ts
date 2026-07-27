@@ -80,7 +80,19 @@ export function createInitialState(
     })),
     units,
     settlements: [],
+    // A match begins with no buildings and no families: both arrive with a founding, which is what
+    // turns a travelling party into a settlement.
+    buildings: [],
+    families: [],
+    // Nor any zones: there is nowhere to brush one until a settlement gives it a centre to be
+    // within range of.
+    zones: [],
     nextUnitId,
     nextSettlementId: 1,
+    nextBuildingId: 1,
+    nextFamilyId: 1,
+    // Zone ids start at 1 so that zero can mean "no zone" in the derived owner map, which is a
+    // zero-filled `Int32Array` — see `zones/overlap.ts`.
+    nextZoneId: 1,
   };
 }

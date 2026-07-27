@@ -16,6 +16,8 @@ import { buildSimContext, type SimContext, type SimTerrain } from "./context";
 import type { PlayerFog } from "./fog";
 import { createPathScratchFor, type PathScratch } from "./path/astar";
 import { deriveTerrainState, type TerrainState } from "./terrainState";
+import { createTreeIndex, type TreeIndex } from "./zones/trees";
+import type { ZoneMap } from "./zones/overlap";
 import type { GameState } from "./types";
 
 export interface SimRuntime {
@@ -31,6 +33,21 @@ export interface SimRuntime {
    * algorithm change without a snapshot migration.
    */
   readonly fog: Map<number, PlayerFog>;
+  /**
+   * Canonical trees, derived lazily per chunk and kept for the life of the match.
+   *
+   * Derived, so it belongs here and not in the state (invariant 5). Held rather than rebuilt because a
+   * chunk's trees never change — `treeDensity` is part of the immutable context — so the only cost is
+   * the first question asked about each chunk.
+   */
+  readonly trees: TreeIndex;
+  /**
+   * Which zone owns which cell. Rebuilt when `state.zones` is replaced; see `zones/overlap.ts`.
+   *
+   * Mutable and nullable because it is a cache: null means "nothing has asked yet", which on a match
+   * with no zones is the state it stays in forever.
+   */
+  zoneMap: ZoneMap | null;
 }
 
 /** Build a runtime for a match. `scratch` may be shared across matches in one process. */
@@ -45,6 +62,8 @@ export function createRuntime(
     terrain: deriveTerrainState(ctx, []),
     scratch: scratch ?? createPathScratchFor(terrain.size),
     fog: new Map(),
+    trees: createTreeIndex(ctx),
+    zoneMap: null,
   };
 }
 
@@ -55,6 +74,8 @@ export function runtimeFor(ctx: SimContext, scratch?: PathScratch): SimRuntime {
     terrain: deriveTerrainState(ctx, []),
     scratch: scratch ?? createPathScratchFor(ctx.size),
     fog: new Map(),
+    trees: createTreeIndex(ctx),
+    zoneMap: null,
   };
 }
 

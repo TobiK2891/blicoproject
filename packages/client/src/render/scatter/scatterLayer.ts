@@ -65,6 +65,37 @@ function bandFor(distance: number, maxDistance: number): number {
   return BANDS.length - 1;
 }
 
+/**
+ * How many canonical instances to skip per kept one, for a band and quality tier.
+ *
+ * ## Why thinning is a stride and not a wider spacing
+ *
+ * Passing a larger `spacingScale` to `scatterChunk` produces a **different set of trees**, not a
+ * subset of the close-up set: the generator's jittered grid has a different pitch, so every
+ * position moves. That was invisible while vegetation was only scenery, and it becomes a
+ * correctness bug the moment the simulation has an opinion about trees — a foraging zone is legal
+ * "within 20 m of a tree", and the simulation derives that from the generator at canonical
+ * density. Under the old scheme the tree a player could see at medium quality was not a tree the
+ * simulation had, and vice versa.
+ *
+ * So the layer now generates the canonical set once and keeps every n-th instance. A distant band
+ * is then provably a SUBSET of the near one, which is the property the zone rules need.
+ *
+ * The stride is the square of the historical spacing multiplier, because instance count falls
+ * with the square of spacing — so a band that used ×2.6 spacing keeps 1 in 7, and the measured
+ * per-band instance counts that justified those numbers still hold.
+ *
+ * **The nearest band is never thinned, on any tier.** That is what makes "what you see is what
+ * the simulation knows" true where it can be acted on: zones are brushed close up, inside the
+ * settlement's 500 m radius. It costs `low` a few hundred extra trees within ~270 m, which is
+ * nothing next to the 35 000 the unbanded version drew.
+ */
+export function strideFor(band: number, thin: number): number {
+  if (band === 0) return 1;
+  const equivalent = BANDS[band]!.spacing * thin;
+  return Math.max(1, Math.round(equivalent * equivalent));
+}
+
 export interface ScatterLayerOpts {
   field: Heightfield;
   biomeField: BiomeField;
@@ -235,6 +266,8 @@ export class ScatterLayer {
     const cy = (key - cx) / this.chunksPerAxis;
     const def = CATALOGUE[kind];
     const bandDef = BANDS[band]!;
+    // ALWAYS canonical density. The band thins by stride below — see `strideFor` for why that
+    // difference is load-bearing rather than cosmetic.
     const instances = scatterChunk({
       seed: this.seed,
       kind,
@@ -245,14 +278,20 @@ export class ScatterLayer {
       chunkX: cx,
       chunkY: cy,
       chunkCells: CHUNK_CELLS,
-      spacingScale: this.preset.scatterSpacing * bandDef.spacing,
+      spacingScale: 1,
     });
+    const stride = strideFor(band, this.preset.scatterThin);
 
     const meshes: InstancedMesh[] = [];
     if (instances.length > 0) {
       // Group by variant: one InstancedMesh per model, not per instance.
       const byVariant = new Map<number, Placement[]>();
-      for (const inst of instances) {
+      for (let index = 0; index < instances.length; index++) {
+        // The subset. Index-based rather than random so the kept set is a pure function of the
+        // band, which is what lets a chunk be rebuilt into a different band without the trees
+        // that stay visible appearing to move.
+        if (index % stride !== 0) continue;
+        const inst = instances[index]!;
         // Clearance. ADR 0015 lists "no notion of clearance around buildings" as a known
         // limitation; a settlement's levelled pad is what makes it acute — trees standing on a
         // building site read as a bug immediately.

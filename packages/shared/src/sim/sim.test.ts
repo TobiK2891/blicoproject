@@ -9,6 +9,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { Biome } from "../terrain/biome";
 import { createHeightfield, CELL_SIZE } from "../terrain/field";
 import { buildSimContext, contextFingerprint, type SimTerrain } from "./context";
 import { runtimeFor } from "./runtime";
@@ -78,6 +79,8 @@ function contextFor(mask: Uint8Array, spawns: { x: number; z: number }[] = []) {
     // walk, not for sea. That distinction only matters for build pads, which may level steep
     // ground but must never level water.
     isWater: new Uint8Array(SIZE * SIZE),
+    biome: new Uint8Array(SIZE * SIZE).fill(Biome.Grass),
+    treeDensity: new Uint8Array(SIZE * SIZE),
     spawns,
   };
   return buildSimContext(terrain, "a".repeat(64));

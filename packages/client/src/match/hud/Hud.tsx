@@ -4,6 +4,10 @@ import { PlayerList } from "./PlayerList";
 import { SelectionPanel } from "./SelectionPanel";
 import { StatusStrip } from "./StatusStrip";
 import { DesyncBanner } from "./Overlays";
+import { GoodsBar } from "./GoodsBar";
+import { BuildMenu } from "./BuildMenu";
+import { SettlementPanel } from "./SettlementPanel";
+import { BuildingPanel } from "./BuildingPanel";
 import type { HudActions, HudModel } from "./model";
 import type { MatchClock } from "../clock";
 
@@ -15,8 +19,10 @@ import type { MatchClock } from "../clock";
  * area and never `position: absolute` inside `.hud`; full-screen overlays are siblings of it, so a
  * player cannot issue orders through a pause screen.
  *
- * `mid-left` and `mid-right` are deliberately empty and reserved: a command card and a build palette go
- * there, and leaving the areas named means adding them touches CSS rather than the layout.
+ * `mid-left` and `mid-right` were named and left empty when this grid was written, against the day a
+ * build palette and a command card existed. They now hold the build menu and whichever of the
+ * settlement and building panels applies — and adding them touched CSS and this file's markup, not
+ * the layout, which is what naming unused areas bought.
  */
 export function Hud(props: {
   model: HudModel;
@@ -36,7 +42,21 @@ export function Hud(props: {
 
   return (
     <div class="hud">
-      <PlayerList model={props.model} localSlot={props.localSlot} />
+      {/* One grid cell, two stacked children: the roster and the settlement's goods. */}
+      <div class="hud-top-stack" style={{ "grid-area": "top-left" }}>
+        <PlayerList model={props.model} localSlot={props.localSlot} />
+        <GoodsBar model={props.model} />
+      </div>
+
+      {/* The two areas ADR 0023 reserved. `mid-right` holds whichever panel applies: a selected
+          building wins over the settlement, because selecting one is the more specific act. */}
+      <BuildMenu model={props.model} actions={props.actions} />
+      <Show
+        when={props.model.building()}
+        fallback={<SettlementPanel model={props.model} actions={props.actions} />}
+      >
+        <BuildingPanel model={props.model} actions={props.actions} />
+      </Show>
 
       {/* One grid cell, two stacked children: two elements claiming the same area would overlap, and a
           desync banner has to sit under the status rather than on top of it. */}

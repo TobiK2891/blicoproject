@@ -1,4 +1,4 @@
-import { Vector3, type Camera } from "three";
+import { Vector3, type Camera, type PerspectiveCamera } from "three";
 import { raycastTerrain, type Heightfield } from "@blico/shared";
 
 /**
@@ -18,9 +18,13 @@ import { raycastTerrain, type Heightfield } from "@blico/shared";
  * ## Screen space, not a world-space ray
  *
  * A unit is picked if its projected centre lands within a pixel tolerance of the cursor.
- * That is what keeps a 7 m unit clickable at every zoom level: a world-space radius test
- * that feels right at 200 m is a sub-pixel target at 4 000 m. This is why real-time
+ * That is what keeps a 1.60 m figure clickable at every zoom level: a world-space radius
+ * test that feels right at 200 m is a sub-pixel target at 4 000 m. This is why real-time
  * strategy games pick in screen space.
+ *
+ * The tolerance is a FLOOR plus the target's own projected size, not a constant — see
+ * `toleranceFor`. A fixed tolerance was correct while a unit was one oversized marker and
+ * became a bug the moment a unit became a crowd of human-sized figures.
  *
  * ## Two details that matter
  *
@@ -36,15 +40,50 @@ export interface PickTarget {
   /** World height of the point to project — the unit's own ground level plus a lift. */
   y: number;
   z: number;
+  /**
+   * The target's own extent in world metres, if it occupies more than a point.
+   *
+   * A settler party is fifteen 1.60 m figures spread over its footprint, so what the player aims at
+   * is a CROWD, not a marker. Omit for a genuine point target and only the pixel floor applies.
+   */
+  radius?: number;
 }
 
 /**
- * Pointer tolerance in CSS pixels.
+ * Minimum pointer tolerance in CSS pixels.
  *
- * Generous on purpose: at maximum zoom a 7 m unit subtends well under a pixel, and a
- * tolerance smaller than the target makes selection feel broken before it feels precise.
+ * A floor, not the whole rule — see `toleranceFor`. Generous on purpose: units are drawn at their
+ * authored 1.60 m, so at 2 km a figure is under a pixel tall and the whole party spans about four.
+ * A tolerance smaller than the target makes selection feel broken before it feels precise.
  */
-export const PICK_RADIUS_PX = 18;
+export const PICK_RADIUS_PX = 24;
+
+/**
+ * Screen-space tolerance for one target, in CSS pixels.
+ *
+ * The fixed floor alone is not enough, and that produced a real bug: with units at true metric
+ * scale the party's centre is the pick point, but zoomed in the fifteen figures span well over a
+ * hundred pixels — so clicking a settler at the edge of his own group missed by 50 px and selected
+ * nothing. The player was clicking a person and being told nothing was there.
+ *
+ * So the tolerance grows with the target's projected size. `(height / 2) / tan(fov / 2)` is the
+ * focal length in pixels, and dividing by the distance to the camera converts metres at that depth
+ * into pixels — exact for a sphere, and cheaper than projecting a second point.
+ */
+function toleranceFor(
+  target: PickTarget,
+  camera: PerspectiveCamera,
+  viewportHeight: number,
+): number {
+  if (!target.radius) return PICK_RADIUS_PX;
+  const dx = target.x - camera.position.x;
+  const dy = target.y - camera.position.y;
+  const dz = target.z - camera.position.z;
+  const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  if (distance < 1e-3) return PICK_RADIUS_PX;
+  const focalPx = (viewportHeight * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
+  return Math.max(PICK_RADIUS_PX, (target.radius * focalPx) / distance);
+}
 
 /** Reused projection scratch. Module-level and never retained. */
 const _projected = new Vector3();
@@ -114,7 +153,7 @@ export function pickAtScreen(
   clientX: number,
   clientY: number,
   dom: HTMLElement,
-  camera: Camera,
+  camera: PerspectiveCamera,
   targets: readonly PickTarget[],
   field: Heightfield,
   opts: PickOpts = {},
@@ -122,7 +161,6 @@ export function pickAtScreen(
   const rect = dom.getBoundingClientRect();
   const x = clientX - rect.left;
   const y = clientY - rect.top;
-  const limit = PICK_RADIUS_PX * PICK_RADIUS_PX;
 
   let bestId: number | null = null;
   let bestDistance = 0;
@@ -130,10 +168,11 @@ export function pickAtScreen(
   for (const target of targets) {
     const p = project(target.x, target.y, target.z, rect.width, rect.height, camera);
     if (!p) continue;
+    const tolerance = toleranceFor(target, camera, rect.height);
     const dx = p.px - x;
     const dy = p.py - y;
     const distance = dx * dx + dy * dy;
-    if (distance > limit) continue;
+    if (distance > tolerance * tolerance) continue;
     if (bestId !== null && distance >= bestDistance && p.depth >= bestDepth) continue;
     bestId = target.id;
     bestDistance = distance;
@@ -146,7 +185,7 @@ export function pickAtScreen(
 }
 
 /**
- * Every target whose projected centre falls inside a client-space rectangle.
+ * Every target whose projected circle intersects a client-space rectangle.
  *
  * No occlusion test: a marquee across a mountain range would cost one terrain march per
  * unit inside it, and dragging a box is a coarse gesture where selecting a unit just
@@ -155,7 +194,7 @@ export function pickAtScreen(
 export function pickInRect(
   rect: { minX: number; minY: number; maxX: number; maxY: number },
   dom: HTMLElement,
-  camera: Camera,
+  camera: PerspectiveCamera,
   targets: readonly PickTarget[],
 ): number[] {
   const bounds = dom.getBoundingClientRect();
@@ -168,7 +207,12 @@ export function pickInRect(
   for (const target of targets) {
     const p = project(target.x, target.y, target.z, bounds.width, bounds.height, camera);
     if (!p) continue;
-    if (p.px < minX || p.px > maxX || p.py < minY || p.py > maxY) continue;
+    // The target's projected circle has to INTERSECT the box, not have its centre inside it.
+    // Dragging a marquee across the visible edge of a crowd and getting nothing is the same defect
+    // as clicking the edge of one and getting nothing.
+    const tolerance = toleranceFor(target, camera, bounds.height);
+    if (p.px < minX - tolerance || p.px > maxX + tolerance) continue;
+    if (p.py < minY - tolerance || p.py > maxY + tolerance) continue;
     out.push(target.id);
   }
   return out;

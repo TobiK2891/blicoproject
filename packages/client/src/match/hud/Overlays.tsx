@@ -100,6 +100,7 @@ const HOTKEYS = [
   "order",
   "queueOrder",
   "found",
+  "turnBuilding",
   "pan",
   "zoom",
   "rotate",

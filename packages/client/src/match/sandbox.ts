@@ -176,16 +176,10 @@ export async function buildSandbox(opts: SandboxOpts = {}): Promise<Sandbox> {
   // From here on, pretend the generator never happened. This is a peer's view.
   const tDerive = performance.now();
   const decoded = decodeBake(bakeBuffer);
-  const analysis = analyseBake(decoded, {}, (p: BakeProgress) =>
+  const analysis = analyseBake(decoded, (p: BakeProgress) =>
     report?.({ phase: "deriving", fraction: p.overall, detail: p.stage }),
   );
   const deriveMs = performance.now() - tDerive;
-
-  if (!analysis.biomeField) {
-    // Only reachable by passing `forSim`, which this harness never does — but the
-    // renderer cannot work without it, so fail loudly rather than at the first draw.
-    throw new Error("sandbox: analyseBake returned no biome field");
-  }
 
   const simTerrain: SimTerrain = {
     size: analysis.size,
@@ -194,6 +188,8 @@ export async function buildSandbox(opts: SandboxOpts = {}): Promise<Sandbox> {
     field: analysis.field,
     walkable: analysis.nav.walkable,
     isWater: analysis.hydrology.isWater,
+    biome: analysis.biomeField.biome,
+    treeDensity: analysis.biomeField.treeDensity,
     spawns: analysis.spawns,
   };
   const simContext = buildSimContext(simTerrain, bakeHash);

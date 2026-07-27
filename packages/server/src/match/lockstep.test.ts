@@ -15,6 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  Biome,
   CELL_SIZE,
   checksumState,
   createHeightfield,
@@ -67,6 +68,8 @@ function terrain(): SimTerrain {
     field,
     walkable,
     isWater: new Uint8Array(SIZE * SIZE),
+    biome: new Uint8Array(SIZE * SIZE).fill(Biome.Grass),
+    treeDensity: new Uint8Array(SIZE * SIZE),
     spawns: [
       { x: 12 * CELL_SIZE, z: 31 * CELL_SIZE },
       { x: 52 * CELL_SIZE, z: 31 * CELL_SIZE },

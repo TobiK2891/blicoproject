@@ -7,7 +7,7 @@ import {
   type Vector3,
   type WebGLRenderer,
 } from "three";
-import { extentOf } from "@blico/shared";
+import { extentOf, type Heightfield } from "@blico/shared";
 import type { AnalysisExtras, ViewAnalysis, WorldSource } from "./types";
 import { createLights, createRenderer, createSky } from "./core/renderer";
 import { disposeScene } from "./core/dispose";
@@ -44,8 +44,14 @@ import { ALL_MODEL_URLS } from "./scatter/catalogue";
  * Roles a world material can play. The fog patch behaves differently for each —
  * water must go opaque where the map is unknown, and vegetation must `discard`
  * rather than merely wash out, because a tree's skyline bump survives a colour wash.
+ *
+ * `building` is not created by `TerrainView`: `BuildingLayer` owns those materials and calls the
+ * same patch itself, because a remembered foreign settlement has to be drawn DIMMED rather than
+ * hidden — a levelled site is terrain, and terrain is what a player is entitled to remember
+ * (ADR 0021's tier table). Characters deliberately have no role at all: they are filtered out of
+ * the frame instead, since a fog-coloured silhouette is still an intel leak.
  */
-export type WorldMaterialRole = "terrain" | "water" | "scatter";
+export type WorldMaterialRole = "terrain" | "water" | "scatter" | "building";
 
 export interface TerrainViewOpts {
   host: HTMLElement;
@@ -104,6 +110,13 @@ export class TerrainView {
 
   private overlay: OverlayMode = "terrain";
   private extent: number;
+  /**
+   * The heights the mesh is built from — the bake's, until a match levels pads into a copy.
+   *
+   * A separate field rather than mutating `world.field`, which the SIMULATION reads: levelling that
+   * in place would change what the simulation believes about elevation and desync the match.
+   */
+  private heights: Heightfield;
 
   constructor(opts: TerrainViewOpts) {
     this.world = opts.world;
@@ -114,6 +127,7 @@ export class TerrainView {
     this.patchMaterial = opts.patchWorldMaterial ?? null;
     this.preset = resolveQuality(opts.tier, opts.autoTier);
     this.extent = extentOf(opts.world.field);
+    this.heights = opts.world.field;
 
     this.renderer = createRenderer(opts.host, this.preset);
     opts.host.appendChild(this.renderer.domElement);
@@ -146,9 +160,16 @@ export class TerrainView {
     this.rebuildWater();
   }
 
-  /** The heightfield this view renders. Read-only to callers. */
-  get field() {
-    return this.world.field;
+  /**
+   * The heightfield this view actually DRAWS. Read-only to callers.
+   *
+   * Not necessarily the bake's: once a match levels build pads into a copy, this is that copy. The
+   * distinction matters to everything that picks against the terrain — `raycastTerrain` and
+   * `screenToGround` — because a ray tested against un-levelled ground inside a settlement lands
+   * metres from where the player clicked.
+   */
+  get field(): Heightfield {
+    return this.heights;
   }
 
   /**
@@ -192,6 +213,8 @@ export class TerrainView {
     this.world = world;
     this.seed = seed;
     this.riverDensity = riverDensity;
+    // A new world discards any pad levelling: the pads belonged to the old map.
+    this.heights = world.field;
 
     if (sizeChanged) {
       this.terrain.dispose();
@@ -231,6 +254,23 @@ export class TerrainView {
   invalidateRegion(minI: number, minJ: number, maxI: number, maxJ: number): void {
     this.terrain.markDirty(minI, minJ, maxI, maxJ);
     this.scatter?.invalidate(minI, minJ, maxI, maxJ);
+  }
+
+  /**
+   * Repoint the terrain mesh at a different set of heights, same raster.
+   *
+   * What a match needs so that BUILD PADS are actually drawn. The mesh was built from the bake's
+   * heightfield and nothing ever told it about pads, while every object on the ground — buildings,
+   * trees, units — was placed through `terrainHeightAt`, which does apply them. Inside a levelled
+   * site that put everything up to four metres above the ground being drawn under it: visible
+   * daylight beneath a building and trees standing on nothing.
+   *
+   * The caller owns the field it passes and must not hand over the bake's own, which the simulation
+   * reads — see `MatchView.setPads`.
+   */
+  setTerrainHeights(field: Heightfield): void {
+    this.heights = field;
+    this.terrain.setSource(field, this.currentColorFn());
   }
 
   /**

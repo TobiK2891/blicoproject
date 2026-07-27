@@ -25,10 +25,20 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { Biome } from "../terrain/biome";
 import { CELL_SIZE, createHeightfield } from "../terrain/field";
 import { SIM_VERSION } from "../version";
 import { checksumState, isChecksumTick } from "./checksum";
-import { DEFAULT_GAME_CONFIG, PAUSE_COOLDOWN_TICKS, PAUSE_FREE_RESUME_TICKS } from "./config";
+import {
+  CARRIED_WOOD,
+  DEFAULT_GAME_CONFIG,
+  FAMILIES_PER_PARTY,
+  PAUSE_COOLDOWN_TICKS,
+  PAUSE_FREE_RESUME_TICKS,
+} from "./config";
+import { BuildingKind, COST_WOOD } from "./econ/buildings";
+import { ZoneKind } from "./zones/types";
+import { Good } from "./econ/goods";
 import { buildSimContext, contextFingerprint, type SimContext, type SimTerrain } from "./context";
 import { runtimeFor } from "./runtime";
 import { fromSnapshot, SNAPSHOT_KEYS, toSnapshot } from "./snapshot";
@@ -94,6 +104,11 @@ function fixtureContext(): SimContext {
     // nothing needs to path through, and the lake block is impassable ground. Pads are the only
     // feature that distinguishes the two, and the pad tests build their own water.
     isWater: new Uint8Array(SIZE * SIZE),
+    // Fertile grass throughout and no trees anywhere. The golden run is about whether two peers
+    // agree, not about what the ground is, so the ground says the least it can while still being
+    // something a zone could legally be brushed onto.
+    biome: new Uint8Array(SIZE * SIZE).fill(Biome.Grass),
+    treeDensity: new Uint8Array(SIZE * SIZE),
     spawns: [
       { x: 8 * CELL_SIZE, z: 40 * CELL_SIZE },
       { x: 56 * CELL_SIZE, z: 40 * CELL_SIZE },
@@ -180,8 +195,77 @@ function script(): Map<number, Command[]> {
     // the scripted pause freezes the world for a further 601. Forgetting the pause is exactly
     // what put the first attempt at this inside the unit's journey, where founding is refused.
     at(1800, { type: "foundSettlement", owner: 1, unitId: 2 }),
-    // …then tries again immediately, which must be refused for being too close.
+    // …then tries again immediately, which is now refused because the PARTY IS GONE. Founding
+    // consumes it — the five families it carried are the settlement's now — so the second attempt
+    // cannot even resolve its unit. Previously this was refused for being too close, and that
+    // property moved to `settlement.test.ts`, where two parties can be arranged to prove it.
     at(1801, { type: "foundSettlement", owner: 1, unitId: 2 }),
+    // A hut, put up with hauled wood. This is what brings construction into the digest: a family is
+    // assigned, walks to the Camp for each of three loads, and then stands at the site for a minute.
+    //
+    // 15 m from the Camp centre, which is inside the levelled pad — so the ground is flat by
+    // construction and the site cannot be refused for slope. Clear of the Camp's own circle, which
+    // needs 8.75 m between the two.
+    at(1810, {
+      type: "placeBuilding",
+      owner: 1,
+      settlementId: 1,
+      kind: BuildingKind.Hut,
+      x: 50 * CELL_SIZE + 15,
+      z: 50 * CELL_SIZE,
+      rot: 6,
+    }),
+    // The same spot again, which must be refused: circle against circle, so the answer cannot depend
+    // on either building's rotation.
+    at(1815, {
+      type: "placeBuilding",
+      owner: 1,
+      settlementId: 1,
+      kind: BuildingKind.Hut,
+      x: 50 * CELL_SIZE + 15,
+      z: 50 * CELL_SIZE,
+      rot: 0,
+    }),
+    // A deforestation zone east of the Camp. The fixture is grass throughout, which is fertile, so
+    // this is the kind whose ground rule the fixture can satisfy — and it puts a cell SET into the
+    // digest, which is the part of a zone that a length-only checksum would miss.
+    //
+    // Cells (52..55, 48..51): the farthest corner is 5 cells east and 1 north of the core, ~81 m,
+    // comfortably inside the 250 m working radius.
+    at(1900, {
+      type: "paintZone",
+      owner: 1,
+      settlementId: 1,
+      kind: ZoneKind.Deforestation,
+      rects: [{ i: 52, j: 48, w: 4, h: 4 }],
+    }),
+    // Adjacent to the east edge of the first stroke, so it EXTENDS that zone rather than starting a
+    // second one. Merge-on-contact is the one command outcome that depends on the derived owner map,
+    // so a peer whose map had gone stale would create a second zone here and diverge.
+    at(1905, {
+      type: "paintZone",
+      owner: 1,
+      settlementId: 1,
+      kind: ZoneKind.Deforestation,
+      rects: [{ i: 56, j: 48, w: 2, h: 4 }],
+    }),
+    // Refused: a foraging zone needs a canonical tree within reach, and this fixture has zero tree
+    // density. That exercises the tree derivation in the digest by way of its negative answer —
+    // cheaply, because the chunk derives to an empty set.
+    at(1908, {
+      type: "paintZone",
+      owner: 1,
+      settlementId: 1,
+      kind: ZoneKind.Foraging,
+      rects: [{ i: 52, j: 48, w: 2, h: 2 }],
+    }),
+    // Unpaint the westmost column, so the run covers a zone SHRINKING as well as growing.
+    at(1915, {
+      type: "eraseZone",
+      owner: 1,
+      settlementId: 1,
+      rects: [{ i: 52, j: 48, w: 1, h: 4 }],
+    }),
   ]);
 }
 
@@ -209,8 +293,13 @@ describe("the golden run", () => {
    * about 3 060 ticks, and the scripted pause freezes the world for a further 601. A shorter
    * run still produces a stable digest but never reaches the wall's single gap — so it would
    * be a golden checksum over a unit strolling across open ground, which proves much less.
+   *
+   * Raised from 4 000 for the hut placed at tick 1810: three hauling round trips over 15 m are
+   * ~1 050 ticks and the build itself is another 1 200, so the site finishes around tick 4 060. A
+   * run that stopped at 4 000 would have digested a building still under construction and never
+   * covered completion at all.
    */
-  const GOLDEN_TICKS = 4000;
+  const GOLDEN_TICKS = 4800;
 
   it("is stable across two runs in one process", () => {
     const a = run(GOLDEN_TICKS);
@@ -251,7 +340,7 @@ describe("the golden run", () => {
     ).toBe(true);
     // Slot 1 went away and came back.
     expect(state.players[1]!.control).toBe(Control.Human);
-    // A settlement was founded, and the immediate second attempt was refused.
+    // A settlement was founded.
     if (state.settlements.length !== 1) {
       // Surface WHY rather than just failing the count — a fixture whose ground turns out
       // unsuitable is a different problem from a rule misfiring.
@@ -261,11 +350,71 @@ describe("the golden run", () => {
         .join(", ");
       throw new Error(`no settlement founded. rejections: ${reasons}`);
     }
+    // …which consumed the party, so the immediate second attempt had no unit to act on.
+    expect(state.units).toHaveLength(1);
+    expect(events.some((e) => e.type === "commandRejected" && e.reason === "no-such-unit")).toBe(
+      true,
+    );
+
+    // A Camp, five families, and a hut that was hauled to and finished.
+    const settlement = state.settlements[0]!;
+    const camp = state.buildings.find((b) => b.id === settlement.coreId)!;
+    expect(camp.kind).toBe(BuildingKind.Camp);
+    expect(state.families).toHaveLength(FAMILIES_PER_PARTY);
+
+    const hut = state.buildings.find((b) => b.kind === BuildingKind.Hut);
+    if (!hut) {
+      const reasons = events
+        .filter((e) => e.type === "commandRejected")
+        .map((e) => `${e.tick}:${e.reason}`)
+        .join(", ");
+      throw new Error(`no hut placed. rejections: ${reasons}`);
+    }
+    expect(hut.built, "the hut should have finished well before the run ended").toBe(1);
+    expect(hut.owed).toBe(0);
+    // Its three logs came out of the Camp when the site was placed, not when they arrived.
+    expect(camp.stock[Good.Wood]).toBe(CARRIED_WOOD - COST_WOOD[BuildingKind.Hut]);
+    // And every family is free again once the building is up.
+    for (const family of state.families) expect(family.siteId).toBe(0);
+    // The second placement on the same spot was refused on the circles alone.
     expect(
-      events.some((e) => e.type === "commandRejected" && e.reason === "too-close-to-settlement"),
+      events.some((e) => e.type === "commandRejected" && e.reason === "overlaps-building"),
+    ).toBe(true);
+    expect(events.some((e) => e.type === "buildingFinished")).toBe(true);
+
+    // One deforestation zone, extended by the second stroke rather than joined by a sibling, then
+    // trimmed by the erase. Asserted because a digest over four REFUSED zone commands would be just
+    // as stable as one over four accepted ones — and would prove nothing about zones at all.
+    if (state.zones.length !== 1) {
+      const reasons = events
+        .filter((e) => e.type === "commandRejected")
+        .map((e) => `${e.tick}:${e.reason}`)
+        .join(", ");
+      throw new Error(`expected one zone, got ${state.zones.length}. rejections: ${reasons}`);
+    }
+    const zone = state.zones[0]!;
+    expect(zone.kind).toBe(ZoneKind.Deforestation);
+    // 4×4 painted, 2×4 merged in, 1×4 erased: 16 + 8 − 4.
+    expect(zone.cells).toHaveLength(20);
+    // Ascending and distinct is the invariant the RLE and the checksum both rely on.
+    for (let k = 1; k < zone.cells.length; k++) {
+      expect(zone.cells[k]!).toBeGreaterThan(zone.cells[k - 1]!);
+    }
+    // The erased column really is gone, and the merged column really is there.
+    const cellAt = (i: number, j: number) => j * ctxSize(state) + i;
+    expect(zone.cells).not.toContain(cellAt(52, 48));
+    expect(zone.cells).toContain(cellAt(57, 51));
+    // The foraging stroke was refused: no tree density anywhere in this fixture.
+    expect(
+      events.some((e) => e.type === "commandRejected" && e.reason === "no-zonable-cells"),
     ).toBe(true);
   });
 });
+
+/** The fixture's raster size, read off a player's mask so it cannot disagree with the state. */
+function ctxSize(state: GameState): number {
+  return state.players[0]!.explored.size;
+}
 
 /**
  * The committed digest of the whole scripted run.
@@ -278,8 +427,13 @@ describe("the golden run", () => {
  * It is also the reason the fixture is hand-built rather than generated — a digest over a
  * generated map would break whenever the generator changed, which ADR 0004 explicitly
  * permits, and the signal would be worthless.
+ *
+ * Re-baselined at `SIM_VERSION` 5, when settlements gained buildings and families: founding now
+ * consumes the party and raises a Camp, and the script builds a hut with hauled wood. The test
+ * failed first and this constant was changed second, which is the order that makes it a check
+ * rather than a formality.
  */
-const GOLDEN_CHECKSUM = "fcdc6c59";
+const GOLDEN_CHECKSUM = "ac2679b2";
 
 describe("pause rules", () => {
   const ctx = fixtureContext();

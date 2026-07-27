@@ -33,6 +33,87 @@ export const MAX_COMMANDS_PER_TICK = 16;
 /** Units one command may address. */
 export const MAX_SELECTION = 64;
 
+/* ------------------------------------------------------------------ settlement bounds
+ *
+ * These bound the SNAPSHOT, which is the one message that carries a whole game state — so every one
+ * of them stands between a corrupt payload and an unbounded allocation on a rejoining client.
+ *
+ * They live here rather than in `sim/config.ts` for the reason this file exists: a bound that lives
+ * in two places will eventually disagree with itself. `sim/config.ts` imports the ones that are also
+ * game rules, exactly as `commands/validate.ts` already imports `MAX_SELECTION`.
+ */
+
+/** Buildings one settlement may hold. */
+export const MAX_BUILDINGS_PER_SETTLEMENT = 40;
+
+/** Settlements one match may hold, across every player. */
+export const MAX_SETTLEMENTS_PER_MATCH = 128;
+
+/** Families one match may hold. */
+export const MAX_FAMILIES_PER_MATCH = 1024;
+
+/**
+ * Slots a building's stock array may have on the wire.
+ *
+ * Deliberately looser than the number of goods that exist. A wire bound only has to stop an
+ * unbounded allocation, and decoupling it means adding a fifth good is a gameplay change rather than
+ * a protocol change. `protocol.test.ts` asserts it still covers `GOOD_COUNT`.
+ */
+export const GOOD_SLOTS = 8;
+
+/** Units of one good a single building may hold on the wire. */
+export const MAX_STOCK_PER_BUILDING = 4096;
+
+/* ------------------------------------------------------------------ zone bounds */
+
+/**
+ * Cells one zone may hold.
+ *
+ * A zone cannot leave its settlement's `ZONE_RADIUS`, and that disc is ~770 cells at 16 m — so this
+ * is the geometric ceiling rounded up, not a policy. Stated as its own number anyway, because the
+ * schema has to bound the array before anything has told it what a settlement's radius is.
+ */
+export const MAX_ZONE_CELLS = 1024;
+
+/** Zones one settlement may hold, across every kind. */
+export const MAX_ZONES_PER_SETTLEMENT = 12;
+
+/** Zones one match may hold, for the snapshot's bound. */
+export const MAX_ZONES_PER_MATCH = MAX_ZONES_PER_SETTLEMENT * 16;
+
+/**
+ * Rectangles one `paintZone` may carry.
+ *
+ * A brush stroke is coalesced into rectangles and sent as ONE command on pointer-up, so this bounds
+ * a stroke rather than a click. 64 rows of a ragged disc is a generous stroke; the client stops
+ * accumulating at the same number, which is what keeps the bound from being a surprise refusal.
+ */
+export const MAX_ZONE_RECTS_PER_COMMAND = 64;
+
+/**
+ * Cells along one edge of a single painted rectangle.
+ *
+ * Bounds the WORK a rect can ask for before the cells are even enumerated: without it, one rect
+ * claiming a 100 000-cell edge would be rejected only after the validator had tried to expand it.
+ */
+export const MAX_ZONE_RECT_EDGE = 64;
+
+/**
+ * Trees one zone may record as felled or planted.
+ *
+ * A counter, so it needs a ceiling for the same reason `MAX_TIMER_TICKS` does — a hostile snapshot
+ * must not be able to claim a zone has planted four billion trees.
+ */
+export const MAX_ZONE_COUNT = 4096;
+
+/**
+ * Ticks any single timer in the snapshot may carry.
+ *
+ * Covers a build clock and a work cycle with room to spare, and it is what keeps a hostile
+ * `phaseTicks` from parking a family for a simulated century.
+ */
+export const MAX_TIMER_TICKS = 20_000;
+
 /**
  * Milliseconds after the FIRST submission for a tick before it is broadcast regardless.
  *

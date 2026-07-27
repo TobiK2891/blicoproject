@@ -12,8 +12,10 @@
  */
 
 import type { PerspectiveCamera, Vector3 } from "three";
+import { buildStateOf, type Building } from "@blico/shared";
 import type { MatchView } from "../render/MatchView";
-import type { UnitView } from "../render/units/unitLayer";
+import type { UnitView } from "../render/units/settlerParty";
+import type { BuildingView } from "../render/units/buildingLayer";
 import type { OrderMarker } from "../render/units/groundMarkers";
 import type { MatchDriver } from "./driver";
 import type { MatchClock } from "./clock";
@@ -36,12 +38,42 @@ export interface FrameDeps {
   bitmap: BitmapSource;
 }
 
+/**
+ * Largest animation step one frame may take, in seconds.
+ *
+ * A backgrounded tab, a breakpoint or a long chunk rebuild can leave a gap of seconds between
+ * frames. Handing that to an `AnimationMixer` fast-forwards every walk cycle through several
+ * strides at once, which looks like a teleport. Clamping loses time rather than showing nonsense —
+ * and the simulation's own position is authoritative anyway, so nothing desyncs.
+ */
+const MAX_FRAME_DELTA_S = 0.1;
+
+/**
+ * A cheap fingerprint of everything about the buildings the renderer can see.
+ *
+ * Rebuilding the layer is not free — it discards and reallocates instance buffers — so it happens on
+ * change rather than per frame, and this decides what "change" means. It has to cover the
+ * CONSTRUCTION STATE and not just the count: a site advancing from `stage2` to `stage3` changes no
+ * length, and a count-based check would freeze every building at `foundation` until the next one was
+ * placed. `progress` is quantized to the state boundary so the string changes four times per build
+ * rather than twelve hundred.
+ */
+function buildingStamp(buildings: readonly Building[]): string {
+  let stamp = `${buildings.length}`;
+  for (const building of buildings) {
+    stamp += `|${building.id},${building.kind},${building.built},${building.owed > 0 ? 0 : 1},${Math.floor(building.progress / 300)}`;
+  }
+  return stamp;
+}
+
 export class FrameDriver {
   private readonly deps: FrameDeps;
   private readonly unitViews: UnitView[] = [];
   private readonly dots: MinimapDot[] = [];
   private seenTerrainVersion = -1;
+  private seenBuildings = "";
   private fogPrimed = false;
+  private lastNow = -1;
 
   constructor(deps: FrameDeps) {
     this.deps = deps;
@@ -51,14 +83,19 @@ export class FrameDriver {
   invalidate(): void {
     this.fogPrimed = false;
     this.seenTerrainVersion = -1;
+    this.seenBuildings = "";
   }
 
   render(now: number, target: Vector3, elapsedSeconds: number): void {
     const { view, driver, clock, selection, camera } = this.deps;
     this.syncFog();
     this.syncTerrain();
+    this.syncBuildings();
 
     const alpha = clock.alpha(now);
+    const delta =
+      this.lastNow < 0 ? 0 : Math.min(MAX_FRAME_DELTA_S, Math.max(0, (now - this.lastNow) / 1000));
+    this.lastNow = now;
     this.collectUnits();
 
     view.setFrame(
@@ -76,6 +113,8 @@ export class FrameDriver {
           fromX: unit.x,
           fromZ: unit.z,
         })),
+      delta,
+      camera.position,
     );
 
     view.render(camera, target, elapsedSeconds);
@@ -108,19 +147,53 @@ export class FrameDriver {
     const { view, driver, minimap } = this.deps;
     if (driver.terrainVersion === this.seenTerrainVersion) return;
     this.seenTerrainVersion = driver.terrainVersion;
-    view.setPads(
-      driver.runtime.terrain.pads,
-      driver.state.settlements.map((settlement) => ({
-        id: settlement.id,
-        owner: settlement.owner,
-        x: settlement.pad.x,
-        z: settlement.pad.z,
-        level: settlement.pad.level,
-      })),
-    );
+    view.setPads(driver.runtime.terrain.pads);
     // The minimap's base image shades the ground, so a levelled plateau has to be re-shaded or the
     // panel keeps showing the hill that is no longer there.
     minimap()?.repaintBase(this.deps.bitmap);
+  }
+
+  /**
+   * Rebuild the building list when it changes, or when a kind's art finishes downloading.
+   *
+   * Polled on both counts rather than pushed. The settlement count is the simulation's, and the
+   * `consumeDirty` flag is the layer saying it swapped a placeholder for real art — which happens
+   * once per kind, seconds into a match, and has to redraw whatever was already standing.
+   */
+  private syncBuildings(): void {
+    const { view, driver } = this.deps;
+    const artArrived = view.buildings.consumeDirty();
+    // A fingerprint rather than a length: a site advancing through its five construction states
+    // changes no count at all, and watching the length alone would freeze every building at
+    // `foundation` until the next one was placed.
+    const stamp = buildingStamp(driver.state.buildings);
+    if (stamp === this.seenBuildings && !artArrived) return;
+    this.seenBuildings = stamp;
+
+    const cell = driver.context.field.cellSize;
+    const buildings: BuildingView[] = [];
+    for (const building of driver.state.buildings) {
+      const i = Math.round(building.x / cell);
+      const j = Math.round(building.z / cell);
+      // `isKnown`, not `isVisible` — the same asymmetry the minimap dots use, and for the same
+      // reason: a building is terrain and terrain is remembered, so a scouted settlement stays on
+      // the map after the scout leaves. The shader dims it; this list keeps it.
+      if (building.owner !== driver.localSlot && !view.fog.isKnown(i, j)) continue;
+      buildings.push(
+        view.placeBuilding({
+          id: building.id,
+          owner: building.owner,
+          kind: building.kind,
+          x: building.x,
+          z: building.z,
+          rot: building.rot,
+          // Derived, not stored — `buildStateOf` is the simulation's own function, so what is drawn
+          // is what the rules say the site has reached rather than a second opinion about it.
+          state: buildStateOf(building),
+        }),
+      );
+    }
+    view.setBuildings(buildings);
   }
 
   private collectUnits(): void {

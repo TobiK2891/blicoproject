@@ -39,6 +39,8 @@ export class LocalMatch implements MatchDriver {
   private pending: Command[] = [];
   /** Bumped whenever the derived terrain changes, so the renderer knows to rebuild. */
   private terrainRevision = 0;
+  /** Total events produced, including trimmed ones. See `MatchDriver.eventSerial`. */
+  private serial = 0;
 
   constructor(ctx: SimContext, players: readonly MatchPlayerSetup[], localSlot = 0) {
     this.localSlot = localSlot;
@@ -66,6 +68,10 @@ export class LocalMatch implements MatchDriver {
     return this.terrainRevision;
   }
 
+  get eventSerial(): number {
+    return this.serial;
+  }
+
   /**
    * Queue a command for the next tick.
    *
@@ -88,11 +94,15 @@ export class LocalMatch implements MatchDriver {
     this.pending = [];
     this.previous = this.current;
     const padsBefore = this.runtime.terrain.padCount;
+    const held = this.events.length;
     this.current = step(this.current, batch, this.config, this.runtime, this.events);
     // `step` rebuilds the derived terrain itself when a settlement is founded; comparing the pad
     // count afterwards is how the renderer learns about it without diffing state.
     if (this.runtime.terrain.padCount !== padsBefore) this.terrainRevision++;
-    // The collector is unbounded otherwise; the HUD only ever shows the last few.
+    // The collector is unbounded otherwise; the HUD only ever shows the last few. `eventSerial`
+    // counts what was produced rather than what is still held, because a consumer watching
+    // `events.length` stops seeing new events the moment the cap is reached.
+    this.serial += this.events.length - held;
     if (this.events.length > 64) this.events.splice(0, this.events.length - 64);
   }
 }

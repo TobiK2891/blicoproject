@@ -30,6 +30,58 @@ export interface PauseView {
   mine: boolean;
 }
 
+/** What the goods bar and the settlement panel show about the settlement in focus. */
+export interface SettlementView {
+  id: number;
+  /** True once the Camp has become a Centre. */
+  upgraded: boolean;
+  /** One count per good, in `GoodId` order. */
+  stock: number[];
+  /** Goods held against goods storable, across the settlement's built stores. */
+  held: number;
+  capacity: number;
+  families: number;
+  housing: number;
+  /** Families with nothing to do — what a new building needs one of. */
+  idle: number;
+  sites: number;
+  /** Why the Camp cannot be upgraded yet, as a reject-reason key, or null. */
+  upgradeProblem: string | null;
+}
+
+/** One entry in the build menu. */
+export interface BuildOption {
+  kind: number;
+  /** i18n key suffix, e.g. `hut`. */
+  key: string;
+  cost: number;
+  /** Why it cannot be built at all right now — cost, population, caps. Not about ground. */
+  problem: string | null;
+}
+
+/** The selected building, for the building panel. */
+export interface BuildingPanelView {
+  id: number;
+  key: string;
+  built: boolean;
+  /** Loads of wood still to arrive. */
+  owed: number;
+  /** 0..1 once the wood is all there. */
+  progress: number;
+  stock: number[];
+  capacity: number;
+  housing: number;
+  residents: number;
+  /**
+   * False for a settlement's core.
+   *
+   * The simulation refuses to demolish one — pulling it down would leave buildings and families
+   * belonging to a settlement that no longer exists — so the button must not be offered. A control
+   * that can only ever fail is worse than no control.
+   */
+  canDemolish: boolean;
+}
+
 export interface HudModel {
   tick: Accessor<number>;
   setTick: Setter<number>;
@@ -59,6 +111,25 @@ export interface HudModel {
   /** Seconds until this player may pause again. 0 means now. */
   pauseCooldown: Accessor<number>;
   setPauseCooldown: Setter<number>;
+
+  /** The settlement in focus, or null before the first founding. */
+  settlement: Accessor<SettlementView | null>;
+  setSettlement: Setter<SettlementView | null>;
+  /** The build menu's entries, recomputed as stock and population change. */
+  buildOptions: Accessor<BuildOption[]>;
+  setBuildOptions: Setter<BuildOption[]>;
+  /** Which kind is armed for placement, or null. */
+  armed: Accessor<number | null>;
+  setArmed: Setter<number | null>;
+  /** Orientation of the armed building, 0..23. */
+  armedRot: Accessor<number>;
+  setArmedRot: Setter<number>;
+  /** Why the armed building cannot go where the cursor is, as a reject-reason key, or null. */
+  placeProblem: Accessor<string | null>;
+  setPlaceProblem: Setter<string | null>;
+  /** The selected building, or null. */
+  building: Accessor<BuildingPanelView | null>;
+  setBuilding: Setter<BuildingPanelView | null>;
 }
 
 export function createHudModel(): HudModel {
@@ -73,8 +144,26 @@ export function createHudModel(): HudModel {
   const [ended, setEnded] = createSignal<string | null>(null);
   const [resends, setResends] = createSignal(0);
   const [pauseCooldown, setPauseCooldown] = createSignal(0);
+  const [settlement, setSettlement] = createSignal<SettlementView | null>(null);
+  const [buildOptions, setBuildOptions] = createSignal<BuildOption[]>([]);
+  const [armed, setArmed] = createSignal<number | null>(null);
+  const [armedRot, setArmedRot] = createSignal(0);
+  const [placeProblem, setPlaceProblem] = createSignal<string | null>(null);
+  const [building, setBuilding] = createSignal<BuildingPanelView | null>(null);
 
   return {
+    settlement,
+    setSettlement,
+    buildOptions,
+    setBuildOptions,
+    armed,
+    setArmed,
+    armedRot,
+    setArmedRot,
+    placeProblem,
+    setPlaceProblem,
+    building,
+    setBuilding,
     tick,
     setTick,
     behind,
@@ -107,4 +196,9 @@ export interface HudActions {
   pause: () => void;
   resume: () => void;
   leave: () => void;
+  /** Arm a kind for placement, or disarm by passing the one already armed. */
+  arm: (kind: number) => void;
+  upgradeCentre: () => void;
+  cancelBuilding: (id: number) => void;
+  demolishBuilding: (id: number) => void;
 }

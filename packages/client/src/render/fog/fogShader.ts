@@ -86,7 +86,14 @@ vFogWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
 `;
 }
 
-/** Terrain and water: wash out. Water also goes opaque where the map is unknown. */
+/**
+ * Terrain, buildings and water: wash out and dim. Water also goes opaque where the map is
+ * unknown. Vegetation discards instead.
+ *
+ * A building takes the same treatment as terrain rather than the vegetation `discard`, and the
+ * difference is deliberate: a settlement the player has explored stays visible once seen, because
+ * a levelled site IS terrain. Its owner's people are what disappear.
+ */
 function fragmentPatch(role: WorldMaterialRole): string {
   if (role === "scatter") {
     return /* glsl */ `
@@ -130,7 +137,10 @@ ${opaque}}
  */
 export function patchFogMaterial(material: Material, fog: FogMask, role: WorldMaterialRole): void {
   const previous = material.onBeforeCompile?.bind(material);
-  const instanced = role === "scatter";
+  // Both of these draw through `InstancedMesh`, so the world position needs `instanceMatrix`.
+  // Reading `modelMatrix` alone would put every instance's fog sample at the group's origin, which
+  // looks like the whole layer sharing one cell's visibility.
+  const instanced = role === "scatter" || role === "building";
 
   material.onBeforeCompile = (shader, renderer) => {
     previous?.(shader, renderer);

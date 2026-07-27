@@ -7,16 +7,22 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { Biome } from "../terrain/biome";
 import { CELL_SIZE, createHeightfield, sampleHeight } from "../terrain/field";
 import { MAX_WALK_SLOPE } from "../terrain/params";
 import { terrainHeightAt } from "../terrain/pads";
 import { SIM_VERSION } from "../version";
 import { checksumState } from "./checksum";
 import {
+  CARRIED_FOOD,
+  CARRIED_WOOD,
   DEFAULT_GAME_CONFIG,
+  FAMILIES_PER_PARTY,
   MAX_SETTLEMENTS_PER_PLAYER,
   SETTLEMENT_MIN_SEPARATION,
 } from "./config";
+import { BuildingKind } from "./econ/buildings";
+import { Good } from "./econ/goods";
 import { buildSimContext, type SimContext, type SimTerrain } from "./context";
 import { unitHeightAt } from "./height";
 import { runtimeFor } from "./runtime";
@@ -68,6 +74,14 @@ function fixture(opts: FixtureOpts = {}): SimContext {
     }
   }
 
+  // Water reads as water and land as fertile grass. Derived from the same two arrays the
+  // walkability above came from rather than filled flat, so a fixture that asks for a lake gets a
+  // lake the zone rules can also see.
+  const biome = new Uint8Array(SIZE * SIZE);
+  for (let k = 0; k < biome.length; k++) {
+    biome[k] = field.data[k]! <= 0 || isWater[k] === 1 ? Biome.Water : Biome.Grass;
+  }
+
   const terrain: SimTerrain = {
     size: SIZE,
     cellSize: CELL_SIZE,
@@ -75,6 +89,8 @@ function fixture(opts: FixtureOpts = {}): SimContext {
     field,
     walkable,
     isWater,
+    biome,
+    treeDensity: new Uint8Array(SIZE * SIZE),
     spawns: [{ x: 16 * CELL_SIZE, z: 16 * CELL_SIZE }],
   };
   return buildSimContext(terrain, "b".repeat(64));
@@ -173,12 +189,47 @@ describe("founding a settlement", () => {
     expect(events.at(-1)).toMatchObject({ reason: "must-stand-still" });
   });
 
-  it("refuses a second settlement too close to the first", () => {
+  it("consumes the party and raises its Camp", () => {
+    // The founding is what turns a travelling party into a settlement, so the party has to STOP
+    // existing: it carried five families, those families are now the settlement's, and leaving the
+    // unit behind would double them.
     const ctx = fixture();
     const { runtime, state } = start(ctx);
+    const after = run(state, runtime, [found()]);
+
+    expect(after.units).toHaveLength(0);
+    expect(after.buildings).toHaveLength(1);
+    const camp = after.buildings[0]!;
+    expect(camp.kind).toBe(BuildingKind.Camp);
+    expect(camp.built).toBe(1);
+    expect(after.settlements[0]!.coreId).toBe(camp.id);
+    // Five families, all living in the Camp, all idle.
+    expect(after.families).toHaveLength(FAMILIES_PER_PARTY);
+    for (const family of after.families) {
+      expect(family.homeId).toBe(camp.id);
+      expect(family.siteId).toBe(0);
+    }
+    // And the supplies they carried, which is what makes the first minutes playable at all.
+    expect(camp.stock[Good.Wood]).toBe(CARRIED_WOOD);
+    expect(camp.stock[Good.Food]).toBe(CARRIED_FOOD);
+  });
+
+  it("refuses a second settlement too close to the first", () => {
+    // Two parties, because founding consumes one. The pair start 64 m apart, far inside the
+    // thousand-metre separation, so the second is refused for distance and not for anything else.
+    const ctx = fixture();
+    const { runtime, state } = start(ctx);
+    const pair: GameState = {
+      ...state,
+      units: [
+        { ...state.units[0]!, id: 1, x: 16 * CELL_SIZE, z: 16 * CELL_SIZE },
+        { ...state.units[0]!, id: 2, x: 20 * CELL_SIZE, z: 16 * CELL_SIZE },
+      ],
+      nextUnitId: 3,
+    };
     const events: SimEvent[] = [];
-    let current = run(state, runtime, [found()]);
-    current = run(current, runtime, [found()], events);
+    let current = run(pair, runtime, [found(0, 1)]);
+    current = run(current, runtime, [found(0, 2)], events);
     expect(current.settlements.length).toBe(1);
     expect(events.at(-1)).toMatchObject({ reason: "too-close-to-settlement" });
     expect(SETTLEMENT_MIN_SEPARATION).toBeGreaterThan(0);
@@ -216,26 +267,22 @@ describe("founding a settlement", () => {
   });
 
   it("caps settlements per player", () => {
+    // The counter is set rather than earned, and that is deliberate. Founding eight settlements for
+    // real would need them a kilometre apart each — `SETTLEMENT_MIN_SEPARATION` is twice the zone
+    // radius — and this fixture is one kilometre across in total. Testing the cap by walking would
+    // therefore mean testing it on a different map, where a failure could just as easily be the
+    // separation rule. `padCount` is checked before anything expensive, so setting it hits exactly
+    // the branch this test is about.
     const ctx = fixture();
-    const { runtime } = start(ctx);
-    let current = createInitialState(ctx, [{ slot: 0, spawnIndex: 0 }]);
-    // Teleport the unit far enough each time to clear the separation rule.
-    for (let n = 0; n < MAX_SETTLEMENTS_PER_PLAYER; n++) {
-      current = {
-        ...current,
-        units: [{ ...current.units[0]!, x: (8 + n * 6) * CELL_SIZE, z: 8 * CELL_SIZE }],
-      };
-      current = run(current, runtime, [found()]);
-    }
-    expect(current.settlements.length).toBe(MAX_SETTLEMENTS_PER_PLAYER);
-
-    const events: SimEvent[] = [];
-    current = {
-      ...current,
-      units: [{ ...current.units[0]!, x: 56 * CELL_SIZE, z: 40 * CELL_SIZE }],
+    const { runtime, state } = start(ctx);
+    const maxed: GameState = {
+      ...state,
+      players: [{ ...state.players[0]!, padCount: MAX_SETTLEMENTS_PER_PLAYER }],
     };
-    current = run(current, runtime, [found()], events);
-    expect(current.settlements.length).toBe(MAX_SETTLEMENTS_PER_PLAYER);
+    const events: SimEvent[] = [];
+    const after = run(maxed, runtime, [found()], events);
+    expect(after.settlements.length).toBe(0);
+    expect(after.units).toHaveLength(1);
     expect(events.at(-1)).toMatchObject({ reason: "settlement-limit" });
   });
 
@@ -248,11 +295,13 @@ describe("founding a settlement", () => {
       { slot: 0, spawnIndex: 0 },
       { slot: 1, spawnIndex: 0 },
     ]);
+    // Corner to corner — 1 267 m apart, clear of the thousand-metre separation, so whichever one
+    // loses the tick budget loses it for the budget and not for distance.
     const spread: GameState = {
       ...twoPlayers,
       units: [
-        { ...twoPlayers.units[0]!, x: 8 * CELL_SIZE, z: 8 * CELL_SIZE },
-        { ...twoPlayers.units[1]!, x: 48 * CELL_SIZE, z: 48 * CELL_SIZE },
+        { ...twoPlayers.units[0]!, x: 4 * CELL_SIZE, z: 4 * CELL_SIZE },
+        { ...twoPlayers.units[1]!, x: 60 * CELL_SIZE, z: 60 * CELL_SIZE },
       ],
     };
     const events: SimEvent[] = [];

@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  Biome,
   buildSimContext,
   CELL_SIZE,
   createHeightfield,
@@ -33,6 +34,8 @@ function context(): SimContext {
     field,
     walkable: new Uint8Array(SIZE * SIZE).fill(1),
     isWater: new Uint8Array(SIZE * SIZE),
+    biome: new Uint8Array(SIZE * SIZE).fill(Biome.Grass),
+    treeDensity: new Uint8Array(SIZE * SIZE),
     spawns: [
       { x: 10 * CELL_SIZE, z: 10 * CELL_SIZE },
       { x: 50 * CELL_SIZE, z: 50 * CELL_SIZE },

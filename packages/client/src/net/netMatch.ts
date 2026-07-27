@@ -102,6 +102,8 @@ export class NetMatch implements MatchDriver {
   private current: GameState;
   private previous: GameState;
   private terrainRevision = 0;
+  /** Total events produced, including trimmed ones. See `MatchDriver.eventSerial`. */
+  private serial = 0;
   private readonly hooks: NetMatchHooks;
 
   /** Batches received but not yet stepped, keyed by tick. */
@@ -145,6 +147,10 @@ export class NetMatch implements MatchDriver {
 
   get terrainVersion(): number {
     return this.terrainRevision;
+  }
+
+  get eventSerial(): number {
+    return this.serial;
   }
 
   /** Ticks received but not yet applied. The HUD shows this as the stall indicator. */
@@ -277,8 +283,11 @@ export class NetMatch implements MatchDriver {
 
     this.previous = this.current;
     const padsBefore = this.runtime.terrain.padCount;
+    const held = this.events.length;
     this.current = step(this.current, commands, this.config, this.runtime, this.events);
     if (this.runtime.terrain.padCount !== padsBefore) this.terrainRevision++;
+    // Counted before trimming — see `MatchDriver.eventSerial` for why the length cannot be watched.
+    this.serial += this.events.length - held;
     if (this.events.length > 64) this.events.splice(0, this.events.length - 64);
 
     if (isChecksumTick(this.current.tick)) {

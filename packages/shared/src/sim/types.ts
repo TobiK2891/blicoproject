@@ -29,6 +29,8 @@
 
 import type { BuildPad } from "../terrain/pads";
 import type { ExploredMask } from "../terrain/visibility";
+import type { BuildingKindId } from "./econ/buildings";
+import type { ZoneKindId } from "./zones/types";
 
 /** A waypoint in world metres. */
 export interface PathPoint {
@@ -143,8 +145,17 @@ export interface GameState {
    * the first caller of a module written for exactly this purpose.
    */
   settlements: Settlement[];
+  /** Ascending by id. Every good in the match lives in one of these. */
+  buildings: Building[];
+  /** Ascending by id. */
+  families: Family[];
+  /** Ascending by id. Brushed work areas — see `Zone`. */
+  zones: Zone[];
   nextUnitId: number;
   nextSettlementId: number;
+  nextBuildingId: number;
+  nextFamilyId: number;
+  nextZoneId: number;
 }
 
 /**
@@ -157,7 +168,142 @@ export interface Settlement {
   id: number;
   owner: number;
   pad: BuildPad;
+  /** Building id of its core — the Camp, and after the upgrade the Centre. */
+  coreId: number;
 }
+
+/**
+ * A placed structure.
+ *
+ * ## It never changes the terrain
+ *
+ * A settlement's own pad is still the only runtime elevation change (ADR 0010). A building takes
+ * the ground as it finds it, and the foundation state's plinth is extended down to the footprint's
+ * lowest corner to cover the gap. That is a deliberate trade: a settlement spans a 500 m radius,
+ * every pad change relabels the whole coarse search graph, and one pad per building would put
+ * dozens of them into `terrainHeightAt` — which is O(pads) and is sampled per scatter instance.
+ *
+ * ## Rotation cannot affect a rule
+ *
+ * `rot` is one of 24 fifteen-degree steps, and no rule reads it: every check uses the circle that
+ * encloses the footprint (see `econ/buildings.ts`). So the simulation needs no trigonometry, which
+ * invariant 4 forbids it anyway, and the renderer is the only thing that turns the number into an
+ * angle. It is state purely so two peers draw the same street.
+ */
+export interface Building {
+  id: number;
+  owner: number;
+  settlementId: number;
+  kind: BuildingKindId;
+  /** Quantized to `PAD_STEP`, so the checksum hashes exact integers as pads already do. */
+  x: number;
+  z: number;
+  /** Orientation index, 0..23. Render-only by construction. */
+  rot: number;
+  /** 1 once construction has finished. A building does its job only when built. */
+  built: 0 | 1;
+  /**
+   * Loads of wood still to be carried to the site.
+   *
+   * The wood itself was already taken out of storage when the site was placed, so this counts
+   * TRIPS, not debt — it cannot be double-spent and it cannot evaporate when a lumberjack empties
+   * the shed it came from. Progress does not begin until it reaches zero.
+   */
+  owed: number;
+  /** Where the reserved wood was taken from, so the hauler has somewhere to walk from. */
+  sourceId: number;
+  /** Build ticks accrued once `owed` is zero. Reaches `BUILD_TICKS` at completion. */
+  progress: number;
+  /** One count per good id, length `GOOD_COUNT`. THE only place goods live. */
+  stock: number[];
+}
+
+/**
+ * A family: the unit of population, and the thing that does work.
+ *
+ * A family is NOT a `Unit`. An employed one is a record on its workplace with a phase timer, and
+ * its figure is an animation the renderer walks along a route it re-derives — so families cast no
+ * vision, cannot be clicked, and add no pathfinding to a tick. The only real unit in the game is
+ * the settler party, which is fifteen figures and one `Unit`.
+ *
+ * In this scope a family lives somewhere and can be sent to haul wood to a building site. Jobs,
+ * zones and upkeep arrive next, and will add fields here.
+ */
+export interface Family {
+  id: number;
+  owner: number;
+  settlementId: number;
+  /** Building id of its living quarters. The Camp counts as quarters until it is upgraded. */
+  homeId: number;
+  /** Construction site this family is hauling to and building, or 0 when it has nothing to do. */
+  siteId: number;
+  /** Where it is in the haul-and-build cycle. See `BuildPhase`. */
+  phase: BuildPhaseId;
+  /** Ticks remaining in the current phase. */
+  phaseTicks: number;
+}
+
+/**
+ * A brushed work area: where a job is allowed to work.
+ *
+ * ## Cells, not a shape
+ *
+ * A zone is a set of 16 m navigation cell indices, ascending and unique. Painting is free-form, so a
+ * wood can follow the shape of the wood. The snapshot run-length encodes the set exactly as
+ * `explored` does, and for the same reason — a brushed area is long runs of consecutive cells.
+ *
+ * A cell belongs to at most one zone. That is enforced by the command layer against a derived
+ * owner map (`zones/overlap.ts`) rather than stored, and it is what keeps every "which zone is this"
+ * question single-valued.
+ *
+ * ## `count` is a counter, and that has a visible consequence
+ *
+ * For a Deforestation zone it is how many trees have been felled; for Reforestation, how many planted.
+ * The trees actually gone are the FIRST `count` of the zone's own trees in canonical order (ADR 0028)
+ * — one integer instead of a list, which is what keeps invariant 5 intact for something as numerous as
+ * a forest.
+ *
+ * The consequence worth stating: EXTENDING a partly-felled zone can change which trees are the first
+ * `count`, because new cells may hold trees earlier in canonical order. A few trees can therefore
+ * reappear and a few others vanish when a player enlarges a wood they are already cutting. That is the
+ * honest price of not storing per-tree state, and it is bounded — it can only happen on a paint, never
+ * during work.
+ */
+export interface Zone {
+  /** Dense and ascending, never reused. Starts at 1, so 0 means "no zone" in the derived map. */
+  id: number;
+  owner: number;
+  settlementId: number;
+  kind: ZoneKindId;
+  /** Navigation cell indices, ascending and unique. */
+  cells: readonly number[];
+  /** Trees felled (Deforestation) or planted (Reforestation). Zero for every other kind. */
+  count: number;
+}
+
+/**
+ * A hauling family's cycle.
+ *
+ * `Building` is a phase rather than an absence of one, because a family is occupied for the whole
+ * minute a building takes to go up — it is at the site playing its working clip, and it is not
+ * available to be counted as idle.
+ */
+export const BuildPhase = {
+  /** Nothing to do. */
+  Idle: 0,
+  /** Walking to the store the wood was reserved from. */
+  ToSource: 1,
+  /** Loading. */
+  Loading: 2,
+  /** Carrying a load to the site. */
+  ToSite: 3,
+  /** Unloading. */
+  Unloading: 4,
+  /** All the wood is there; putting the building up. */
+  Building: 5,
+} as const;
+
+export type BuildPhaseId = (typeof BuildPhase)[keyof typeof BuildPhase];
 
 /** Per-kind movement and vision stats. Code constants, never host-tunable. */
 export interface UnitStats {

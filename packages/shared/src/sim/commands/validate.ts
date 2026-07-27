@@ -32,6 +32,13 @@ import { findPath, pathBudgetFor } from "../path/astar";
 import { sameRegion, snapToWalkable } from "../path/grid";
 import { walkableAt } from "../path/los";
 import { PAUSED_COMMANDS, SYSTEM_SLOT, type Command, type Plan } from "./types";
+import { validateEraseZone, validatePaintZone } from "./zones";
+import {
+  validateCancelBuilding,
+  validateDemolishBuilding,
+  validatePlaceBuilding,
+  validateUpgradeCentre,
+} from "./buildings";
 
 /** Rings `snapToWalkable` searches outward from a click. */
 const SNAP_RINGS = 3;
@@ -98,6 +105,23 @@ export function validateCommand(
   }
 
   switch (command.type) {
+    // The building rules live in their own module. Movement and pausing have nothing to say about
+    // construction, and this function was already close to the four-hundred-line limit.
+    case "placeBuilding":
+      return validatePlaceBuilding(state, command, runtime);
+    case "cancelBuilding":
+      return validateCancelBuilding(state, command);
+    case "demolishBuilding":
+      return validateDemolishBuilding(state, command);
+    case "upgradeCentre":
+      return validateUpgradeCentre(state, command);
+
+    // Likewise the zone rules — brushing ground has nothing in common with either.
+    case "paintZone":
+      return validatePaintZone(state, command, runtime, playerOf(state, command.owner));
+    case "eraseZone":
+      return validateEraseZone(state, command, runtime, playerOf(state, command.owner));
+
     case "pauseMatch": {
       const player = playerOf(state, command.owner);
       if (!player) return { ok: false, reason: "not-owner", command };

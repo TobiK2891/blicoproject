@@ -127,6 +127,62 @@ export function checksumState(state: GameState, ctx: SimContext, simVersion: num
     f.int(Math.round(pad.halfZ / PAD_STEP));
     f.int(Math.round(pad.level / PAD_STEP));
     f.int(Math.round(pad.blend / PAD_STEP));
+    f.int(settlement.coreId);
+  }
+
+  // Buildings, in id order. Position hashes as `PAD_STEP` integers — exactly like a pad's, and for
+  // the same reason: it is quantized on creation, so this is lossless rather than approximate.
+  f.int(state.nextBuildingId);
+  f.int(state.buildings.length);
+  for (const building of state.buildings) {
+    f.int(building.id);
+    f.int(building.owner);
+    f.int(building.settlementId);
+    f.int(building.kind);
+    f.int(Math.round(building.x / PAD_STEP));
+    f.int(Math.round(building.z / PAD_STEP));
+    // Rotation cannot affect a rule — every check uses the enclosing circle — but it IS state, so it
+    // is hashed. A field in the state that is not in the checksum is the one thing that diverges
+    // silently, and "no rule reads it" is not a reason to leave it out: two peers drawing different
+    // streets is still two peers disagreeing.
+    f.int(building.rot);
+    f.int(building.built);
+    f.int(building.owed);
+    f.int(building.sourceId);
+    f.int(building.progress);
+    f.int(building.stock.length);
+    for (const amount of building.stock) f.int(amount);
+  }
+
+  // Families, in id order.
+  f.int(state.nextFamilyId);
+  f.int(state.families.length);
+  for (const family of state.families) {
+    f.int(family.id);
+    f.int(family.owner);
+    f.int(family.settlementId);
+    f.int(family.homeId);
+    f.int(family.siteId);
+    f.int(family.phase);
+    f.int(family.phaseTicks);
+  }
+
+  f.int(state.zones.length);
+  for (const zone of state.zones) {
+    f.int(zone.id);
+    f.int(zone.owner);
+    f.int(zone.settlementId);
+    f.int(zone.kind);
+    f.int(zone.count);
+    // The cells themselves, not just how many. A zone that lost one cell and gained another would
+    // otherwise hash identically, and the peers would then disagree about where a job may work
+    // without the checksum ever saying so.
+    //
+    // Affordable because the cells are integers and a zone holds at most `MAX_ZONE_CELLS` of them:
+    // a settlement's full complement of zones is ~12 000 mixes, against the ~500 000 the explored
+    // masks already contribute on a large map.
+    f.int(zone.cells.length);
+    for (const cell of zone.cells) f.int(cell);
   }
 
   f.int(state.units.length);

@@ -2,7 +2,7 @@ import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import type { PerspectiveCamera } from "three";
 import type { MapControls } from "three/addons/controls/MapControls.js";
-import { extentOf, PAUSE_FREE_RESUME_TICKS, TICK_RATE } from "@blico/shared";
+import { extentOf, PAUSE_FREE_RESUME_TICKS, SETTLER_RADIUS, TICK_RATE } from "@blico/shared";
 import { MatchView } from "../render/MatchView";
 import { createMatchControls, createViewCamera } from "../render/core/cameras";
 import { CameraDrive } from "../render/core/cameraDrive";
@@ -20,6 +20,13 @@ import { FrameDriver } from "./frame";
 import { Minimap } from "./minimap/minimapCanvas";
 import { Hud } from "./hud/Hud";
 import { createHudModel, type HudActions } from "./hud/model";
+import {
+  buildOptions,
+  focusSettlement,
+  summariseBuilding,
+  summariseSettlement,
+} from "./hud/summary";
+import { Placement } from "./placement";
 import { pauseCooldownSeconds } from "./hud/StatusStrip";
 import { PauseOverlay, EndedOverlay, HotkeySheet } from "./hud/Overlays";
 import { useI18n } from "../i18n";
@@ -40,8 +47,15 @@ import { useI18n } from "../i18n";
 /** Largest frame step the camera acts on. A backgrounded tab returns with a huge gap. */
 const MAX_FRAME_DT = 0.05;
 
-/** Selection ring radius in metres — a little wider than the unit's own footprint. */
-const SELECTION_RADIUS_M = 9;
+/**
+ * Selection ring radius in metres.
+ *
+ * The unit's own footprint radius, which is also what the simulation separates by — so the ring
+ * marks the space the party actually occupies. It used to be wider than the footprint, which made
+ * sense around a single oversized marker and stopped making sense once a party became fifteen
+ * figures spread over roughly this much ground.
+ */
+const SELECTION_RADIUS_M = SETTLER_RADIUS;
 
 const MINIMAP_KEY = "blico-minimap-open";
 
@@ -52,6 +66,18 @@ export interface MatchDebugHandle {
   setup: MatchSetup;
   selection: Selection;
   clock: MatchClock;
+  /**
+   * The scene and the frame driver.
+   *
+   * Exposed so figure and building counts can be read, and so ONE frame can be driven by hand.
+   * That is not only a convenience: an embedded pane that never composites gets no
+   * `requestAnimationFrame` at all, so the render path is otherwise unreachable and unverifiable
+   * there — while the worker-driven tick pump keeps the simulation running perfectly.
+   */
+  view: MatchView;
+  frame: FrameDriver;
+  /** Build mode, so a placement can be inspected without going through the pointer. */
+  placement: Placement;
 }
 
 declare global {
@@ -90,13 +116,33 @@ export function MatchCanvas(props: { code: string | null }) {
    *
    * Callbacks rather than reaching into the match from the markup: the HUD is rebuilt by Solid whenever
    * a signal changes, and it must not close over objects that only exist after the async setup.
+   *
+   * ## Why this object is never replaced
+   *
+   * It used to be a `let` that the async setup reassigned, and that silently broke EVERY button in
+   * the HUD — "found settlement", "centre camera", and pause and resume in the overlays all did
+   * nothing, with no error anywhere. Solid's compiler wraps a JSX attribute in a getter only when the
+   * expression looks reactive; `actions={actions}` is a bare identifier, so it is read ONCE when the
+   * markup is created and the components kept the stubs forever. (The same file already works around
+   * this for the minimap, with `onMinimapPointer={(event) => onMinimapPointer(event)}` — the wrapper
+   * is what makes that one re-read the variable. This object was simply missed.)
+   *
+   * So the identity is fixed at module-body time and each method delegates through `live`. Nothing
+   * downstream has to be reactive, nothing has to remember to wrap, and a future action added here
+   * cannot reintroduce the bug.
    */
-  let actions: HudActions = {
-    foundSettlement: () => {},
-    centreCamera: () => {},
-    pause: () => {},
-    resume: () => {},
-    leave: () => navigate("/"),
+  let live: HudActions | null = null;
+  const actions: HudActions = {
+    foundSettlement: () => live?.foundSettlement(),
+    centreCamera: () => live?.centreCamera(),
+    pause: () => live?.pause(),
+    resume: () => live?.resume(),
+    // Reachable before the driver exists — a player may leave while the map is still downloading.
+    leave: () => (live ? live.leave() : navigate("/")),
+    arm: (kind) => live?.arm(kind),
+    upgradeCentre: () => live?.upgradeCentre(),
+    cancelBuilding: (id) => live?.cancelBuilding(id),
+    demolishBuilding: (id) => live?.demolishBuilding(id),
   };
   let minimap: Minimap | null = null;
   let minimapCanvas: HTMLCanvasElement | null = null;
@@ -170,6 +216,11 @@ export function MatchCanvas(props: { code: string | null }) {
         if (!disposed) activeView.terrain.setQuality("auto", tier);
       });
       void activeView.loadModels();
+      // Warm only the roles this scope can actually show. The nine character GLBs are ~23 MB
+      // together and the Settler is 4.3 MB of that; fetching the set up front would put a stall in
+      // front of a match that needs exactly one of them. The rest arrive with the jobs that use
+      // them, on first sight, which is what `CharacterCatalogue` is built around.
+      activeView.characters.warm(["Settler"]);
       activeView.buildAll();
 
       const camera: PerspectiveCamera = createViewCamera(
@@ -197,7 +248,39 @@ export function MatchCanvas(props: { code: string | null }) {
         drive.focusOn(x, z, camera, activeControls);
       };
 
-      actions = {
+      /**
+       * Show a transient message, and clear it only if nothing newer replaced it.
+       *
+       * Shared by the simulation's own rejections and by a placement the client refused locally, so
+       * both look the same to the player — which they should: "that cannot go there" is one kind of
+       * answer whether the client worked it out or the server did.
+       */
+      const showNotice = (key: string): void => {
+        model.setNotice(key);
+        window.setTimeout(
+          () => model.setNotice((current) => (current === key ? null : current)),
+          1600,
+        );
+      };
+
+      /** The settlement the HUD talks about, and the one a placement belongs to. */
+      const focus = () => focusSettlement(driver.state, driver.localSlot);
+
+      const placement = new Placement({
+        driver,
+        view: activeView,
+        dom,
+        camera,
+        settlement: focus,
+        onChange: () => {
+          model.setArmed(placement.kind);
+          model.setArmedRot(placement.rot);
+          model.setPlaceProblem(placement.problem);
+        },
+        onRefused: (reason) => showNotice(`match.reject.${reason}`),
+      });
+
+      live = {
         foundSettlement: () => {
           const mine = driver.state.units.filter(
             (unit) => unit.owner === driver.localSlot && selection.has(unit.id),
@@ -215,6 +298,25 @@ export function MatchCanvas(props: { code: string | null }) {
         leave: () => {
           if (props.code) session.send({ t: "leaveMatch" });
           navigate("/");
+        },
+        arm: (kind) => placement.arm(kind as never),
+        upgradeCentre: () => {
+          const settlement = focus();
+          if (settlement) {
+            driver.submit({
+              type: "upgradeCentre",
+              owner: driver.localSlot,
+              settlementId: settlement.id,
+            });
+          }
+        },
+        cancelBuilding: (id) => {
+          driver.submit({ type: "cancelBuilding", owner: driver.localSlot, buildingId: id });
+          model.setBuilding(null);
+        },
+        demolishBuilding: (id) => {
+          driver.submit({ type: "demolishBuilding", owner: driver.localSlot, buildingId: id });
+          model.setBuilding(null);
         },
       };
 
@@ -276,6 +378,52 @@ export function MatchCanvas(props: { code: string | null }) {
         model.setOrder(moving ? "moving" : "idle");
       };
 
+      /**
+       * Push the settlement, the menu and the selected building into the HUD.
+       *
+       * Called from the tick pump rather than from a Solid effect: the source is `GameState`, which is
+       * not reactive, so there is nothing for an effect to track. Solid drops writes that do not
+       * change a value, so recomputing every tick costs a comparison per signal.
+       */
+      /**
+       * The last values pushed, as strings, so an unchanged settlement costs one comparison.
+       *
+       * Solid drops a write that does not change a value, but these are fresh OBJECTS every tick, so
+       * every write looks like a change and every consumer re-runs. That is not merely wasteful: it
+       * is what made the build menu unclickable, because `For` rebuilt its buttons between a real
+       * click's press and release. `Index` fixed the menu; this stops the churn reaching anything
+       * else that gets added here later.
+       */
+      let lastSettlement = "";
+      let lastOptions = "";
+
+      const syncEconomy = () => {
+        const settlement = focus();
+        const summary = settlement ? summariseSettlement(driver.state, settlement) : null;
+        const summaryKey = summary ? JSON.stringify(summary) : "";
+        if (summaryKey !== lastSettlement) {
+          lastSettlement = summaryKey;
+          model.setSettlement(summary);
+        }
+        const options = settlement ? buildOptions(driver.state, settlement) : [];
+        const optionsKey = JSON.stringify(options);
+        if (optionsKey !== lastOptions) {
+          lastOptions = optionsKey;
+          model.setBuildOptions(options);
+        }
+        const selected = model.building();
+        if (selected) {
+          const next = summariseBuilding(driver.state, selected.id);
+          // Compared against what is already displayed rather than against a remembered string: the
+          // selected building changes when the player clicks a different one, and that write must get
+          // through even if the two happen to summarise identically.
+          if (!next || JSON.stringify(next) !== JSON.stringify(selected)) model.setBuilding(next);
+        }
+        // The armed building's validity depends on state as well as on the cursor — wood arriving or
+        // a family being freed can turn a red ghost green without the mouse moving.
+        placement.refresh();
+      };
+
       detachInput = attachMatchInput({
         dom,
         camera,
@@ -284,10 +432,16 @@ export function MatchCanvas(props: { code: string | null }) {
         match: driver,
         view: activeView,
         selection,
-        field: active.world.field,
+        // No `field` here on purpose: input reads the heights the terrain is DRAWN from, live off the
+        // view. Levelling a pad replaces that heightfield, so a reference passed once would go stale
+        // the moment a settlement was founded.
         localSlot: driver.localSlot,
         onSelectionChange: syncSelection,
         onMarquee: setMarquee,
+        placement,
+        onBuildingPicked: (id) => {
+          model.setBuilding(id === null ? null : summariseBuilding(driver.state, id));
+        },
       });
 
       const onKey = (event: KeyboardEvent) => {
@@ -376,19 +530,15 @@ export function MatchCanvas(props: { code: string | null }) {
         // changes left the panel claiming "holding position" about a unit that was visibly walking.
         // Solid drops writes that do not change the value.
         syncSelection();
+        syncEconomy();
 
-        const latest = driver.events.length;
+        // `eventSerial`, not `events.length`: the log is capped at 64, so once it fills its length
+        // never changes again and every later rejection would be swallowed silently.
+        const latest = driver.eventSerial;
         if (latest > lastNotice) {
           lastNotice = latest;
-          const event = driver.events[latest - 1]!;
-          if (event.type === "commandRejected") {
-            const key = `match.reject.${event.reason}`;
-            model.setNotice(key);
-            window.setTimeout(
-              () => model.setNotice((current) => (current === key ? null : current)),
-              1600,
-            );
-          }
+          const event = driver.events[driver.events.length - 1]!;
+          if (event.type === "commandRejected") showNotice(`match.reject.${event.reason}`);
         }
       });
       pump.start();
@@ -401,6 +551,9 @@ export function MatchCanvas(props: { code: string | null }) {
           setup: active,
           selection,
           clock: matchClock,
+          view: activeView,
+          frame,
+          placement,
         };
       }
 

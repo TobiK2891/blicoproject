@@ -25,9 +25,26 @@ function farPlaneFor(extent: number): number {
   return extent * (1.5 + SKY_RADIUS_FACTOR) * 1.05;
 }
 
+/**
+ * Near plane in metres, ABSOLUTE.
+ *
+ * It used to be `max(1, extent * 0.002)`, which is 16.4 m on an 8 km map and 32.8 m on a 16 km one —
+ * and that is a visible defect, not a subtlety. The camera may orbit as close as 50 m at 18° above
+ * the horizon, which puts the ground a few metres in front of it; everything nearer than the near
+ * plane is clipped, so the lower part of the screen showed the sky straight through the hill in
+ * front of the camera, bounded by a dead-straight horizontal edge. (A near plane IS a plane, which
+ * is what makes that edge diagnostic.)
+ *
+ * One metre. People are 1.60 m tall and buildings start at 4 m, so anything larger than about a
+ * metre makes the whole close-up scale unviewable. The cost is depth precision: with a far plane
+ * around 19 km the ratio is ~19 000, which resolves to roughly a metre at the 4 km the match camera
+ * can reach — far coarser than the 16 m terrain grid, so nothing z-fights.
+ */
+const NEAR_PLANE_M = 1;
+
 /** Free-orbit RTS perspective camera, framed on the whole map. */
 export function createViewCamera(aspect: number, extent: number): PerspectiveCamera {
-  const cam = new PerspectiveCamera(55, aspect, Math.max(1, extent * 0.002), farPlaneFor(extent));
+  const cam = new PerspectiveCamera(55, aspect, NEAR_PLANE_M, farPlaneFor(extent));
   cam.position.set(extent / 2, extent * 0.55, extent / 2 + extent * 0.55);
   cam.lookAt(extent / 2, 0, extent / 2);
   return cam;

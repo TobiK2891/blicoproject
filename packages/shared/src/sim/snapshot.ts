@@ -27,19 +27,26 @@ import {
   type ExploredMask,
 } from "../terrain/visibility";
 import { CHECKSUM_STEP } from "./checksum";
+import { emptyStock } from "./econ/goods";
+import type { BuildingKindId } from "./econ/buildings";
 import {
   Control,
   EMPTY_PATH,
   Phase,
   UnitKind,
+  type BuildPhaseId,
+  type Building,
   type ControlId,
+  type Family,
   type GameState,
   type PathPoint,
   type PhaseId,
   type PlayerState,
   type Settlement,
   type Unit,
+  type Zone,
 } from "./types";
+import type { ZoneKindId } from "./zones/types";
 
 /** Bumped when this layout changes in a way an older file cannot express. */
 export const SNAPSHOT_FORMAT_VERSION = 1;
@@ -139,6 +146,62 @@ export type SnapshotSettlement = [
   halfZ: number,
   level: number,
   blend: number,
+  coreId: number,
+];
+
+/**
+ * A building: identity, kind, placement, construction, then its stock.
+ *
+ * Position in `PAD_STEP` units like a pad's, so what round-trips is exactly what the checksum
+ * hashed — no re-quantization, and therefore no chance of a half-step drift on rejoin.
+ */
+export type SnapshotBuilding = [
+  id: number,
+  owner: number,
+  settlementId: number,
+  kind: number,
+  x: number,
+  z: number,
+  rot: number,
+  /** Two-valued in the simulation too, so the wire schema cannot be stricter than the source. */
+  built: 0 | 1,
+  owed: number,
+  sourceId: number,
+  progress: number,
+  /** One count per good, in `GoodId` order. */
+  stock: number[],
+];
+
+/** A family. Flat, because a settlement will eventually hold dozens. */
+export type SnapshotFamily = [
+  id: number,
+  owner: number,
+  settlementId: number,
+  homeId: number,
+  siteId: number,
+  phase: number,
+  phaseTicks: number,
+];
+
+/**
+ * A zone: identity, kind, counter, then its cells run-length encoded.
+ *
+ * RLE for the same reason `explored` uses it, and with a better claim to it: a brushed area is a disc
+ * or a blob, so each raster row it covers is one consecutive run. A 250 m radius zone is ~770 cells
+ * in ~31 runs — 62 numbers instead of 770, and the worst case a brush can produce is a comb, which no
+ * plausible stroke draws.
+ *
+ * Encoded as `[start, length, …]` over ascending cell indices, which is what `Zone.cells` already
+ * guarantees — so the encoder is a scan rather than a sort.
+ */
+export type SnapshotZone = [
+  id: number,
+  owner: number,
+  settlementId: number,
+  kind: number,
+  count: number,
+  /** `[start, length, start, length, …]` over ascending cell indices. */
+  runs: number[],
 ];
 
 export interface Snapshot {
@@ -158,9 +221,60 @@ export interface Snapshot {
   pause: [number, number] | null;
   nextUnitId: number;
   nextSettlementId: number;
+  nextBuildingId: number;
+  nextFamilyId: number;
+  nextZoneId: number;
   players: SnapshotPlayer[];
   units: SnapshotUnit[];
   settlements: SnapshotSettlement[];
+  buildings: SnapshotBuilding[];
+  families: SnapshotFamily[];
+  zones: SnapshotZone[];
+}
+
+/** Run-length encode an ascending, distinct cell list. */
+function encodeCells(cells: readonly number[]): number[] {
+  const runs: number[] = [];
+  let start = -1;
+  let previous = -2;
+  for (const cell of cells) {
+    if (cell !== previous + 1) {
+      if (start >= 0) runs.push(start, previous - start + 1);
+      start = cell;
+    }
+    previous = cell;
+  }
+  if (start >= 0) runs.push(start, previous - start + 1);
+  return runs;
+}
+
+/**
+ * Rebuild a cell list from run-length pairs, clamped to the raster.
+ *
+ * Clamped rather than trusted: this crosses a trust boundary, and a run claiming to start past the
+ * end of the map would otherwise put a zone on cells no other peer has. A run reaching past the end
+ * is truncated, and one starting past it contributes nothing.
+ */
+function decodeCells(runs: readonly number[], size: number): number[] {
+  const total = size * size;
+  const cells: number[] = [];
+  for (let r = 0; r + 1 < runs.length; r += 2) {
+    const start = runs[r]!;
+    const length = runs[r + 1]!;
+    const from = start < 0 ? 0 : start;
+    const to = Math.min(total, start + length);
+    for (let k = from; k < to; k++) cells.push(k);
+  }
+  // Ascending and distinct is an invariant of `Zone.cells`, and overlapping runs in a hostile
+  // payload are the one way it could arrive broken.
+  cells.sort((a, b) => a - b);
+  let write = 0;
+  for (let read = 0; read < cells.length; read++) {
+    if (read > 0 && cells[read] === cells[read - 1]) continue;
+    cells[write++] = cells[read]!;
+  }
+  cells.length = write;
+  return cells;
 }
 
 export function toSnapshot(state: GameState): Snapshot {
@@ -174,6 +288,9 @@ export function toSnapshot(state: GameState): Snapshot {
     pause: state.pause ? [state.pause.by, state.pause.sinceTick] : null,
     nextUnitId: state.nextUnitId,
     nextSettlementId: state.nextSettlementId,
+    nextBuildingId: state.nextBuildingId,
+    nextFamilyId: state.nextFamilyId,
+    nextZoneId: state.nextZoneId,
     players: state.players.map((p) => ({
       s: p.slot,
       c: p.control,
@@ -190,6 +307,38 @@ export function toSnapshot(state: GameState): Snapshot {
       Math.round(s.pad.halfZ / PAD_STEP),
       Math.round(s.pad.level / PAD_STEP),
       Math.round(s.pad.blend / PAD_STEP),
+      s.coreId,
+    ]),
+    buildings: state.buildings.map((b) => [
+      b.id,
+      b.owner,
+      b.settlementId,
+      b.kind,
+      Math.round(b.x / PAD_STEP),
+      Math.round(b.z / PAD_STEP),
+      b.rot,
+      b.built,
+      b.owed,
+      b.sourceId,
+      b.progress,
+      b.stock.slice(),
+    ]),
+    families: state.families.map((f) => [
+      f.id,
+      f.owner,
+      f.settlementId,
+      f.homeId,
+      f.siteId,
+      f.phase,
+      f.phaseTicks,
+    ]),
+    zones: state.zones.map((z) => [
+      z.id,
+      z.owner,
+      z.settlementId,
+      z.kind,
+      z.count,
+      encodeCells(z.cells),
     ]),
     units: state.units.map((u) => {
       const p: number[] = [];
@@ -240,6 +389,43 @@ export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameSta
       level: s[6] * PAD_STEP,
       blend: s[7] * PAD_STEP,
     },
+    coreId: s[8],
+  }));
+
+  const buildings: Building[] = snapshot.buildings.map((b) => ({
+    id: b[0],
+    owner: b[1],
+    settlementId: b[2],
+    kind: b[3] as BuildingKindId,
+    x: b[4] * PAD_STEP,
+    z: b[5] * PAD_STEP,
+    rot: b[6],
+    built: b[7] === 1 ? 1 : 0,
+    owed: b[8],
+    sourceId: b[9],
+    progress: b[10],
+    // Copied, and padded to the current good count: a snapshot written before a good was added
+    // would otherwise restore a short array that every stock read indexes past the end of.
+    stock: normaliseStock(b[11]),
+  }));
+
+  const families: Family[] = snapshot.families.map((f) => ({
+    id: f[0],
+    owner: f[1],
+    settlementId: f[2],
+    homeId: f[3],
+    siteId: f[4],
+    phase: f[5] as BuildPhaseId,
+    phaseTicks: f[6],
+  }));
+
+  const zones: Zone[] = snapshot.zones.map((z) => ({
+    id: z[0],
+    owner: z[1],
+    settlementId: z[2],
+    kind: z[3] as ZoneKindId,
+    count: z[4],
+    cells: decodeCells(z[5], size),
   }));
 
   const units: Unit[] = snapshot.units.map((u) => {
@@ -272,9 +458,25 @@ export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameSta
     players,
     units,
     settlements,
+    buildings,
+    families,
+    zones,
     nextUnitId: snapshot.nextUnitId,
     nextSettlementId: snapshot.nextSettlementId,
+    nextBuildingId: snapshot.nextBuildingId,
+    nextFamilyId: snapshot.nextFamilyId,
+    nextZoneId: snapshot.nextZoneId,
   };
+}
+
+/** A stock array of exactly `GOOD_COUNT` non-negative integers. */
+function normaliseStock(source: readonly number[]): number[] {
+  const stock = emptyStock();
+  for (let good = 0; good < stock.length && good < source.length; good++) {
+    const amount = source[good]!;
+    stock[good] = amount > 0 ? amount : 0;
+  }
+  return stock;
 }
 
 /**
@@ -286,8 +488,13 @@ export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameSta
  */
 export const SNAPSHOT_KEYS = {
   state: [
+    "buildings",
+    "families",
+    "nextBuildingId",
+    "nextFamilyId",
     "nextSettlementId",
     "nextUnitId",
+    "nextZoneId",
     "pause",
     "phase",
     "players",
@@ -295,8 +502,25 @@ export const SNAPSHOT_KEYS = {
     "settlements",
     "tick",
     "units",
+    "zones",
   ],
   player: ["control", "explored", "lastPauseTick", "padCount", "slot"],
   unit: ["id", "kind", "owner", "path", "pathSeg", "x", "z"],
-  settlement: ["id", "owner", "pad"],
+  settlement: ["coreId", "id", "owner", "pad"],
+  building: [
+    "built",
+    "id",
+    "kind",
+    "owed",
+    "owner",
+    "progress",
+    "rot",
+    "settlementId",
+    "sourceId",
+    "stock",
+    "x",
+    "z",
+  ],
+  family: ["homeId", "id", "owner", "phase", "phaseTicks", "settlementId", "siteId"],
+  zone: ["cells", "count", "id", "kind", "owner", "settlementId"],
 } as const;

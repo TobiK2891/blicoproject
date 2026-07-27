@@ -47,22 +47,53 @@ describe("analyseBake is reproducible across independent runs", () => {
   it("derives bit-identical biomes and hydrology twice", () => {
     const a = analyseBake(bake);
     const b = analyseBake(bake);
-    expect(a.biomeField!.biome).toEqual(b.biomeField!.biome);
+    expect(a.biomeField.biome).toEqual(b.biomeField.biome);
     expect(a.hydrology.isWater).toEqual(b.hydrology.isWater);
     expect(a.hydrology.acc).toEqual(b.hydrology.acc);
     expect(a.hydrology.rivers.length).toBe(b.hydrology.rivers.length);
   });
 
-  it("gives the SAME walkability whether or not the biome pass ran", () => {
-    // This is what makes `forSim` safe rather than merely faster: the simulation
-    // and the renderer must agree about the ground even though one of them skips
-    // a whole stage. `buildNavField` reads `hydrology.slope`, and `biomeField.slope`
-    // is that same array — so if this ever fails, that aliasing has been broken.
-    const full = analyseBake(bake);
-    const sim = analyseBake(bake, { forSim: true });
-    expect(sim.biomeField).toBeNull();
-    expect(sim.nav.walkable).toEqual(full.nav.walkable);
-    expect(sim.nav.region).toEqual(full.nav.region);
+  it("derives navigation from the hydrology's slope, not the biome pass's", () => {
+    // `buildNavField` takes `hydrology.slope`, and `biomeField.slope` is that same array passed
+    // through. There used to be a `forSim` flag that skipped the biome pass, and this assertion was
+    // made by running with and without it; the flag is gone because the simulation now reads the
+    // biome, so the aliasing is asserted directly instead.
+    //
+    // It is worth keeping, and worth MORE than before: a biome is now a rule input, so the pressure
+    // to let it reach navigation is real. Two identical arrays here mean navigation cannot have
+    // developed an opinion about ground type without someone noticing.
+    const a = analyseBake(bake);
+    expect(a.biomeField.slope).toBe(a.hydrology.slope);
+  });
+
+  it("lets a painted biome change the biome and nothing about walkability", () => {
+    // The property the deleted flag was really protecting: hand-painting rock onto a meadow must
+    // recolour it without making it a cliff. If overrides ever reached `buildNavField`, one peer
+    // painting a biome would change where units can walk — and since biome overrides travel in the
+    // bake, that would be a desync between a peer that decoded them and one that did not.
+    const seed = 555;
+    const params = defaultGeneratorParams(seed, "small");
+    params.erosion.intensity = 0.15;
+    const size = MAP_SIZES.small.size;
+    const clean = createOverrides(size);
+    const { analysis } = generateMap(params, clean);
+
+    let target = -1;
+    for (let k = 0; k < analysis.field.data.length; k++) {
+      if (analysis.field.data[k]! > 20 && analysis.biomeField.biome[k] !== Biome.Rock) {
+        target = k;
+        break;
+      }
+    }
+    expect(target).toBeGreaterThanOrEqual(0);
+
+    const before = analyseBake(createBake(analysis.field, params, analysis.spawns, clean));
+    const painted = createOverrides(size);
+    setBiomeOverride(painted, target % size, (target - (target % size)) / size, Biome.Rock);
+    const after = analyseBake(createBake(analysis.field, params, analysis.spawns, painted));
+
+    expect(after.biomeField.biome[target]).toBe(Biome.Rock);
+    expect(after.nav.walkable).toEqual(before.nav.walkable);
   });
 
   it("survives an encode/decode round trip with identical derivation", () => {
@@ -73,7 +104,7 @@ describe("analyseBake is reproducible across independent runs", () => {
     const a = analyseBake(bake);
     const b = analyseBake(viaBytes);
     expect(b.nav.walkable).toEqual(a.nav.walkable);
-    expect(b.biomeField!.biome).toEqual(a.biomeField!.biome);
+    expect(b.biomeField.biome).toEqual(a.biomeField.biome);
   });
 
   it("carries biome overrides through the bake into the derivation", () => {
@@ -100,12 +131,12 @@ describe("analyseBake is reproducible across independent runs", () => {
 
     const bakeWithPaint = createBake(analysis.field, params, analysis.spawns, overrides);
     const decoded = decodeBake(encodeBake(bakeWithPaint));
-    expect(analyseBake(decoded).biomeField!.biome[target]).toBe(Biome.Rock);
+    expect(analyseBake(decoded).biomeField.biome[target]).toBe(Biome.Rock);
   });
 
   it("reports monotone progress that ends at 1", () => {
     const seen: number[] = [];
-    analyseBake(bake, {}, (r) => seen.push(r.overall));
+    analyseBake(bake, (r) => seen.push(r.overall));
     expect(seen.length).toBeGreaterThan(3);
     for (let k = 1; k < seen.length; k++) {
       expect(seen[k]!).toBeGreaterThanOrEqual(seen[k - 1]!);

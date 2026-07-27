@@ -71,11 +71,32 @@ export const PATH_MIN_QUERY_CHARGE = 600;
 /** Half-extent of a settlement's levelled pad, in metres. Two coarse path nodes across. */
 export const SETTLEMENT_HALF_EXTENT = 32;
 
+/**
+ * How far from its core a settlement may work and build, in metres.
+ *
+ * The settlement's whole reach: build sites, and the zones its jobs work. 250 m is about 16 raster
+ * cells, so a zone brushed at cell resolution still has room for real shapes while a settlement stays
+ * something a player can see all of at once.
+ *
+ * Two numbers follow from this one rather than being chosen alongside it — the minimum separation and
+ * the sight radius are both defined as multiples of it below. Changing this therefore changes all
+ * three together, which is the point: they are one decision about how big a settlement is.
+ */
+export const ZONE_RADIUS = 250;
+
 /** Metres over which the pad ramps into the surrounding slope. */
 export const SETTLEMENT_BLEND = 16;
 
-/** Minimum distance between two settlement centres, in metres. */
-export const SETTLEMENT_MIN_SEPARATION = 96;
+/**
+ * Minimum distance between two settlement centres, in metres — between ANY two, not just one
+ * player's own.
+ *
+ * Exactly twice `ZONE_RADIUS`, and that is the whole reason for the number: work zones reach 500 m
+ * from their centre and may not overlap, so two settlements at the minimum distance have zones that
+ * touch and never cross. Deriving it the other way round — picking a separation and hoping the zones
+ * fit — is how the two rules would drift apart.
+ */
+export const SETTLEMENT_MIN_SEPARATION = 2 * ZONE_RADIUS;
 
 /** Settlements one player may found. */
 export const MAX_SETTLEMENTS_PER_PLAYER = 8;
@@ -89,8 +110,95 @@ export const MAX_SETTLEMENTS_PER_PLAYER = 8;
  */
 export const SETTLEMENTS_PER_TICK = 1;
 
-/** Sight radius of a settlement, in metres. */
-export const SETTLEMENT_SIGHT = 256;
+/**
+ * Sight radius of a settlement, in metres.
+ *
+ * Twice its working radius, so a player can always see the whole area their settlement can act on,
+ * plus as much again to watch the approaches. The cost is real and worth stating: at 16 m cells this
+ * is a 62-cell radius, so one restamp walks ~500 rays. It is affordable because a settled player has
+ * NO moving vision sources — the settler party is consumed by the founding and families are not
+ * units — so the disc is stamped once and then skipped until something moves.
+ */
+export const SETTLEMENT_SIGHT = 2 * ZONE_RADIUS;
+
+/* ------------------------------------------------------------------ zones */
+
+/**
+ * How close a canonical tree must be for a cell to count as wooded, in metres.
+ *
+ * Read by TWO rules with opposite signs — a foraging cell needs a tree this close, a field needs none
+ * — which is exactly why it is one constant. Two numbers would let a strip of ground qualify as both
+ * or as neither, and the player would have no way to tell which rule was wrong.
+ *
+ * 20 m is a little over one cell, so "wooded" means the cell itself or its immediate neighbours hold
+ * a trunk. Trees stand ~13 m apart at full density, so a genuine forest cell always passes and a
+ * clearing genuinely fails.
+ */
+export const TREE_REACH = 20;
+
+/**
+ * How far from water a fisher may stand, in metres.
+ *
+ * A fishing cell is water, and it needs land within this distance for somebody to fish FROM. 50 m is
+ * about three cells, which keeps a fishing zone against a shore or a river bank rather than letting
+ * one be brushed into the middle of the ocean.
+ */
+export const FISHING_LAND_REACH = 50;
+
+/* ------------------------------------------------------------------ buildings and families */
+
+/**
+ * Ticks a building takes to go up once all its wood is on site — 60 s.
+ *
+ * Divides evenly by the four state changes after `foundation`, so each state holds for exactly 300
+ * ticks and the sequence reads as regular progress rather than as a stutter.
+ */
+export const BUILD_TICKS = 60 * TICK_RATE;
+
+/** Ticks spent loading at a store and unloading at a site — 5 s each. */
+export const TRANSFER_TICKS = 5 * TICK_RATE;
+
+/**
+ * Loads of wood one family carries per trip.
+ *
+ * One, because that is what the asset shows: `LumberjackTransporter` carries a single log on its
+ * shoulder. It makes a Warehouse's eight loads a visibly long job, which is the intent — a big
+ * building should look like an undertaking. A number to revisit from measurement, not from argument.
+ */
+export const HAUL_PER_TRIP = 1;
+
+/**
+ * What the founding party puts down in its new Camp.
+ *
+ * Not flavour — it is what makes the opening minutes playable at all. At tick zero a settlement has
+ * five families, no huts and no jobs; without supplies the first hut would need a lumberjack, who
+ * needs somewhere to store logs, which needs a hut. Ten wood is three huts, and ten food buys time
+ * before anyone has to be fed.
+ */
+export const CARRIED_WOOD = 10;
+export const CARRIED_FOOD = 10;
+
+/** Families a settler party carries, and therefore the housing its Camp must provide. */
+export const FAMILIES_PER_PARTY = 5;
+
+/**
+ * Buildings under construction at once, per settlement.
+ *
+ * Each site occupies a family for its whole build, so this is really a cap on how much of a
+ * settlement's population can be tied up in construction. Five would let a player freeze every
+ * family they own.
+ */
+export const MAX_SITES_PER_SETTLEMENT = 3;
+
+/**
+ * Buildings one settlement may hold.
+ *
+ * A game rule and a wire bound at once, so it has exactly one home — in `protocol/limits.ts`, and
+ * re-exported here for the rules that read it. The same arrangement `MAX_SELECTION` has, and for the
+ * same recorded reason: the predecessor's command cap existed in a schema and was never wired to
+ * anything that enforced it.
+ */
+export { MAX_BUILDINGS_PER_SETTLEMENT } from "../protocol/limits";
 
 /**
  * Pause cooldown per player, in ticks (60 s).

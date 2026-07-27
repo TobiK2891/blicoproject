@@ -13,7 +13,30 @@
 
 import { z } from "zod";
 import { LOBBY_LIMITS } from "./ids";
-import { MAX_SELECTION } from "./limits";
+import {
+  GOOD_SLOTS,
+  MAX_BUILDINGS_PER_SETTLEMENT,
+  MAX_FAMILIES_PER_MATCH,
+  MAX_SELECTION,
+  MAX_SETTLEMENTS_PER_MATCH,
+  MAX_STOCK_PER_BUILDING,
+  MAX_TIMER_TICKS,
+  MAX_ZONE_CELLS,
+  MAX_ZONE_COUNT,
+  MAX_ZONES_PER_MATCH,
+} from "./limits";
+
+/**
+ * Building kinds the wire admits.
+ *
+ * A count rather than the enum, so this file stays free of simulation imports — `sim` imports
+ * `protocol`, and reaching back the other way would tangle the two. What matters is that the number
+ * cannot index past a table, and `protocol.test.ts` asserts it still matches the kinds that exist.
+ */
+const BUILDING_KIND_COUNT = 10;
+
+/** Highest zone kind the wire admits, for the same reason and checked by the same test. */
+const ZONE_KIND_MAX = 5;
 
 /** Largest raster the bake format allows, so run indices are bounded by the map. */
 const MAX_SIZE = 1025;
@@ -55,6 +78,77 @@ const SnapshotSettlementSchema = z.tuple([
   Quantized,
   Quantized,
   Quantized,
+  /** coreId */
+  z.number().int().nonnegative(),
+]);
+
+const Id = z.number().int().nonnegative();
+
+const SnapshotBuildingSchema = z.tuple([
+  Id,
+  Id,
+  Id,
+  /** kind — bounded to the enum's range so an unknown kind cannot index a table. */
+  z
+    .number()
+    .int()
+    .nonnegative()
+    .max(BUILDING_KIND_COUNT - 1),
+  Quantized,
+  Quantized,
+  /** rot, one of 24 steps. */
+  z.number().int().nonnegative().max(23),
+  z.union([z.literal(0), z.literal(1)]),
+  /** owed — trips left, bounded by the priciest building. */
+  z.number().int().nonnegative().max(64),
+  Id,
+  /** progress, in ticks. */
+  z.number().int().nonnegative().max(MAX_TIMER_TICKS),
+  /**
+   * Stock, one count per good.
+   *
+   * Bounded in BOTH directions, and the length bound is the one that matters: `fromSnapshot` copies
+   * this into a fixed-size array, and every stock read afterwards indexes it by good id. Per-entry
+   * bounds keep a hostile payload from claiming a Warehouse holds two billion logs.
+   */
+  z.array(z.number().int().nonnegative().max(MAX_STOCK_PER_BUILDING)).max(GOOD_SLOTS),
+]);
+
+const SnapshotFamilySchema = z.tuple([
+  Id,
+  Id,
+  Id,
+  /** homeId */
+  Id,
+  /** siteId */
+  Id,
+  /** phase */
+  z.number().int().nonnegative().max(8),
+  /** phaseTicks */
+  z.number().int().nonnegative().max(MAX_TIMER_TICKS),
+]);
+
+/**
+ * A zone, with its cells run-length encoded.
+ *
+ * The run array is bounded at twice the cell cap, because the pathological case — every cell isolated
+ * — is one two-number run per cell. That is the honest worst case rather than the expected one: a
+ * brushed disc encodes to about one run per raster row.
+ *
+ * `decodeCells` clamps every run to the raster and deduplicates, so this bound is about allocation
+ * and the decoder is about meaning. Both are needed: the bound alone would still admit a run claiming
+ * to start beyond the end of the map.
+ */
+const SnapshotZoneSchema = z.tuple([
+  Id,
+  Id,
+  Id,
+  /** kind */
+  z.number().int().nonnegative().max(ZONE_KIND_MAX),
+  /** count — trees felled or planted */
+  z.number().int().nonnegative().max(MAX_ZONE_COUNT),
+  /** cells as `[start, length, …]` */
+  z.array(z.number().int().nonnegative()).max(MAX_ZONE_CELLS * 2),
 ]);
 
 export const SnapshotSchema = z.object({
@@ -75,9 +169,18 @@ export const SnapshotSchema = z.object({
   pause: z.tuple([z.number().int(), z.number().int().nonnegative()]).nullable(),
   nextUnitId: z.number().int().nonnegative(),
   nextSettlementId: z.number().int().nonnegative(),
+  nextBuildingId: z.number().int().nonnegative(),
+  nextFamilyId: z.number().int().nonnegative(),
+  nextZoneId: z.number().int().nonnegative(),
   players: z.array(SnapshotPlayerSchema).max(LOBBY_LIMITS.maxPlayers),
   units: z.array(SnapshotUnitSchema).max(4096),
-  settlements: z.array(SnapshotSettlementSchema).max(LOBBY_LIMITS.maxPlayers * 16),
+  settlements: z.array(SnapshotSettlementSchema).max(MAX_SETTLEMENTS_PER_MATCH),
+  buildings: z
+    .array(SnapshotBuildingSchema)
+    .max(MAX_SETTLEMENTS_PER_MATCH * MAX_BUILDINGS_PER_SETTLEMENT),
+  /** Eight players × sixteen settlements × forty huts is the ceiling the rules themselves impose. */
+  families: z.array(SnapshotFamilySchema).max(MAX_FAMILIES_PER_MATCH),
+  zones: z.array(SnapshotZoneSchema).max(MAX_ZONES_PER_MATCH),
 });
 
 export type WireSnapshot = z.infer<typeof SnapshotSchema>;

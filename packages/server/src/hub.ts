@@ -201,10 +201,15 @@ export class Hub {
   /**
    * Derive the simulation's static terrain from stored bake bytes.
    *
-   * `forSim` skips the biome pass, which a match never reads. The transient peak here is the server's
-   * real memory constraint — the full hydrology result is ~28 MB on the largest map before it
-   * collapses to the narrow set the context keeps — which is why this is awaited one match at a time
-   * rather than in parallel.
+   * The transient peak here is the server's real memory constraint — the full hydrology result is
+   * ~28 MB on the largest map before it collapses to the narrow set the context keeps — which is why
+   * this is awaited one match at a time rather than in parallel.
+   *
+   * The biome pass used to be skipped here on the grounds that a match never reads a biome. Zones
+   * ended that: the server validates `paintZone` against the same ground rules the client previews,
+   * so it needs the same biome and tree-density fields. Costs the cache 2 × size² bytes per map —
+   * 8 MB on the largest — and it is not optional, because the alternative is an authority that
+   * cannot decide the commands it receives.
    */
   private async terrainFor(bakeHash: string): Promise<SimTerrain | null> {
     const cached = this.terrainCache.get(bakeHash);
@@ -212,7 +217,7 @@ export class Hub {
     const bytes = await this.bakes.get(bakeHash);
     if (!bytes) return null;
     const bake = decodeBake(toArrayBuffer(bytes));
-    const analysis = analyseBake(bake, { forSim: true });
+    const analysis = analyseBake(bake);
     const terrain: SimTerrain = {
       size: analysis.size,
       cellSize: analysis.cellSize,
@@ -220,6 +225,8 @@ export class Hub {
       field: analysis.field,
       walkable: analysis.nav.walkable,
       isWater: analysis.hydrology.isWater,
+      biome: analysis.biomeField.biome,
+      treeDensity: analysis.biomeField.treeDensity,
       spawns: analysis.spawns,
     };
     this.terrainCache.set(bakeHash, terrain);

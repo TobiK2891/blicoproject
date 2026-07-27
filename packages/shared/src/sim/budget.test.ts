@@ -14,7 +14,14 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { CELL_SIZE, createHeightfield, MAP_SIZES, type MapSizeKey } from "../terrain/field";
+import { Biome } from "../terrain/biome";
+import {
+  CELL_SIZE,
+  CHUNK_CELLS,
+  createHeightfield,
+  MAP_SIZES,
+  type MapSizeKey,
+} from "../terrain/field";
 import {
   createExploredMask,
   createVisionField,
@@ -27,6 +34,9 @@ import { checksumState } from "./checksum";
 import { DEFAULT_GAME_CONFIG, SETTLER_SIGHT } from "./config";
 import { buildSimContext, type SimContext } from "./context";
 import { runtimeFor } from "./runtime";
+import { createTreeIndex, deriveChunk, treeWithin } from "./zones/trees";
+import { buildZoneMap } from "./zones/overlap";
+import { ZoneKind } from "./zones/types";
 import { createPathScratchFor, findPath, pathBudgetFor } from "./path/astar";
 import { snapToWalkable } from "./path/grid";
 import { toSnapshot } from "./snapshot";
@@ -69,6 +79,7 @@ function mazeContext(sizeKey: MapSizeKey): SimContext {
     { x: 3 * CELL_SIZE, z: 3 * CELL_SIZE },
     { x: (size - 4) * CELL_SIZE, z: (size - 4) * CELL_SIZE },
   ];
+  const ground = groundFor(walkable, size);
   return buildSimContext(
     {
       size,
@@ -77,6 +88,8 @@ function mazeContext(sizeKey: MapSizeKey): SimContext {
       field,
       walkable,
       isWater: new Uint8Array(size * size),
+      biome: ground.biome,
+      treeDensity: ground.density,
       spawns,
     },
     "d".repeat(64),
@@ -134,6 +147,7 @@ function scatteredContext(sizeKey: MapSizeKey): SimContext {
     { x: 3 * CELL_SIZE, z: 3 * CELL_SIZE },
     { x: (size - 4) * CELL_SIZE, z: (size - 4) * CELL_SIZE },
   ];
+  const ground = groundFor(walkable, size);
   return buildSimContext(
     {
       size,
@@ -142,10 +156,43 @@ function scatteredContext(sizeKey: MapSizeKey): SimContext {
       field,
       walkable,
       isWater: new Uint8Array(size * size),
+      biome: ground.biome,
+      treeDensity: ground.density,
       spawns,
     },
     "c".repeat(64),
   );
+}
+
+/**
+ * A plausible biome and tree density for a fixture that only states its walkability.
+ *
+ * Deliberately not filled flat. These fixtures MEASURE, and the two things the new fields are read
+ * for — deriving canonical trees, and testing zone validity — both cost in proportion to how much
+ * forest there is. A uniform grass field with no trees would report a canonical-tree derivation of
+ * nearly zero and call it the budget.
+ *
+ * Unwalkable stands for the lakes and outcrops these fixtures build, so it reads as water; the rest
+ * alternates broad forest bands with open ground, which is roughly the mix `terrain/budget.test.ts`
+ * measures on real maps (~17 % forest, ~6 % grass of a whole map, so a majority of the LAND).
+ */
+function groundFor(walkable: Uint8Array, size: number): { biome: Uint8Array; density: Uint8Array } {
+  const biome = new Uint8Array(size * size);
+  const density = new Uint8Array(size * size);
+  for (let j = 0; j < size; j++) {
+    // 24-cell bands, ~384 m — a forest at the scale hydrology actually produces one.
+    const wooded = Math.floor(j / 24) % 2 === 0;
+    for (let i = 0; i < size; i++) {
+      const k = j * size + i;
+      if (walkable[k] !== 1) {
+        biome[k] = Biome.Water;
+        continue;
+      }
+      biome[k] = wooded ? Biome.Forest : Biome.Grass;
+      density[k] = wooded ? 210 : 30;
+    }
+  }
+  return { biome, density };
 }
 
 interface PathMeasure {
@@ -169,6 +216,14 @@ interface Measured {
   visionMs: number;
   visibleCells: number;
   exploredRleBytes: number;
+  /** Cold derivation of one 512 m chunk's canonical trees. */
+  treeChunkMs: number;
+  /** One "is there a tree within reach" query, warm. The per-cell cost of a brush stroke. */
+  treeReachMs: number;
+  /** A whole zone's worth of those queries — what one `paintZone` really costs. */
+  zoneStrokeMs: number;
+  /** One rebuild of the derived cell-owner map. */
+  zoneMapMs: number;
 }
 
 /** A timed query between two world points. */
@@ -218,6 +273,11 @@ function measure(sizeKey: MapSizeKey): Measured {
   const retainedKiB =
     (ctx.field.data.byteLength +
       ctx.walkable.byteLength +
+      // The two fields zones added. Counted because they are RETAINED for the life of the match, and
+      // leaving them out of this number is how a per-match budget quietly stops being true — they are
+      // ~2 MB of the large map's total on their own.
+      ctx.biome.byteLength +
+      ctx.treeDensity.byteLength +
       grid.walkable.byteLength +
       grid.region.byteLength) /
     1024;
@@ -297,6 +357,48 @@ function measure(sizeKey: MapSizeKey): Measured {
 
   const snapshotBytes = JSON.stringify(toSnapshot(state)).length;
 
+  // Zones and trees. Measured because two claims in `zones/trees.ts` and `zones/overlap.ts` are about
+  // exactly these numbers — that bucketing trees by cell turns a ~15 ms stroke into a cheap one, and
+  // that a 4 MB owner-map rebuild is affordable once per stroke. An unmeasured claim in a comment is
+  // a guess with better handwriting.
+  const trees = createTreeIndex(ctx);
+  const centreCell = Math.floor(ctx.size / 2);
+  const chunkX = Math.floor((centreCell * CELL_SIZE) / (CHUNK_CELLS * CELL_SIZE));
+  const t5 = performance.now();
+  deriveChunk(ctx, trees, chunkX, chunkX);
+  const treeChunkMs = performance.now() - t5;
+
+  // Warm queries inside the chunk just derived, so this is the marginal per-cell cost rather than a
+  // first-touch derivation charged to one unlucky cell.
+  const REACH_QUERIES = 2000;
+  const base = chunkX * CHUNK_CELLS * CELL_SIZE;
+  const t6 = performance.now();
+  for (let k = 0; k < REACH_QUERIES; k++) {
+    treeWithin(ctx, trees, base + (k % 400) * CELL_SIZE, base + ((k / 400) | 0) * CELL_SIZE, 20);
+  }
+  const treeReachMs = (performance.now() - t6) / REACH_QUERIES;
+  // A full 250 m-radius zone is ~770 cells, and every one of them is asked the question.
+  const zoneStrokeMs = treeReachMs * 770;
+
+  // One owner-map rebuild, which is what a paint or an erase pays.
+  const zoneState: GameState = {
+    ...state,
+    zones: [
+      {
+        id: 1,
+        owner: 0,
+        settlementId: 1,
+        kind: ZoneKind.Deforestation,
+        cells: Array.from({ length: 770 }, (_, k) => centreCell * ctx.size + k),
+        count: 0,
+      },
+    ],
+  };
+  const MAPS = 20;
+  const t7 = performance.now();
+  for (let k = 0; k < MAPS; k++) buildZoneMap(ctx, zoneState.zones);
+  const zoneMapMs = (performance.now() - t7) / MAPS;
+
   return {
     contextMs,
     nodes: grid.size * grid.size,
@@ -310,6 +412,10 @@ function measure(sizeKey: MapSizeKey): Measured {
     visionMs,
     visibleCells,
     exploredRleBytes,
+    treeChunkMs,
+    treeReachMs,
+    zoneStrokeMs,
+    zoneMapMs,
   };
 }
 
@@ -335,6 +441,9 @@ describe("simulation budgets", () => {
           `snapshot ${m.snapshotBytes} B`,
           `\n         vision ${m.visionMs.toFixed(2)} ms/restamp → ${m.visibleCells} cells`,
           `explored RLE ${m.exploredRleBytes} B`,
+          `\n         trees ${m.treeChunkMs.toFixed(1)} ms/chunk, ${m.treeReachMs.toFixed(4)} ms/reach`,
+          `zone stroke ${m.zoneStrokeMs.toFixed(1)} ms`,
+          `zone map ${m.zoneMapMs.toFixed(2)} ms`,
         ].join(" | "),
       );
 
@@ -386,7 +495,16 @@ describe("simulation budgets", () => {
       });
 
       it("keeps retained memory within a per-match budget", () => {
-        // 50 concurrent large matches on one server is the shape to stay under.
+        // 50 concurrent large matches on one server is the shape to stay under, so 8 MiB each.
+        //
+        // WATCH THIS ONE. Zones added `biome` and `treeDensity` — one byte per vertex each, ~2 MiB
+        // together on the largest map — and that took the large figure from ~5.8 to ~7.9 MiB. There is
+        // now about 240 KiB of headroom, so the next full-raster field the simulation needs will not
+        // fit and the decision cannot be postponed past it.
+        //
+        // Two named ways out when that happens, neither requiring the budget to be raised:
+        // `grid.region` is 1 MiB and is derivable from `grid.walkable` by a flood fill, and the
+        // heightfield is the biggest single item at ~4 MiB.
         expect(m.retainedKiB).toBeLessThan(8 * 1024);
       });
 
@@ -407,6 +525,34 @@ describe("simulation budgets", () => {
         // coverage is incomplete, which is what the perimeter-ray version got wrong: it revealed
         // 141 cells and produced a speckled fog.
         expect(m.visibleCells).toBeGreaterThan(1500);
+      });
+
+      it("derives a chunk's canonical trees inside one tick", () => {
+        // Paid once per chunk for the whole match, but paid INSIDE a tick — the first zone brushed
+        // near a chunk derives it — so it has to fit in one. A settlement spans about four chunks.
+        expect(m.treeChunkMs).toBeLessThan(50);
+      });
+
+      it("answers a tree-in-reach query cheaply enough to ask it per cell", () => {
+        // The number the cell buckets exist for. A stroke asks this once per cell it covers, and a
+        // full zone is ~770 cells, so anything above a few microseconds per query puts a brush
+        // stroke into tick-blowing territory. Scanning a chunk's ~1 500 trees per query — the
+        // obvious implementation — would be about a hundred times this.
+        expect(m.treeReachMs).toBeLessThan(0.05);
+      });
+
+      it("validates a whole brush stroke well inside one tick", () => {
+        // A tick is 50 ms and a stroke arrives with up to fifteen other commands. This is the
+        // aggregate the per-cell number implies, stated separately because it is the figure that
+        // actually has to fit.
+        expect(m.zoneStrokeMs).toBeLessThan(20);
+      });
+
+      it("rebuilds the zone-owner map cheaply enough to do it per stroke", () => {
+        // A `size²` Int32Array clear — 4 MB on the largest map. Once per paint or erase, so roughly
+        // once a second while a player is actively brushing and never otherwise. If this ever grows,
+        // the fix named in `zones/overlap.ts` is an incremental write plus a revision counter.
+        expect(m.zoneMapMs).toBeLessThan(20);
       });
 
       it("keeps the explored set cheap to persist", () => {

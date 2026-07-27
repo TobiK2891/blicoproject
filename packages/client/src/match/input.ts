@@ -1,12 +1,13 @@
 import type { PerspectiveCamera } from "three";
 import type { MapControls } from "three/addons/controls/MapControls.js";
-import { sampleHeight, type Heightfield, type Unit } from "@blico/shared";
+import { radiusOf, sampleHeight, SETTLER_RADIUS, type Unit } from "@blico/shared";
 import type { CameraDrive } from "../render/core/cameraDrive";
 import { screenToGround } from "../render/core/coords";
 import { pickAtScreen, pickInRect, type PickTarget } from "../render/core/pick";
-import { SETTLER_VISUAL_HEIGHT } from "../render/units/unitLayer";
+import { CHARACTER_HEIGHT_M } from "../render/units/catalogue";
 import type { MatchView } from "../render/MatchView";
 import type { MatchDriver } from "./driver";
+import type { Placement } from "./placement";
 import {
   CLICK_TOL_PX,
   MARQUEE_MIN_PX,
@@ -41,14 +42,25 @@ export interface MatchInputOpts {
   match: MatchDriver;
   view: MatchView;
   selection: Selection;
-  field: Heightfield;
   /** The slot this client controls. */
   localSlot: number;
   /** Called whenever the selection or what it is doing may have changed. */
   onSelectionChange: () => void;
   /** Current marquee rectangle, or null. Drives the DOM overlay. */
   onMarquee: (rect: Rect | null) => void;
+  /** Build mode. While a kind is armed, LEFT places instead of selecting. */
+  placement: Placement;
+  /** A building was clicked, or the selection was cleared. */
+  onBuildingPicked: (id: number | null) => void;
 }
+
+/**
+ * Metres above the ground to aim a building's pick point.
+ *
+ * Mid-height for the smallest class, so a click on a hut's wall lands on it. Buildings are 4–12 m and
+ * the projected circle does most of the work, so one value covers every kind.
+ */
+const BUILDING_AIM_LIFT = 2;
 
 /** True when a text field has focus, so WASD types instead of driving the camera. */
 function typing(): boolean {
@@ -63,9 +75,34 @@ function typing(): boolean {
  * `onCleanup`, or a route change leaves handlers driving a disposed scene.
  */
 export function attachMatchInput(opts: MatchInputOpts): () => void {
-  const { dom, camera, controls, drive, match, view, selection, field, localSlot } = opts;
+  const { dom, camera, controls, drive, match, view, selection, localSlot } = opts;
+  /**
+   * The heights the terrain is DRAWN from, read fresh every time.
+   *
+   * Not captured once: levelling a build pad replaces the heightfield object, so a reference taken at
+   * attach time would go stale the moment the first settlement was founded — and every raycast after
+   * that would test the bake instead of the ground on screen.
+   */
+  const field = () => view.terrain.field;
+  const placement = opts.placement;
 
   const ownUnits = (): Unit[] => match.state.units.filter((u) => u.owner === localSlot);
+
+  /**
+   * Buildings as pick targets, by their own radius.
+   *
+   * A separate pass from units rather than one merged list, because the two id spaces are separate
+   * and a merged list would need tagging. Units win a tie: a party standing in front of its own Camp
+   * is what the player means to click, and it is the thing that can be ordered.
+   */
+  const buildingTargets = (): PickTarget[] =>
+    match.state.buildings.map((building) => ({
+      id: building.id,
+      x: building.x,
+      y: view.groundHeight(building.x, building.z) + BUILDING_AIM_LIFT,
+      z: building.z,
+      radius: radiusOf(building.kind),
+    }));
 
   /**
    * Pick targets from the RENDERED positions, so a click agrees with the picture rather
@@ -78,17 +115,23 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
       const at = view.unitPositions.get(unit.id);
       const x = at?.x ?? unit.x;
       const z = at?.z ?? unit.z;
-      const y = at?.y ?? sampleHeight(field, x, z);
+      const y = at?.y ?? sampleHeight(field(), x, z);
       // Aim at mid-body, not at the feet: a unit on a slope has its feet partly buried and
-      // clicking its silhouette has to work.
-      out.push({ id: unit.id, x, y: y + SETTLER_VISUAL_HEIGHT * 0.5, z });
+      // clicking its silhouette has to work. At true metric scale that is 0.8 m rather than the
+      // 3.5 m the old oversized placeholder needed.
+      //
+      // `radius` is what makes the party clickable at all. A settler party is fifteen figures
+      // spread across its footprint, so zoomed in it covers well over a hundred screen pixels;
+      // without this the only clickable part was the middle of the crowd and clicking a settler
+      // at its edge selected nothing.
+      out.push({ id: unit.id, x, y: y + CHARACTER_HEIGHT_M * 0.5, z, radius: SETTLER_RADIUS });
     }
     return out;
   };
 
   const issueMove = (clientX: number, clientY: number, queue: boolean) => {
     if (selection.size === 0) return;
-    const ground = screenToGround(clientX, clientY, dom, camera, field);
+    const ground = screenToGround(clientX, clientY, dom, camera, field());
     if (!ground) return;
     // No client-side reachability pre-check here. It would be O(1) via `pathGrid.region`,
     // but running it on ground the player has not explored would leak knowledge they do not
@@ -137,8 +180,21 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
         e.preventDefault();
         return;
       }
+      // Q and E turn the armed building. Handled before anything else, because while placing they
+      // must not fall through to whatever else those keys might do later.
+      if (placement.active && (e.code === "KeyQ" || e.code === "KeyE")) {
+        placement.turn(e.code === "KeyE" ? 1 : -1);
+        return;
+      }
       if (e.code === "Escape") {
+        // Escape backs out of build mode first, and only clears the selection once there is no
+        // building armed — one key, most-specific-thing-first.
+        if (placement.active) {
+          placement.cancel();
+          return;
+        }
         selection.clear();
+        opts.onBuildingPicked(null);
         opts.onSelectionChange();
         return;
       }
@@ -181,6 +237,7 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
   const onPointerMove = (e: PointerEvent) => {
     const rect = dom.getBoundingClientRect();
     drive.setPointer(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height, true);
+    if (placement.active) placement.aim(e.clientX, e.clientY);
     if (dragFrom && dragButton === 0) {
       const box = rectFrom(dragFrom.x, dragFrom.y, e.clientX, e.clientY);
       opts.onMarquee(rectSpan(box) >= MARQUEE_MIN_PX ? box : null);
@@ -198,6 +255,23 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
     if (!from) return;
 
     const travelled = Math.max(Math.abs(e.clientX - from.x), Math.abs(e.clientY - from.y));
+
+    // Build mode owns both buttons: LEFT puts the building down, RIGHT disarms. Disarming on RIGHT is
+    // the RTS convention and it matters here — without it the only way out would be Escape, and a
+    // player who armed a kind by accident would issue a move order trying to get rid of it.
+    if (placement.active) {
+      if (button === 2) placement.cancel();
+      else if (travelled <= CLICK_TOL_PX) {
+        // Aim at the CLICK, not at wherever the last `pointermove` left the ghost. Two reasons, and
+        // the second is the one that matters: a building belongs where the player clicked, and a
+        // click that never had a preceding move over the canvas — arming from the menu and clicking
+        // straight through, a touch tap, a pointer that entered over a HUD panel — would otherwise
+        // have no aim point at all and silently do nothing.
+        placement.aim(e.clientX, e.clientY);
+        placement.place();
+      }
+      return;
+    }
 
     if (button === 2) {
       // A right-DRAG is still an order: RIGHT is not bound to panning, so there is no
@@ -219,13 +293,29 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
     }
 
     if (travelled > CLICK_TOL_PX) return;
-    const picked = pickAtScreen(e.clientX, e.clientY, dom, camera, pickTargets(), field);
+    const picked = pickAtScreen(e.clientX, e.clientY, dom, camera, pickTargets(), field());
     const owned = picked !== null && ownUnits().some((u) => u.id === picked);
     if (picked !== null && owned) {
       if (e.shiftKey) selection.toggle([picked]);
       else selection.set([picked]);
-    } else if (!e.shiftKey) {
+      // A unit and a building are different selections, and only one can be shown.
+      opts.onBuildingPicked(null);
+      opts.onSelectionChange();
+      return;
+    }
+
+    // No unit there. A building, then — checked second so a party in front of its own Camp is the
+    // thing that gets selected, since it is the thing that can be ordered.
+    const building = pickAtScreen(e.clientX, e.clientY, dom, camera, buildingTargets(), field());
+    if (building !== null) {
       selection.clear();
+      opts.onBuildingPicked(building);
+      opts.onSelectionChange();
+      return;
+    }
+    if (!e.shiftKey) {
+      selection.clear();
+      opts.onBuildingPicked(null);
     }
     opts.onSelectionChange();
   };

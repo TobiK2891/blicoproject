@@ -18,6 +18,7 @@ import type { Command } from "../commands/types";
 import { syncTerrain, type SimRuntime } from "../runtime";
 import { Phase, UnitKind, type GameConfig, type GameState } from "../types";
 import { advanceAlongPath, separateUnits } from "./movement";
+import { advanceConstruction } from "./construction";
 import { stampVision } from "../fog";
 
 /**
@@ -28,7 +29,14 @@ import { stampVision } from "../fog";
 export type SimEvent =
   | { type: "commandRejected"; tick: number; owner: number; reason: string }
   | { type: "orderIncomplete"; tick: number; owner: number; unitIds: readonly number[] }
-  | { type: "settlementFounded"; tick: number; owner: number; x: number; z: number };
+  | { type: "settlementFounded"; tick: number; owner: number; x: number; z: number }
+  | {
+      type: "buildingFinished";
+      tick: number;
+      owner: number;
+      buildingId: number;
+      kind: number;
+    };
 
 export function step(
   state: GameState,
@@ -53,6 +61,9 @@ export function step(
     players: state.players.slice(),
     units: state.units.slice(),
   };
+  // `buildings` and `families` are NOT cloned here. Both passes below clone lazily on their first
+  // real write, which matters because most ticks change neither — a settlement with nothing under
+  // construction should allocate nothing at all.
 
   const budget: TickBudget = {
     expansions: PATH_EXPANSIONS_PER_TICK,
@@ -102,11 +113,15 @@ export function step(
   // resume issued this tick lets the world move in the same tick.
   if (next.pause) return next;
 
-  // Movement, then separation, then vision. Vision must come LAST: the position that gets
-  // stamped has to be the position that gets checksummed, or `explored` and `x`/`z` disagree by
-  // one tick and every desync investigation starts a tick behind the actual divergence.
+  // Movement, then separation, then construction, then vision. Vision must come LAST: the position
+  // that gets stamped has to be the position that gets checksummed, or `explored` and `x`/`z`
+  // disagree by one tick and every desync investigation starts a tick behind the actual divergence.
+  //
+  // Construction goes before it because a finished building is a vision source, so it should be
+  // seeing from the tick it stands rather than from the one after.
   advanceAlongPath(next, config);
   separateUnits(next, config);
+  advanceConstruction(next, config.tickRate, events);
   stampVision(next, runtime, config);
 
   return next;
