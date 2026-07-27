@@ -79,6 +79,23 @@ export type Command =
     }
   /** Unpaint cells. Removes from whichever of the player's zones holds them; empties are deleted. */
   | { type: "eraseZone"; owner: number; settlementId: number; rects: ZoneRect[] }
+  /**
+   * Put a family to work, or take it off work with `job: 0`.
+   *
+   * `zoneId` names the ground for the jobs that need ground; `targetId` names the store to empty for a
+   * Transporter. Exactly one of the two is read, decided by the job — a single polymorphic field would
+   * be smaller and would make every read ambiguous.
+   */
+  | {
+      type: "setJob";
+      owner: number;
+      familyId: number;
+      job: number;
+      zoneId: number;
+      targetId: number;
+    }
+  /** Move a family into different living quarters. */
+  | { type: "relocateFamily"; owner: number; familyId: number; homeId: number }
   | { type: "pauseMatch"; owner: number }
   | { type: "resumeMatch"; owner: number }
   | { type: "setControl"; owner: typeof SYSTEM_SLOT; slot: number; control: 0 | 1 };
@@ -135,7 +152,13 @@ export type RejectReason =
   /** Nothing in the stroke could be painted: wrong ground, out of range, or already zoned. */
   | "no-zonable-cells"
   | "zone-full"
-  | "too-many-zones";
+  | "too-many-zones"
+  | "no-such-family"
+  | "unknown-job"
+  | "family-is-building"
+  | "no-such-zone"
+  | "wrong-zone-kind"
+  | "no-housing";
 
 /**
  * A validated command plus everything expensive that validation already worked out.
@@ -180,5 +203,17 @@ export type Plan =
        */
       zoneCells?: number[];
       zoneIndex?: number;
+      /**
+       * For `setJob` and `relocateFamily`: which family, and everything the assignment worked out.
+       *
+       * `travelTicks` in particular came from the one path query this whole phase adds, run here
+       * because "can this job be done" and "how far is the walk" are answered by the same search.
+       */
+      assignment?: {
+        familyIndex: number;
+        workCell?: number;
+        targetId?: number;
+        travelTicks?: number;
+      };
     }
   | { ok: false; reason: RejectReason; command: Command };

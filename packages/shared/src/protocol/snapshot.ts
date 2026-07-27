@@ -38,6 +38,11 @@ const BUILDING_KIND_COUNT = 10;
 /** Highest zone kind the wire admits, for the same reason and checked by the same test. */
 const ZONE_KIND_MAX = 5;
 
+/** Highest job, work phase and stall reason the wire admits. Same rule, same test. */
+const JOB_MAX = 10;
+const WORK_PHASE_MAX = 4;
+const STALL_MAX = 6;
+
 /** Largest raster the bake format allows, so run indices are bounded by the map. */
 const MAX_SIZE = 1025;
 const MAX_CELLS = MAX_SIZE * MAX_SIZE;
@@ -126,6 +131,24 @@ const SnapshotFamilySchema = z.tuple([
   z.number().int().nonnegative().max(8),
   /** phaseTicks */
   z.number().int().nonnegative().max(MAX_TIMER_TICKS),
+  /** job */
+  z.number().int().nonnegative().max(JOB_MAX),
+  /** zoneId */
+  Id,
+  /** targetId */
+  Id,
+  /** carrying — a good id, or -1 for empty-handed. NOT nonnegative: `Good.Wood` is 0. */
+  z.number().int().min(-1).max(GOOD_SLOTS),
+  /** workCell */
+  z.number().int().nonnegative().max(MAX_CELLS),
+  /** travelTicks */
+  z.number().int().nonnegative().max(MAX_TIMER_TICKS),
+  /** workPhase */
+  z.number().int().nonnegative().max(WORK_PHASE_MAX),
+  /** workTicks */
+  z.number().int().nonnegative().max(MAX_TIMER_TICKS),
+  /** stall */
+  z.number().int().nonnegative().max(STALL_MAX),
 ]);
 
 /**

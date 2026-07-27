@@ -25,6 +25,7 @@ import { Good, JobKind, emptyStock, type GoodId } from "../econ/goods";
 import { giveGood, takeWood } from "../econ/stock";
 import { CARRIED_FOOD, CARRIED_WOOD, FAMILIES_PER_PARTY, HAUL_PER_TRIP } from "../config";
 import { BuildPhase, type Building, type Family, type GameState } from "../types";
+import { CARRYING_NONE, Stall, WorkPhase } from "../jobs/types";
 import type { Command, Plan } from "./types";
 
 /** A finished building of `kind`, standing and empty. */
@@ -94,6 +95,17 @@ export function applyFoundSettlement(
       siteId: 0,
       phase: BuildPhase.Idle,
       phaseTicks: 0,
+      // Unemployed. The party arrives with supplies but no instructions, which is what makes the
+      // opening a decision rather than a cutscene.
+      job: JobKind.None,
+      zoneId: 0,
+      targetId: 0,
+      carrying: CARRYING_NONE,
+      workCell: 0,
+      travelTicks: 1,
+      workPhase: WorkPhase.Idle,
+      workTicks: 0,
+      stall: Stall.None,
     });
   }
   state.families = [...state.families, ...families];

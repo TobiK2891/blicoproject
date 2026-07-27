@@ -38,7 +38,7 @@ import {
 } from "./config";
 import { BuildingKind, COST_WOOD } from "./econ/buildings";
 import { ZoneKind } from "./zones/types";
-import { Good } from "./econ/goods";
+import { Good, JobKind } from "./econ/goods";
 import { buildSimContext, contextFingerprint, type SimContext, type SimTerrain } from "./context";
 import { runtimeFor } from "./runtime";
 import { fromSnapshot, SNAPSHOT_KEYS, toSnapshot } from "./snapshot";
@@ -84,6 +84,21 @@ function fixtureMask(): Uint8Array {
   return mask;
 }
 
+/**
+ * A wood immediately east of where the settlement lands, and nowhere else.
+ *
+ * Bounded rather than global on purpose. The script brushes a deforestation zone inside this band and a
+ * foraging zone OUTSIDE it, so the digest covers a job that works and a stroke that is refused for want
+ * of trees — and a fixture with trees everywhere could not express the second.
+ */
+function fixtureTrees(): Uint8Array {
+  const density = new Uint8Array(SIZE * SIZE);
+  for (let j = 46; j <= 54; j++) {
+    for (let i = 53; i <= 60; i++) density[j * SIZE + i] = 255;
+  }
+  return density;
+}
+
 /** A ramp rising eastward, so elevation is non-trivial without affecting walkability. */
 function fixtureField() {
   const field = createHeightfield(SIZE, CELL_SIZE);
@@ -104,11 +119,9 @@ function fixtureContext(): SimContext {
     // nothing needs to path through, and the lake block is impassable ground. Pads are the only
     // feature that distinguishes the two, and the pad tests build their own water.
     isWater: new Uint8Array(SIZE * SIZE),
-    // Fertile grass throughout and no trees anywhere. The golden run is about whether two peers
-    // agree, not about what the ground is, so the ground says the least it can while still being
-    // something a zone could legally be brushed onto.
+    // Fertile grass throughout, with a wood east of the settlement.
     biome: new Uint8Array(SIZE * SIZE).fill(Biome.Grass),
-    treeDensity: new Uint8Array(SIZE * SIZE),
+    treeDensity: fixtureTrees(),
     spawns: [
       { x: 8 * CELL_SIZE, z: 40 * CELL_SIZE },
       { x: 56 * CELL_SIZE, z: 40 * CELL_SIZE },
@@ -249,15 +262,14 @@ function script(): Map<number, Command[]> {
       kind: ZoneKind.Deforestation,
       rects: [{ i: 56, j: 48, w: 2, h: 4 }],
     }),
-    // Refused: a foraging zone needs a canonical tree within reach, and this fixture has zero tree
-    // density. That exercises the tree derivation in the digest by way of its negative answer —
-    // cheaply, because the chunk derives to an empty set.
+    // Refused: a foraging zone needs a canonical tree within reach, and this is WEST of the wood the
+    // fixture plants. Exercises the tree derivation by way of its negative answer.
     at(1908, {
       type: "paintZone",
       owner: 1,
       settlementId: 1,
       kind: ZoneKind.Foraging,
-      rects: [{ i: 52, j: 48, w: 2, h: 2 }],
+      rects: [{ i: 44, j: 48, w: 2, h: 2 }],
     }),
     // Unpaint the westmost column, so the run covers a zone SHRINKING as well as growing.
     at(1915, {
@@ -265,6 +277,19 @@ function script(): Map<number, Command[]> {
       owner: 1,
       settlementId: 1,
       rects: [{ i: 52, j: 48, w: 1, h: 4 }],
+    }),
+    // A lumberjack on that zone. Family 5, not 1: the hut placed at tick 1810 occupied the first idle
+    // family for its whole build, and a family at a site cannot take a job.
+    //
+    // This is what puts a whole work cycle into the digest — one path query at assignment, then walk,
+    // fell, walk, deliver — and it is the only place the felling counter moves.
+    at(1920, {
+      type: "setJob",
+      owner: 1,
+      familyId: 5,
+      job: JobKind.Lumberjack,
+      zoneId: 1,
+      targetId: 0,
     }),
   ]);
 }
@@ -372,8 +397,6 @@ describe("the golden run", () => {
     }
     expect(hut.built, "the hut should have finished well before the run ended").toBe(1);
     expect(hut.owed).toBe(0);
-    // Its three logs came out of the Camp when the site was placed, not when they arrived.
-    expect(camp.stock[Good.Wood]).toBe(CARRIED_WOOD - COST_WOOD[BuildingKind.Hut]);
     // And every family is free again once the building is up.
     for (const family of state.families) expect(family.siteId).toBe(0);
     // The second placement on the same spot was refused on the circles alone.
@@ -404,10 +427,31 @@ describe("the golden run", () => {
     const cellAt = (i: number, j: number) => j * ctxSize(state) + i;
     expect(zone.cells).not.toContain(cellAt(52, 48));
     expect(zone.cells).toContain(cellAt(57, 51));
-    // The foraging stroke was refused: no tree density anywhere in this fixture.
+    // The foraging stroke was refused: west of the wood, so no tree in reach.
     expect(
       events.some((e) => e.type === "commandRejected" && e.reason === "no-zonable-cells"),
     ).toBe(true);
+
+    // And a lumberjack really worked: trees came down and wood arrived. Asserted for the same reason
+    // as everything else here — a digest over a job that stalled immediately would be perfectly stable.
+    const jack = state.families.find((f) => f.job === JobKind.Lumberjack);
+    if (!jack || jack.stall !== 0) {
+      const stalls = state.families.map((f) => `${f.id}:job${f.job}/stall${f.stall}`).join(", ");
+      throw new Error(`no lumberjack working. families: ${stalls}`);
+    }
+    expect(zone.count, "at least one tree felled").toBeGreaterThan(0);
+    expect(events.filter((e) => e.type === "treeFelled").length).toBe(zone.count);
+    // Wood is conserved, which is a stronger statement than any particular total and is the one worth
+    // asserting. Every log the settlement has is either in a store or on somebody's shoulder:
+    //
+    //   what it started with − what the hut cost + what was felled = what is stored + what is carried
+    //
+    // The hut's three logs came OUT when the site was placed rather than when they arrived, which is the
+    // P1 invariant this line has always guarded. The carried term is why an equality on the Camp's stock
+    // alone would be wrong: at tick 4 800 the lumberjack is mid-cycle with a log in hand.
+    const stored = state.buildings.reduce((sum, b) => sum + b.stock[Good.Wood]!, 0);
+    const carried = state.families.filter((f) => f.carrying === Good.Wood).length;
+    expect(stored + carried).toBe(CARRIED_WOOD - COST_WOOD[BuildingKind.Hut] + zone.count);
   });
 });
 
@@ -433,7 +477,7 @@ function ctxSize(state: GameState): number {
  * failed first and this constant was changed second, which is the order that makes it a check
  * rather than a formality.
  */
-const GOLDEN_CHECKSUM = "ac2679b2";
+const GOLDEN_CHECKSUM = "cd39274c";
 
 describe("pause rules", () => {
   const ctx = fixtureContext();

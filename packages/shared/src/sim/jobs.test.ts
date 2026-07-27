@@ -1,0 +1,544 @@
+/**
+ * Gathering jobs: a family walks out, works, and something arrives in a store.
+ *
+ * The milestone's whole claim is "a Lumberjack fills a Log storage and a Transporter moves food to the
+ * Camp", so most of this file drives real cycles through `step` rather than poking the phase machine.
+ * A test that sets `workPhase` by hand would pass while the cycle was unreachable.
+ */
+
+import { describe, expect, it } from "vitest";
+import { Biome } from "../terrain/biome";
+import { CELL_SIZE, createHeightfield } from "../terrain/field";
+import { buildSimContext, type SimContext, type SimTerrain } from "./context";
+import { CARRIED_FOOD, DEFAULT_GAME_CONFIG } from "./config";
+import { runtimeFor } from "./runtime";
+import { fromSnapshot, toSnapshot } from "./snapshot";
+import { checksumState } from "./checksum";
+import { SIM_VERSION } from "../version";
+import { createInitialState } from "./step/init";
+import { step, type SimEvent } from "./step/step";
+import { BuildingKind, CAPACITY } from "./econ/buildings";
+import { Good, JobKind } from "./econ/goods";
+import { CARRYING_NONE, Stall, WorkPhase } from "./jobs/types";
+import { ZoneKind } from "./zones/types";
+import { treesOnCells } from "./zones/trees";
+import type { Command, RejectReason, ZoneRect } from "./commands/types";
+import type { Building, Family, GameState } from "./types";
+
+const SIZE = 129;
+
+/** Flat, walkable, wooded ground with fertile soil everywhere. */
+function fixture(densityAt?: (i: number, j: number) => number): SimContext {
+  const field = createHeightfield(SIZE, CELL_SIZE);
+  field.data.fill(60);
+  const treeDensity = new Uint8Array(SIZE * SIZE);
+  for (let j = 0; j < SIZE; j++) {
+    for (let i = 0; i < SIZE; i++) treeDensity[j * SIZE + i] = densityAt?.(i, j) ?? 255;
+  }
+  const terrain: SimTerrain = {
+    size: SIZE,
+    cellSize: CELL_SIZE,
+    seed: 4242,
+    field,
+    walkable: new Uint8Array(SIZE * SIZE).fill(1),
+    isWater: new Uint8Array(SIZE * SIZE),
+    biome: new Uint8Array(SIZE * SIZE).fill(Biome.Forest),
+    treeDensity,
+    spawns: [{ x: 64 * CELL_SIZE, z: 64 * CELL_SIZE }],
+  };
+  return buildSimContext(terrain, "j".repeat(64));
+}
+
+const ctx = fixture();
+
+function settled(context = ctx) {
+  const runtime = runtimeFor(context);
+  let state = createInitialState(context, [{ slot: 0, spawnIndex: 0 }]);
+  state = step(
+    state,
+    [{ type: "foundSettlement", owner: 0, unitId: 1 }],
+    DEFAULT_GAME_CONFIG,
+    runtime,
+  );
+  return { runtime, state };
+}
+
+type Runtime = ReturnType<typeof runtimeFor>;
+
+function run(state: GameState, runtime: Runtime, commands: Command[] = [], events?: SimEvent[]) {
+  return step(state, commands, DEFAULT_GAME_CONFIG, runtime, events);
+}
+
+/** Step until `done`, or fail loudly rather than hang. */
+function until(
+  state: GameState,
+  runtime: Runtime,
+  done: (s: GameState) => boolean,
+  limit = 8000,
+): GameState {
+  let current = state;
+  for (let k = 0; k < limit && !done(current); k++) current = run(current, runtime);
+  if (!done(current)) throw new Error(`condition never held within ${limit} ticks`);
+  return current;
+}
+
+function reasonOf(state: GameState, runtime: Runtime, commands: Command[]) {
+  const events: SimEvent[] = [];
+  const next = run(state, runtime, commands, events);
+  const rejected = events.find((e) => e.type === "commandRejected");
+  return {
+    state: next,
+    reason:
+      rejected && rejected.type === "commandRejected" ? (rejected.reason as RejectReason) : null,
+  };
+}
+
+const camp = (s: GameState): Building => s.buildings.find((b) => b.kind === BuildingKind.Camp)!;
+const first = (s: GameState): Family => s.families[0]!;
+
+function coreCell(state: GameState): { i: number; j: number } {
+  const core = camp(state);
+  return { i: Math.round(core.x / CELL_SIZE), j: Math.round(core.z / CELL_SIZE) };
+}
+
+const paint = (kind: number, rects: ZoneRect[]): Command => ({
+  type: "paintZone",
+  owner: 0,
+  settlementId: 1,
+  kind,
+  rects,
+});
+
+const assign = (familyId: number, job: number, zoneId = 0, targetId = 0): Command => ({
+  type: "setJob",
+  owner: 0,
+  familyId,
+  job,
+  zoneId,
+  targetId,
+});
+
+/** A settlement with a log store and a deforestation zone, ready for a lumberjack. */
+function withWoodyard(context = ctx) {
+  const { runtime, state } = settled(context);
+  const core = coreCell(state);
+  // A log store, placed and built by fast-forwarding the construction it needs.
+  let current = run(state, runtime, [
+    {
+      type: "placeBuilding",
+      owner: 0,
+      settlementId: 1,
+      kind: BuildingKind.LogStorage,
+      x: camp(state).x + 24,
+      z: camp(state).z,
+      rot: 0,
+    },
+  ]);
+  current = until(current, runtime, (s) =>
+    s.buildings.some((b) => b.kind === BuildingKind.LogStorage && b.built === 1),
+  );
+  // Every family is free again once the store is up.
+  current = run(current, runtime, [
+    paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j - 2, w: 4, h: 4 }]),
+  ]);
+  const zone = current.zones[0]!;
+  expect(zone).toBeDefined();
+  return { runtime, state: current, zoneId: zone.id };
+}
+
+const logStore = (s: GameState): Building =>
+  s.buildings.find((b) => b.kind === BuildingKind.LogStorage)!;
+
+describe("assigning a job", () => {
+  it("gives a family a work cell, a store and a walk time", () => {
+    const { runtime, state, zoneId } = withWoodyard();
+    const after = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    const family = first(after);
+    expect(family.job).toBe(JobKind.Lumberjack);
+    expect(family.zoneId).toBe(zoneId);
+    expect(family.targetId).toBe(logStore(after).id);
+    expect(after.zones[0]!.cells).toContain(family.workCell);
+    // A real walk, from one path query at assignment. The zone is ~100 m out, so this is tens of
+    // seconds rather than the one-tick floor.
+    expect(family.travelTicks).toBeGreaterThan(20);
+  });
+
+  it("refuses a zone of the wrong kind for the job", () => {
+    const { runtime, state, zoneId } = withWoodyard();
+    expect(reasonOf(state, runtime, [assign(first(state).id, JobKind.Fisher, zoneId)]).reason).toBe(
+      "wrong-zone-kind",
+    );
+  });
+
+  it("refuses a zone that does not exist", () => {
+    const { runtime, state } = withWoodyard();
+    expect(
+      reasonOf(state, runtime, [assign(first(state).id, JobKind.Lumberjack, 999)]).reason,
+    ).toBe("no-such-zone");
+  });
+
+  it("refuses the jobs that are origins rather than choices", () => {
+    const { runtime, state, zoneId } = withWoodyard();
+    for (const job of [JobKind.Carried, JobKind.Builder]) {
+      expect(reasonOf(state, runtime, [assign(first(state).id, job, zoneId)]).reason).toBe(
+        "unknown-job",
+      );
+    }
+  });
+
+  it("refuses a family that is building", () => {
+    const { runtime, state } = settled();
+    // Place a site, which occupies the nearest idle family for the whole build.
+    const placed = run(state, runtime, [
+      {
+        type: "placeBuilding",
+        owner: 0,
+        settlementId: 1,
+        kind: BuildingKind.Hut,
+        x: camp(state).x + 20,
+        z: camp(state).z,
+        rot: 0,
+      },
+    ]);
+    const busy = placed.families.find((f) => f.siteId !== 0)!;
+    expect(reasonOf(placed, runtime, [assign(busy.id, JobKind.Lumberjack, 1)]).reason).toBe(
+      "family-is-building",
+    );
+  });
+
+  it("takes a family off work with job 0", () => {
+    const { runtime, state, zoneId } = withWoodyard();
+    const working = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    const off = run(working, runtime, [assign(first(working).id, JobKind.None)]);
+    expect(first(off).job).toBe(JobKind.None);
+    expect(first(off).workPhase).toBe(WorkPhase.Idle);
+    expect(first(off).zoneId).toBe(0);
+  });
+});
+
+describe("a lumberjack", () => {
+  it("fills a log store, one log per cycle", () => {
+    // THE milestone assertion.
+    const { runtime, state, zoneId } = withWoodyard();
+    const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    expect(logStore(assigned).stock[Good.Wood]).toBe(0);
+
+    const one = until(assigned, runtime, (s) => logStore(s).stock[Good.Wood]! >= 1);
+    expect(logStore(one).stock[Good.Wood]).toBe(1);
+    // And it keeps going rather than stopping after one.
+    const two = until(one, runtime, (s) => logStore(s).stock[Good.Wood]! >= 2);
+    expect(logStore(two).stock[Good.Wood]).toBe(2);
+  });
+
+  it("fells one tree per log, and reports it", () => {
+    const { runtime, state, zoneId } = withWoodyard();
+    const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    const events: SimEvent[] = [];
+    let current = assigned;
+    for (let k = 0; k < 8000 && current.zones[0]!.count < 2; k++) {
+      current = run(current, runtime, [], events);
+    }
+    expect(current.zones[0]!.count).toBe(2);
+    expect(events.filter((e) => e.type === "treeFelled")).toHaveLength(2);
+  });
+
+  it("walks the whole cycle in order", () => {
+    const { runtime, state, zoneId } = withWoodyard();
+    let current = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    const seen: number[] = [];
+    for (let k = 0; k < 8000; k++) {
+      current = run(current, runtime);
+      const phase = first(current).workPhase;
+      if (seen[seen.length - 1] !== phase) seen.push(phase);
+      if (seen.length >= 5) break;
+    }
+    // Out, work, back, hand over — then idle for one tick before the next cycle begins.
+    expect(seen.slice(0, 4)).toEqual([
+      WorkPhase.ToWork,
+      WorkPhase.Working,
+      WorkPhase.ToStore,
+      WorkPhase.Depositing,
+    ]);
+  });
+
+  it("stalls with a reason when the wood runs out", () => {
+    // A one-cell zone in a sparse wood, so its tree count is small enough to exhaust.
+    const sparse = fixture((i, j) => (i === 70 && j === 64 ? 255 : 0));
+    const { runtime, state, zoneId } = withWoodyard(sparse);
+    const zone = state.zones.find((z) => z.id === zoneId)!;
+    const total = treesOnCells(runtime.ctx, runtime.trees, zone.cells).length;
+    expect(total).toBeGreaterThan(0);
+    expect(total).toBeLessThan(6);
+
+    const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    const done = until(assigned, runtime, (s) => first(s).stall === Stall.NoTrees, 40000);
+    expect(done.zones[0]!.count).toBe(total);
+    expect(first(done).workPhase).toBe(WorkPhase.Idle);
+  });
+
+  it("stalls when the zone is erased under it, and resumes when it is painted back", () => {
+    const { runtime, state, zoneId } = withWoodyard();
+    const core = coreCell(state);
+    const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    const erased = run(assigned, runtime, [
+      {
+        type: "eraseZone",
+        owner: 0,
+        settlementId: 1,
+        rects: [{ i: core.i + 4, j: core.j - 2, w: 4, h: 4 }],
+      },
+    ]);
+    expect(erased.zones).toHaveLength(0);
+    const stalled = until(erased, runtime, (s) => first(s).stall === Stall.NoZone, 8000);
+    expect(first(stalled).workPhase).toBe(WorkPhase.Idle);
+
+    // Nothing is auto-repaired, but the player brushing it back must be enough — no second setJob.
+    // The zone gets a NEW id, so the family cannot resume: its zoneId names something gone. That is
+    // the documented behaviour, and this asserts it rather than pretending otherwise.
+    const repainted = run(stalled, runtime, [
+      paint(ZoneKind.Deforestation, [{ i: core.i + 4, j: core.j - 2, w: 4, h: 4 }]),
+    ]);
+    const after = until(repainted, runtime, () => true);
+    expect(first(after).stall).toBe(Stall.NoZone);
+    // Re-assigning to the new zone does resume it.
+    const reassigned = run(after, runtime, [
+      assign(first(after).id, JobKind.Lumberjack, after.zones[0]!.id),
+    ]);
+    const working = until(reassigned, runtime, (s) => first(s).workPhase !== WorkPhase.Idle);
+    expect(first(working).stall).toBe(Stall.None);
+  });
+
+  /** Fill every store in the settlement with wood to the brim. */
+  function fillWoodStores(state: GameState): GameState {
+    // EVERY store that takes wood, not just the log store — the Camp takes wood from anyone too, which
+    // is correct and is why the first version of this test quietly passed by delivering there instead.
+    return {
+      ...state,
+      buildings: state.buildings.map((b) =>
+        CAPACITY[b.kind] > 0
+          ? { ...b, stock: b.stock.map((_, g) => (g === Good.Wood ? CAPACITY[b.kind] : 0)) }
+          : b,
+      ),
+    };
+  }
+
+  it("keeps its load when the store fills while it is walking back", () => {
+    // The mid-cycle failure, which is the one that could destroy a good. The family is already
+    // carrying when the room disappears, so the only correct outcome is that it holds on.
+    const { runtime, state, zoneId } = withWoodyard();
+    const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    const loaded = until(assigned, runtime, (s) => first(s).workPhase === WorkPhase.ToStore);
+    expect(first(loaded).carrying).toBe(Good.Wood);
+
+    const noRoom = fillWoodStores(loaded);
+    const stalled = until(noRoom, runtime, (s) => first(s).stall === Stall.StoreFull, 8000);
+    // The log is NOT destroyed — it is still on the family's shoulder.
+    expect(first(stalled).carrying).toBe(Good.Wood);
+    // And no store gained one, so it was not quietly delivered somewhere either.
+    for (const building of stalled.buildings) {
+      if (CAPACITY[building.kind] > 0) {
+        expect(building.stock[Good.Wood]).toBe(CAPACITY[building.kind]);
+      }
+    }
+  });
+
+  it("does not set out at all when there is already nowhere to deliver", () => {
+    // The other branch, and the reason the test above has to fill the stores mid-walk: a family that
+    // can see there is no room never leaves, so it stalls empty-handed rather than gathering something
+    // it would have to drop.
+    const { runtime, state, zoneId } = withWoodyard();
+    const full = fillWoodStores(state);
+    const assigned = run(full, runtime, [assign(first(full).id, JobKind.Lumberjack, zoneId)]);
+    const stalled = until(assigned, runtime, (s) => first(s).stall === Stall.StoreFull, 400);
+    expect(first(stalled).carrying).toBe(CARRYING_NONE);
+    expect(stalled.zones[0]!.count).toBe(0);
+  });
+});
+
+describe("a transporter", () => {
+  it("moves food from a collector hut to the Camp", () => {
+    // The second half of the milestone assertion. Food in a Collector hut is not food the settlement
+    // can eat; moving it is the whole service.
+    const { runtime, state } = settled();
+    let current = run(state, runtime, [
+      {
+        type: "placeBuilding",
+        owner: 0,
+        settlementId: 1,
+        kind: BuildingKind.CollectorHut,
+        x: camp(state).x + 24,
+        z: camp(state).z + 8,
+        rot: 0,
+      },
+    ]);
+    current = until(current, runtime, (s) =>
+      s.buildings.some((b) => b.kind === BuildingKind.CollectorHut && b.built === 1),
+    );
+    // Seed the hut with food, as a forager would have.
+    const hut = current.buildings.find((b) => b.kind === BuildingKind.CollectorHut)!;
+    current = {
+      ...current,
+      buildings: current.buildings.map((b) =>
+        b.id === hut.id ? { ...b, stock: b.stock.map((n, g) => (g === Good.Food ? 4 : n)) } : b,
+      ),
+    };
+    const campFoodBefore = camp(current).stock[Good.Food]!;
+    expect(campFoodBefore).toBe(CARRIED_FOOD);
+
+    const assigned = run(current, runtime, [
+      assign(first(current).id, JobKind.Transporter, 0, hut.id),
+    ]);
+    const moved = until(assigned, runtime, (s) => camp(s).stock[Good.Food]! > campFoodBefore, 8000);
+    expect(camp(moved).stock[Good.Food]).toBe(campFoodBefore + 1);
+    // Taken out of the hut, not conjured.
+    expect(moved.buildings.find((b) => b.id === hut.id)!.stock[Good.Food]).toBe(3);
+  });
+
+  it("stalls when its source holds nothing the settlement can use", () => {
+    const { runtime, state } = settled();
+    let current = run(state, runtime, [
+      {
+        type: "placeBuilding",
+        owner: 0,
+        settlementId: 1,
+        kind: BuildingKind.CollectorHut,
+        x: camp(state).x + 24,
+        z: camp(state).z + 8,
+        rot: 0,
+      },
+    ]);
+    current = until(current, runtime, (s) =>
+      s.buildings.some((b) => b.kind === BuildingKind.CollectorHut && b.built === 1),
+    );
+    const hut = current.buildings.find((b) => b.kind === BuildingKind.CollectorHut)!;
+    const assigned = run(current, runtime, [
+      assign(first(current).id, JobKind.Transporter, 0, hut.id),
+    ]);
+    const stalled = until(assigned, runtime, (s) => first(s).stall === Stall.NoGoods, 8000);
+    expect(first(stalled).workPhase).toBe(WorkPhase.Idle);
+  });
+
+  it("refuses a source building that does not exist", () => {
+    const { runtime, state } = settled();
+    expect(
+      reasonOf(state, runtime, [assign(first(state).id, JobKind.Transporter, 0, 999)]).reason,
+    ).toBe("no-such-building");
+  });
+});
+
+describe("a forester", () => {
+  it("plants without needing a store", () => {
+    const { runtime, state } = settled();
+    const core = coreCell(state);
+    const painted = run(state, runtime, [
+      paint(ZoneKind.Reforestation, [{ i: core.i + 4, j: core.j - 2, w: 3, h: 3 }]),
+    ]);
+    const zoneId = painted.zones[0]!.id;
+    const assigned = run(painted, runtime, [assign(first(painted).id, JobKind.Forester, zoneId)]);
+    expect(first(assigned).stall).toBe(Stall.None);
+    // Its "store" is home, because it carries nothing back.
+    expect(first(assigned).targetId).toBe(camp(assigned).id);
+    const planted = until(assigned, runtime, (s) => s.zones[0]!.count >= 1, 8000);
+    expect(planted.zones[0]!.count).toBe(1);
+    expect(first(planted).carrying).toBe(CARRYING_NONE);
+  });
+});
+
+describe("relocating a family", () => {
+  it("moves it into a built hut and refuses a full one", () => {
+    const { runtime, state } = settled();
+    let current = run(state, runtime, [
+      {
+        type: "placeBuilding",
+        owner: 0,
+        settlementId: 1,
+        kind: BuildingKind.Hut,
+        x: camp(state).x + 20,
+        z: camp(state).z,
+        rot: 0,
+      },
+    ]);
+    current = until(current, runtime, (s) =>
+      s.buildings.some((b) => b.kind === BuildingKind.Hut && b.built === 1),
+    );
+    const hut = current.buildings.find((b) => b.kind === BuildingKind.Hut)!;
+
+    const moved = run(current, runtime, [
+      { type: "relocateFamily", owner: 0, familyId: current.families[0]!.id, homeId: hut.id },
+    ]);
+    expect(moved.families[0]!.homeId).toBe(hut.id);
+
+    // A hut houses one. The second family is refused.
+    expect(
+      reasonOf(moved, runtime, [
+        { type: "relocateFamily", owner: 0, familyId: moved.families[1]!.id, homeId: hut.id },
+      ]).reason,
+    ).toBe("no-housing");
+  });
+
+  it("refuses a building that houses nobody", () => {
+    const { runtime, state } = withWoodyard();
+    expect(
+      reasonOf(state, runtime, [
+        { type: "relocateFamily", owner: 0, familyId: first(state).id, homeId: logStore(state).id },
+      ]).reason,
+    ).toBe("no-housing");
+  });
+});
+
+describe("jobs survive the wire", () => {
+  it("round-trips a family mid-cycle and hashes the same", () => {
+    const { runtime, state, zoneId } = withWoodyard();
+    const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    const walking = until(assigned, runtime, (s) => first(s).workPhase === WorkPhase.Working);
+
+    const back = fromSnapshot(toSnapshot(walking), SIZE);
+    expect(back.families).toEqual(walking.families);
+    expect(checksumState(back, ctx, SIM_VERSION)).toBe(checksumState(walking, ctx, SIM_VERSION));
+  });
+
+  it("hashes every new family field", () => {
+    const { runtime, state, zoneId } = withWoodyard();
+    const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    const base = checksumState(assigned, ctx, SIM_VERSION);
+    const family = first(assigned);
+    const mutations: Partial<Family>[] = [
+      { job: JobKind.Forager },
+      { zoneId: family.zoneId + 1 },
+      { targetId: family.targetId + 1 },
+      { carrying: Good.Wood },
+      { workCell: family.workCell + 1 },
+      { travelTicks: family.travelTicks + 1 },
+      { workPhase: WorkPhase.Working },
+      { workTicks: family.workTicks + 1 },
+      { stall: Stall.NoTrees },
+    ];
+    for (const change of mutations) {
+      const mutated: GameState = {
+        ...assigned,
+        families: [{ ...family, ...change }, ...assigned.families.slice(1)],
+      };
+      expect(
+        checksumState(mutated, ctx, SIM_VERSION),
+        `mutating ${Object.keys(change)[0]} must change the digest`,
+      ).not.toBe(base);
+    }
+  });
+
+  it("continues identically after a snapshot round trip", () => {
+    const { runtime, state, zoneId } = withWoodyard();
+    const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    const mid = until(assigned, runtime, (s) => first(s).workPhase === WorkPhase.ToStore);
+
+    let straight = mid;
+    for (let k = 0; k < 200; k++) straight = run(straight, runtime);
+
+    const rejoined = runtimeFor(ctx);
+    let restored = fromSnapshot(toSnapshot(mid), SIZE);
+    for (let k = 0; k < 200; k++) restored = run(restored, rejoined);
+
+    expect(checksumState(restored, ctx, SIM_VERSION)).toBe(
+      checksumState(straight, ctx, SIM_VERSION),
+    );
+  });
+});

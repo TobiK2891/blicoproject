@@ -159,6 +159,26 @@ export const BUILD_TICKS = 60 * TICK_RATE;
 export const TRANSFER_TICKS = 5 * TICK_RATE;
 
 /**
+ * Ticks one work cycle spends actually working — 30 s.
+ *
+ * The gathering rate, and therefore the number the whole economy is paced against. Deliberately long:
+ * a cycle a player can watch from start to finish is one whose output they can reason about, and at
+ * 30 s of work plus two walks a family produces roughly one good a minute. Twenty families is then
+ * twenty goods a minute, which is a settlement that grows at a readable speed rather than a spreadsheet
+ * that fills up.
+ */
+export const WORK_TICKS = 30 * TICK_RATE;
+
+/**
+ * Goods one family carries per trip.
+ *
+ * One, for the same reason `HAUL_PER_TRIP` is one: the assets carry a single sack or a single log, and
+ * a number that disagrees with what is drawn makes the animation a lie. A tunable to revisit from
+ * measurement.
+ */
+export const CARRY_PER_TRIP = 1;
+
+/**
  * Loads of wood one family carries per trip.
  *
  * One, because that is what the asset shows: `LumberjackTransporter` carries a single log on its

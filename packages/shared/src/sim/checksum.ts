@@ -165,6 +165,18 @@ export function checksumState(state: GameState, ctx: SimContext, simVersion: num
     f.int(family.siteId);
     f.int(family.phase);
     f.int(family.phaseTicks);
+    f.int(family.job);
+    f.int(family.zoneId);
+    f.int(family.targetId);
+    f.int(family.carrying);
+    f.int(family.workCell);
+    f.int(family.travelTicks);
+    f.int(family.workPhase);
+    f.int(family.workTicks);
+    // The stall reason too. It is derived from conditions the checksum already covers, so hashing it
+    // looks redundant — and is not: it is what a peer SHOWS the player, so two peers displaying
+    // different reasons is a divergence worth catching even though nothing downstream reads it.
+    f.int(family.stall);
   }
 
   f.int(state.zones.length);

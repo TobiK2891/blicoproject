@@ -33,6 +33,7 @@ import { sameRegion, snapToWalkable } from "../path/grid";
 import { walkableAt } from "../path/los";
 import { PAUSED_COMMANDS, SYSTEM_SLOT, type Command, type Plan } from "./types";
 import { validateEraseZone, validatePaintZone } from "./zones";
+import { validateRelocateFamily, validateSetJob } from "./jobs";
 import {
   validateCancelBuilding,
   validateDemolishBuilding,
@@ -121,6 +122,12 @@ export function validateCommand(
       return validatePaintZone(state, command, runtime, playerOf(state, command.owner));
     case "eraseZone":
       return validateEraseZone(state, command, runtime, playerOf(state, command.owner));
+
+    // The only new path query in the phase, charged against the same tick budget a move order is.
+    case "setJob":
+      return validateSetJob(state, command, runtime, budget);
+    case "relocateFamily":
+      return validateRelocateFamily(state, command);
 
     case "pauseMatch": {
       const player = playerOf(state, command.owner);

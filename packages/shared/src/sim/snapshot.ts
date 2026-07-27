@@ -29,6 +29,8 @@ import {
 import { CHECKSUM_STEP } from "./checksum";
 import { emptyStock } from "./econ/goods";
 import type { BuildingKindId } from "./econ/buildings";
+import type { GoodId, JobId } from "./econ/goods";
+import type { CARRYING_NONE, StallId, WorkPhaseId } from "./jobs/types";
 import {
   Control,
   EMPTY_PATH,
@@ -181,6 +183,15 @@ export type SnapshotFamily = [
   siteId: number,
   phase: number,
   phaseTicks: number,
+  job: number,
+  zoneId: number,
+  targetId: number,
+  carrying: number,
+  workCell: number,
+  travelTicks: number,
+  workPhase: number,
+  workTicks: number,
+  stall: number,
 ];
 
 /**
@@ -331,6 +342,15 @@ export function toSnapshot(state: GameState): Snapshot {
       f.siteId,
       f.phase,
       f.phaseTicks,
+      f.job,
+      f.zoneId,
+      f.targetId,
+      f.carrying,
+      f.workCell,
+      f.travelTicks,
+      f.workPhase,
+      f.workTicks,
+      f.stall,
     ]),
     zones: state.zones.map((z) => [
       z.id,
@@ -417,6 +437,15 @@ export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameSta
     siteId: f[4],
     phase: f[5] as BuildPhaseId,
     phaseTicks: f[6],
+    job: f[7] as JobId,
+    zoneId: f[8],
+    targetId: f[9],
+    carrying: f[10] as GoodId | typeof CARRYING_NONE,
+    workCell: f[11],
+    travelTicks: f[12],
+    workPhase: f[13] as WorkPhaseId,
+    workTicks: f[14],
+    stall: f[15] as StallId,
   }));
 
   const zones: Zone[] = snapshot.zones.map((z) => ({
@@ -521,6 +550,23 @@ export const SNAPSHOT_KEYS = {
     "x",
     "z",
   ],
-  family: ["homeId", "id", "owner", "phase", "phaseTicks", "settlementId", "siteId"],
+  family: [
+    "carrying",
+    "homeId",
+    "id",
+    "job",
+    "owner",
+    "phase",
+    "phaseTicks",
+    "settlementId",
+    "siteId",
+    "stall",
+    "targetId",
+    "travelTicks",
+    "workCell",
+    "workPhase",
+    "workTicks",
+    "zoneId",
+  ],
   zone: ["cells", "count", "id", "kind", "owner", "settlementId"],
 } as const;

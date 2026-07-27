@@ -33,12 +33,13 @@ export const TRANSPORT_VERSION = 1;
  * 5 — the economy's first half: buildings, families, storage, and a founding that consumes
  *     the party it was ordered from.
  * 6 — zones: brushed cell sets in state, and a simulation that derives canonical trees.
+ * 7 — gathering jobs: a family works a zone, fells a tree, and fills a store.
  *
  * Each bump was forced by `determinism.test.ts` refusing its committed golden digest, which
  * is the only thing in the codebase that enforces ADR 0012's rule that this number must move
  * when behaviour does.
  */
-export const SIM_VERSION = 6;
+export const SIM_VERSION = 7;
 
 /**
  * Map recipe and bake format compatibility. Gates whether a stored map can be

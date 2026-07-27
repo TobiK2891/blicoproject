@@ -30,7 +30,9 @@
 import type { BuildPad } from "../terrain/pads";
 import type { ExploredMask } from "../terrain/visibility";
 import type { BuildingKindId } from "./econ/buildings";
+import type { GoodId, JobId } from "./econ/goods";
 import type { ZoneKindId } from "./zones/types";
+import type { CARRYING_NONE, StallId, WorkPhaseId } from "./jobs/types";
 
 /** A waypoint in world metres. */
 export interface PathPoint {
@@ -241,6 +243,52 @@ export interface Family {
   phase: BuildPhaseId;
   /** Ticks remaining in the current phase. */
   phaseTicks: number;
+  /**
+   * The job it has been given, or `JobKind.None`.
+   *
+   * Mutually exclusive with `siteId`: a family either builds or works, and the command layer refuses
+   * to give a job to a family standing at a site. Hauling is itself a job — `JobKind.Builder` — and
+   * has its own phase machine because its cycle is genuinely a different shape (see `jobs/types.ts`).
+   */
+  job: JobId;
+  /**
+   * Zone it works, or 0 for the jobs that need no ground.
+   *
+   * Stored rather than derived from `(settlementId, job)`, because a settlement may hold several zones
+   * of one kind and two lumberjacks may be working different woods. That is the whole reason zones
+   * have ids.
+   */
+  zoneId: number;
+  /**
+   * Where the work goes, or comes from.
+   *
+   * The store a gatherer delivers to; for a Transporter, the store it EMPTIES — its destination is
+   * chosen when it arrives, because "somewhere the settlement can actually use this" is a question
+   * whose answer changes while the transporter is walking.
+   */
+  targetId: number;
+  /**
+   * Good being carried right now, or `CARRYING_NONE`.
+   *
+   * The sentinel is -1 rather than 0, because `Good.Wood` IS 0 — see `CARRYING_NONE`.
+   */
+  carrying: GoodId | typeof CARRYING_NONE;
+  /** Navigation cell this family works, chosen once at assignment. */
+  workCell: number;
+  /**
+   * Ticks one leg of the cycle takes.
+   *
+   * From ONE `findPath` at assignment — the only pathfinding this whole phase adds. Stored because
+   * re-deriving it per tick would be a path query per family per tick, which is exactly what not
+   * making families units was meant to avoid.
+   */
+  travelTicks: number;
+  /** Where it is in the work cycle. See `WorkPhase`. */
+  workPhase: WorkPhaseId;
+  /** Ticks remaining in the current work phase. */
+  workTicks: number;
+  /** Why it is not working, or `Stall.None`. */
+  stall: StallId;
 }
 
 /**

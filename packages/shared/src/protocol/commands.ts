@@ -31,6 +31,7 @@ const Id = z.number().int().nonnegative();
 const BUILDING_KIND_COUNT = 10;
 const BUILDING_ROTATIONS = 24;
 const ZONE_KIND_COUNT = 6;
+const JOB_COUNT = 11;
 
 /**
  * One brushed rectangle.
@@ -122,6 +123,31 @@ export const CommandSchema = z.discriminatedUnion("type", [
     owner: z.number().int().nonnegative(),
     settlementId: Id,
     rects: ZoneRects,
+  }),
+  z.object({
+    type: z.literal("setJob"),
+    owner: z.number().int().nonnegative(),
+    familyId: Id,
+    /**
+     * Range-checked here, meaning-checked in the simulation.
+     *
+     * The schema stops a number that would index past `JOB_ZONE` before any rule runs; the validator
+     * refuses the jobs that exist but cannot be ASSIGNED — `Carried` and `Builder` are origins rather
+     * than choices. Both checks are needed and neither substitutes for the other.
+     */
+    job: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(JOB_COUNT - 1),
+    zoneId: Id,
+    targetId: Id,
+  }),
+  z.object({
+    type: z.literal("relocateFamily"),
+    owner: z.number().int().nonnegative(),
+    familyId: Id,
+    homeId: Id,
   }),
   z.object({ type: z.literal("pauseMatch"), owner: z.number().int().nonnegative() }),
   z.object({ type: z.literal("resumeMatch"), owner: z.number().int().nonnegative() }),

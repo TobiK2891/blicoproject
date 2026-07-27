@@ -19,6 +19,7 @@ import { syncTerrain, type SimRuntime } from "../runtime";
 import { Phase, UnitKind, type GameConfig, type GameState } from "../types";
 import { advanceAlongPath, separateUnits } from "./movement";
 import { advanceConstruction } from "./construction";
+import { advanceJobs } from "./jobs";
 import { stampVision } from "../fog";
 
 /**
@@ -36,7 +37,15 @@ export type SimEvent =
       owner: number;
       buildingId: number;
       kind: number;
-    };
+    }
+  /**
+   * A lumberjack took a tree.
+   *
+   * Carried as an event rather than left for the client to notice, because the renderer has to drop the
+   * instance and a diff over `zone.count` per frame is a scan of every zone. The zone id is enough: the
+   * tree that went is the next one in canonical order, which both peers derive identically (ADR 0028).
+   */
+  | { type: "treeFelled"; tick: number; owner: number; zoneId: number };
 
 export function step(
   state: GameState,
@@ -122,6 +131,10 @@ export function step(
   advanceAlongPath(next, config);
   separateUnits(next, config);
   advanceConstruction(next, config.tickRate, events);
+  // Jobs after construction, because a building that finished THIS tick is a store a gatherer may
+  // deliver into on the same tick — the alternative is a one-tick gap that reads as a stutter, and the
+  // ordering has to be fixed either way for the two peers to agree.
+  advanceJobs(next, runtime, events);
   stampVision(next, runtime, config);
 
   return next;
