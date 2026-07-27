@@ -15,10 +15,7 @@
 import { z } from "zod";
 import { MAX_SELECTION } from "./limits";
 
-const UnitIds = z
-  .array(z.number().int().nonnegative())
-  .min(1)
-  .max(MAX_SELECTION);
+const UnitIds = z.array(z.number().int().nonnegative()).min(1).max(MAX_SELECTION);
 
 const Coord = z.number().finite();
 

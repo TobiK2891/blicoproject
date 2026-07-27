@@ -41,9 +41,7 @@ const SIZE_VALUES = Object.values(MAP_SIZES).map((d) => d.size);
  * Largest override-chunk count any legal map can have. Taken from the biggest
  * raster so the bound scales with `MAP_SIZES` instead of being a magic number.
  */
-const MAX_OVERRIDE_CHUNKS = Math.max(
-  ...SIZE_VALUES.map((s) => overrideChunksPerAxis(s) ** 2),
-);
+const MAX_OVERRIDE_CHUNKS = Math.max(...SIZE_VALUES.map((s) => overrideChunksPerAxis(s) ** 2));
 
 export const BakeHeaderSchema = z.object({
   size: z.number().refine((v) => SIZE_VALUES.includes(v), {

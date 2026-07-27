@@ -109,10 +109,7 @@ function paddedSlopeAt(
  * With no pads this returns the context's own arrays by reference — no copy, no rebuild, so an
  * ordinary match pays nothing for a feature it is not using.
  */
-export function deriveTerrainState(
-  ctx: SimContext,
-  pads: readonly BuildPad[],
-): TerrainState {
+export function deriveTerrainState(ctx: SimContext, pads: readonly BuildPad[]): TerrainState {
   if (pads.length === 0) {
     return { walkable: ctx.walkable, pathGrid: ctx.pathGrid, pads: EMPTY_PADS, padCount: 0 };
   }

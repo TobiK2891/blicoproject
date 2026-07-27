@@ -6,11 +6,7 @@ import { UnitLayer, type UnitView } from "./units/unitLayer";
 import { SettlementLayer, type SettlementView } from "./units/settlementLayer";
 import { FogMask, FOG_DIM, FOG_MASK_COLOUR } from "./fog/fogMask";
 import { patchFogMaterial } from "./fog/fogShader";
-import {
-  OrderMarkers,
-  SelectionRings,
-  type OrderMarker,
-} from "./units/groundMarkers";
+import { OrderMarkers, SelectionRings, type OrderMarker } from "./units/groundMarkers";
 
 /**
  * The whole in-match scene: terrain, water and vegetation from `TerrainView`, plus units,

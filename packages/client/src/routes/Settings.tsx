@@ -2,8 +2,21 @@ import { useNavigate } from "@solidjs/router";
 import { useI18n } from "../i18n";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
-import { armMusic, musicEnabled, musicVolume, setMusicEnabled, setMusicVolume } from "../audio/music";
-import { armAudio, playClick, setSfxEnabled, setSfxVolume, sfxEnabled, sfxVolume } from "../audio/sound";
+import {
+  armMusic,
+  musicEnabled,
+  musicVolume,
+  setMusicEnabled,
+  setMusicVolume,
+} from "../audio/music";
+import {
+  armAudio,
+  playClick,
+  setSfxEnabled,
+  setSfxVolume,
+  sfxEnabled,
+  sfxVolume,
+} from "../audio/sound";
 
 /**
  * Theme, language and audio. Sound effects belong here too — the predecessor put

@@ -39,11 +39,7 @@ export interface Spawn {
 }
 
 export type SpawnIssueCode =
-  | "underwater"
-  | "too-steep"
-  | "off-main-landmass"
-  | "too-close"
-  | "no-buildable-land";
+  "underwater" | "too-steep" | "off-main-landmass" | "too-close" | "no-buildable-land";
 
 export interface SpawnIssue {
   code: SpawnIssueCode;
@@ -346,7 +342,7 @@ export function rerollSpawn(
   const candidates = collectCandidates(ctx, params);
   const sep2 = params.minSeparation * params.minSeparation;
   // Must land at least half a separation away from where it was.
-  const moveAway2 = (params.minSeparation * 0.5) * (params.minSeparation * 0.5);
+  const moveAway2 = params.minSeparation * 0.5 * (params.minSeparation * 0.5);
 
   for (const c of candidates) {
     const ddx = c.x - target.x;

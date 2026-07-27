@@ -280,7 +280,8 @@ describe("vision", () => {
       { x: 30 * CELL_SIZE, z: 30 * CELL_SIZE, radius: 14 * CELL_SIZE },
     ]);
     for (let k = 0; k < vision.cells.length; k++) {
-      if (vision.cells[k] >= VISIBLE_THRESHOLD * STRENGTH_MAX) expect(isExploredAt(explored, k % SIZE, Math.floor(k / SIZE))).toBe(true);
+      if (vision.cells[k] >= VISIBLE_THRESHOLD * STRENGTH_MAX)
+        expect(isExploredAt(explored, k % SIZE, Math.floor(k / SIZE))).toBe(true);
     }
   });
 });
@@ -340,7 +341,16 @@ describe("fog in the simulation", () => {
     const before = exploredCount(current.players[0]!.explored);
     current = step(
       current,
-      [{ type: "moveUnits", owner: 0, unitIds: [1], x: 55 * CELL_SIZE, z: 32 * CELL_SIZE, queue: false }],
+      [
+        {
+          type: "moveUnits",
+          owner: 0,
+          unitIds: [1],
+          x: 55 * CELL_SIZE,
+          z: 32 * CELL_SIZE,
+          queue: false,
+        },
+      ],
       config,
       runtime,
     );
@@ -359,7 +369,16 @@ describe("fog in the simulation", () => {
 
     current = step(
       current,
-      [{ type: "moveUnits", owner: 0, unitIds: [1], x: 60 * CELL_SIZE, z: 60 * CELL_SIZE, queue: false }],
+      [
+        {
+          type: "moveUnits",
+          owner: 0,
+          unitIds: [1],
+          x: 60 * CELL_SIZE,
+          z: 60 * CELL_SIZE,
+          queue: false,
+        },
+      ],
       config,
       runtime,
     );
@@ -389,7 +408,16 @@ describe("fog through a snapshot", () => {
     state = step(state, [], config, runtime);
     state = step(
       state,
-      [{ type: "moveUnits", owner: 0, unitIds: [1], x: 50 * CELL_SIZE, z: 40 * CELL_SIZE, queue: false }],
+      [
+        {
+          type: "moveUnits",
+          owner: 0,
+          unitIds: [1],
+          x: 50 * CELL_SIZE,
+          z: 40 * CELL_SIZE,
+          queue: false,
+        },
+      ],
       config,
       runtime,
     );

@@ -88,7 +88,12 @@ function start(ctx: SimContext) {
 
 const found = (owner = 0, unitId = 1): Command => ({ type: "foundSettlement", owner, unitId });
 
-function run(state: GameState, runtime: ReturnType<typeof runtimeFor>, commands: Command[], events?: SimEvent[]) {
+function run(
+  state: GameState,
+  runtime: ReturnType<typeof runtimeFor>,
+  commands: Command[],
+  events?: SimEvent[],
+) {
   return step(state, commands, DEFAULT_GAME_CONFIG, runtime, events);
 }
 
@@ -144,10 +149,7 @@ describe("founding a settlement", () => {
     const { runtime, state } = start(ctx);
     const unit = state.units[0]!;
     const after = run(state, runtime, [found()]);
-    expect(after.settlements[0]!.pad.level).toBeCloseTo(
-      sampleHeight(ctx.field, unit.x, unit.z),
-      6,
-    );
+    expect(after.settlements[0]!.pad.level).toBeCloseTo(sampleHeight(ctx.field, unit.x, unit.z), 6);
   });
 
   it("refuses to found while the unit is walking", () => {
@@ -157,7 +159,14 @@ describe("founding a settlement", () => {
     const { runtime, state } = start(ctx);
     const events: SimEvent[] = [];
     const moving = run(state, runtime, [
-      { type: "moveUnits", owner: 0, unitIds: [1], x: 40 * CELL_SIZE, z: 16 * CELL_SIZE, queue: false },
+      {
+        type: "moveUnits",
+        owner: 0,
+        unitIds: [1],
+        x: 40 * CELL_SIZE,
+        z: 16 * CELL_SIZE,
+        queue: false,
+      },
     ]);
     const after = run(moving, runtime, [found()], events);
     expect(after.settlements.length).toBe(0);
@@ -249,9 +258,9 @@ describe("founding a settlement", () => {
     const events: SimEvent[] = [];
     const after = run(spread, runtime, [found(0, 1), found(1, 2)], events);
     expect(after.settlements.length).toBe(1);
-    expect(events.some((e) => e.type === "commandRejected" && e.reason === "settlement-budget")).toBe(
-      true,
-    );
+    expect(
+      events.some((e) => e.type === "commandRejected" && e.reason === "settlement-budget"),
+    ).toBe(true);
     expect(state.settlements.length).toBe(0);
   });
 

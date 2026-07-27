@@ -147,9 +147,7 @@ export class FogMask {
 
         // Minimap: unexplored is opaque fog, remembered a partial veil, well-seen clear — with the
         // same gradient in between, so the panel and the world agree by construction.
-        this.minimapPixels[o + 3] = known
-          ? Math.round(115 * (1 - strength / ON))
-          : ON;
+        this.minimapPixels[o + 3] = known ? Math.round(115 * (1 - strength / ON)) : ON;
       }
       // One range per row. A multi-row range would be uploaded as a single wide `texSubImage2D`
       // and blow past the texture width.

@@ -260,7 +260,9 @@ describe("the stored envelope", () => {
 
   it("accepts its own output", () => {
     const match = liveMatch();
-    expect(StoredMatchSchema.safeParse(JSON.parse(JSON.stringify(match.store()))).success).toBe(true);
+    expect(StoredMatchSchema.safeParse(JSON.parse(JSON.stringify(match.store()))).success).toBe(
+      true,
+    );
     match.dispose();
   });
 });

@@ -126,7 +126,10 @@ export function Lobby() {
       session.send({
         t: "createLobby",
         name: lobbyName() || t("lobby.defaultName"),
-        maxPlayers: Math.min(LOBBY_LIMITS.maxPlayers, Math.max(LOBBY_LIMITS.minPlayers, spawnCount())),
+        maxPlayers: Math.min(
+          LOBBY_LIMITS.maxPlayers,
+          Math.max(LOBBY_LIMITS.minPlayers, spawnCount()),
+        ),
         map: { bakeHash: map.bakeHash, name: map.name, size: map.size },
       });
     } catch (error) {
@@ -153,7 +156,10 @@ export function Lobby() {
       session.send({
         t: "createLobby",
         name: lobbyName() || t("lobby.defaultName"),
-        maxPlayers: Math.min(LOBBY_LIMITS.maxPlayers, Math.max(LOBBY_LIMITS.minPlayers, made.spawnCount)),
+        maxPlayers: Math.min(
+          LOBBY_LIMITS.maxPlayers,
+          Math.max(LOBBY_LIMITS.minPlayers, made.spawnCount),
+        ),
         map: { bakeHash: made.bakeHash, name: made.name, size: made.size },
       });
     } catch (error) {
@@ -287,9 +293,7 @@ export function Lobby() {
                 <button
                   type="button"
                   class="ed-chip"
-                  onClick={() =>
-                    session.send({ t: "setReady", ready: !(me()?.ready ?? false) })
-                  }
+                  onClick={() => session.send({ t: "setReady", ready: !(me()?.ready ?? false) })}
                 >
                   {me()?.ready ? t("lobby.unready") : t("lobby.setReady")}
                 </button>
@@ -448,9 +452,7 @@ export function Lobby() {
                 {/* Labelled by extent, exactly as the editor does — "8 km" tells a host something
                     "medium" does not, and it needs no translation. */}
                 <For each={MAP_SIZE_KEYS}>
-                  {(key) => (
-                    <option value={key}>{n(MAP_SIZES[key].extent / 1000, 0)} km</option>
-                  )}
+                  {(key) => <option value={key}>{n(MAP_SIZES[key].extent / 1000, 0)} km</option>}
                 </For>
               </select>
             </label>

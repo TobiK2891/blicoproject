@@ -16,11 +16,6 @@ import type { SimContext } from "./context";
 import type { TerrainState } from "./terrainState";
 
 /** Ground height at a world position, with every founded settlement's pad applied. */
-export function unitHeightAt(
-  ctx: SimContext,
-  terrain: TerrainState,
-  x: number,
-  z: number,
-): number {
+export function unitHeightAt(ctx: SimContext, terrain: TerrainState, x: number, z: number): number {
   return terrainHeightAt(ctx.field, terrain.pads, x, z);
 }

@@ -19,7 +19,9 @@ body {
   color: var(--text);
   font-family: var(--font);
   -webkit-font-smoothing: antialiased;
-  transition: background 160ms ease, color 160ms ease;
+  transition:
+    background 160ms ease,
+    color 160ms ease;
   /* UI text is not selectable: an RTS is played with drag-select and rapid
    * clicking, and highlighted labels read as a bug. Opt back in below. ADR 0019. */
   -webkit-user-select: none;
@@ -104,7 +106,10 @@ button {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  transition: transform 120ms ease, background 120ms ease, border-color 120ms ease;
+  transition:
+    transform 120ms ease,
+    background 120ms ease,
+    border-color 120ms ease;
 }
 
 .menu-button:hover:not(:disabled) {

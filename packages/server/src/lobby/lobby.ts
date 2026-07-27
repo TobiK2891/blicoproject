@@ -37,11 +37,7 @@ export interface Member {
 }
 
 export type StartRefusal =
-  | "not-host"
-  | "too-few-players"
-  | "too-many-players"
-  | "not-ready"
-  | "no-map";
+  "not-host" | "too-few-players" | "too-many-players" | "not-ready" | "no-map";
 
 export class Lobby {
   readonly code: string;

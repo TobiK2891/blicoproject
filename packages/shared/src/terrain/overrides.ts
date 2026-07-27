@@ -112,7 +112,12 @@ export function addHeightDelta(o: Overrides, i: number, j: number, delta: number
   const li = localIndex(i, j);
   const current = c.height[li]! * HEIGHT_DELTA_STEP;
   const next = current + delta;
-  const clamped = next < -MAX_HEIGHT_DELTA ? -MAX_HEIGHT_DELTA : next > MAX_HEIGHT_DELTA ? MAX_HEIGHT_DELTA : next;
+  const clamped =
+    next < -MAX_HEIGHT_DELTA
+      ? -MAX_HEIGHT_DELTA
+      : next > MAX_HEIGHT_DELTA
+        ? MAX_HEIGHT_DELTA
+        : next;
   c.height[li] = Math.round(clamped / HEIGHT_DELTA_STEP);
 }
 
@@ -122,7 +127,11 @@ export function setHeightDelta(o: Overrides, i: number, j: number, delta: number
   const c = ensureChunk(o, (i / OVERRIDE_CHUNK) | 0, (j / OVERRIDE_CHUNK) | 0);
   if (!c.height) c.height = new Int16Array(CELLS);
   const clamped =
-    delta < -MAX_HEIGHT_DELTA ? -MAX_HEIGHT_DELTA : delta > MAX_HEIGHT_DELTA ? MAX_HEIGHT_DELTA : delta;
+    delta < -MAX_HEIGHT_DELTA
+      ? -MAX_HEIGHT_DELTA
+      : delta > MAX_HEIGHT_DELTA
+        ? MAX_HEIGHT_DELTA
+        : delta;
   c.height[localIndex(i, j)] = Math.round(clamped / HEIGHT_DELTA_STEP);
 }
 
@@ -147,12 +156,7 @@ export function setBiomeOverride(o: Overrides, i: number, j: number, biome: Biom
 export type DensityKind = "treeDensity" | "rockDensity";
 
 /** Painted density (0..255) at a vertex, or -1 when the derived value wins. */
-export function getDensityOverride(
-  o: Overrides,
-  kind: DensityKind,
-  i: number,
-  j: number,
-): number {
+export function getDensityOverride(o: Overrides, kind: DensityKind, i: number, j: number): number {
   const c = chunkAt(o, i, j);
   if (!c) return -1;
   const arr = c[kind];
@@ -343,9 +347,7 @@ function allZero(a: Int16Array | Uint8Array | Uint16Array): boolean {
 
 /** Chunks in a stable order — required for a reproducible bake hash. */
 export function sortedChunks(o: Overrides): OverrideChunk[] {
-  return [...o.chunks.values()].sort((a, b) =>
-    a.cy !== b.cy ? a.cy - b.cy : a.cx - b.cx,
-  );
+  return [...o.chunks.values()].sort((a, b) => (a.cy !== b.cy ? a.cy - b.cy : a.cx - b.cx));
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

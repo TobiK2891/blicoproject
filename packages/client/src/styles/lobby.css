@@ -168,11 +168,27 @@
   opacity: 0.3;
 }
 
-.lobby-blue { background: #3f7fd6; }
-.lobby-red { background: #d6493f; }
-.lobby-green { background: #46a04a; }
-.lobby-gold { background: #d8b02e; }
-.lobby-purple { background: #8a5cc4; }
-.lobby-cyan { background: #35b3b0; }
-.lobby-orange { background: #dd7a2a; }
-.lobby-magenta { background: #c44b96; }
+.lobby-blue {
+  background: #3f7fd6;
+}
+.lobby-red {
+  background: #d6493f;
+}
+.lobby-green {
+  background: #46a04a;
+}
+.lobby-gold {
+  background: #d8b02e;
+}
+.lobby-purple {
+  background: #8a5cc4;
+}
+.lobby-cyan {
+  background: #35b3b0;
+}
+.lobby-orange {
+  background: #dd7a2a;
+}
+.lobby-magenta {
+  background: #c44b96;
+}

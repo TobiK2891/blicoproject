@@ -56,12 +56,7 @@ export interface TickBatch {
   perPlayer: { slot: number; commands: WireCommand[] }[];
 }
 
-export type SubmitResult =
-  | "accepted"
-  | "too-late"
-  | "too-far-ahead"
-  | "too-many"
-  | "not-playing";
+export type SubmitResult = "accepted" | "too-late" | "too-far-ahead" | "too-many" | "not-playing";
 
 interface Pending {
   buckets: Map<number, WireCommand[]>;
@@ -222,9 +217,7 @@ export class Relay {
     }
     const entry = this.pending.get(this.next);
     if (!entry && this.queuedSystem.length === 0) return;
-    const due = entry
-      ? Math.max(0, entry.firstSubmitAt + SUBMIT_GRACE_MS - this.hooks.now())
-      : 0;
+    const due = entry ? Math.max(0, entry.firstSubmitAt + SUBMIT_GRACE_MS - this.hooks.now()) : 0;
     this.timer = this.hooks.setTimer(() => {
       this.timer = null;
       this.pump();

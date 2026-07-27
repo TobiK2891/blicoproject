@@ -81,7 +81,6 @@ export const CATALOGUE: Record<ScatterKind, KindDef> = {
     maxDistance: Infinity,
     shadows: true,
   },
-
 };
 
 /**

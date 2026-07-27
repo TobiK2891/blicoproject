@@ -12,12 +12,15 @@ import { describe, expect, it } from "vitest";
 import { createHeightfield, CELL_SIZE } from "../terrain/field";
 import { buildSimContext, contextFingerprint, type SimTerrain } from "./context";
 import { runtimeFor } from "./runtime";
+import { DEFAULT_GAME_CONFIG, PATH_EXPANSIONS_PER_TICK, PATH_MIN_QUERY_CHARGE } from "./config";
 import {
-  DEFAULT_GAME_CONFIG,
-  PATH_EXPANSIONS_PER_TICK,
-  PATH_MIN_QUERY_CHARGE,
-} from "./config";
-import { buildPathGrid, nodeAt, nodeCenterX, nodeCenterZ, NO_REGION, snapToWalkable } from "./path/grid";
+  buildPathGrid,
+  nodeAt,
+  nodeCenterX,
+  nodeCenterZ,
+  NO_REGION,
+  snapToWalkable,
+} from "./path/grid";
 import { createPathScratchFor, findPath, pathBudgetFor } from "./path/astar";
 import { lineClear, stringPull, walkableAt } from "./path/los";
 import { validateCommand, type TickBudget } from "./commands/validate";
@@ -325,9 +328,7 @@ describe("commands and one tick", () => {
     for (const unit of state.units) {
       expect(unit.kind).toBe(UnitKind.Settlers);
       // A unit the pathfinder considers blocked could never be given an order.
-      expect(
-        snapToWalkable(runtime.terrain.pathGrid, unit.x, unit.z, 0),
-      ).toBeGreaterThanOrEqual(0);
+      expect(snapToWalkable(runtime.terrain.pathGrid, unit.x, unit.z, 0)).toBeGreaterThanOrEqual(0);
     }
   });
 

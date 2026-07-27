@@ -312,7 +312,11 @@ export class NetMatch implements MatchDriver {
 
     // Everything below the target goes out empty; the queued commands ride on the target itself, which
     // is the earliest tick they can legally reach.
-    for (let forTick = Math.max(this.plannedTick + 1, this.current.tick + 1); forTick <= target; forTick++) {
+    for (
+      let forTick = Math.max(this.plannedTick + 1, this.current.tick + 1);
+      forTick <= target;
+      forTick++
+    ) {
       const commands = forTick === target ? this.outbox : [];
       if (forTick === target) this.outbox = [];
       this.sent.set(forTick, commands);

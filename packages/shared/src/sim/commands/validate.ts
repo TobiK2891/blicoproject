@@ -225,16 +225,9 @@ export function validateCommand(
       // degrades to a partial route instead of overrunning the budget it was checked against.
       const queryBudget = Math.min(pathBudgetFor(grid), budget.expansions);
 
-      const result = findPath(
-        grid,
-        nav,
-        runtime.scratch,
-        startNode,
-        goalNode,
-        leader.x,
-        leader.z,
-        { budget: queryBudget },
-      );
+      const result = findPath(grid, nav, runtime.scratch, startNode, goalNode, leader.x, leader.z, {
+        budget: queryBudget,
+      });
       // Charged whether or not the search succeeded: a failed search did the work anyway.
       budget.expansions -= Math.max(result?.expansions ?? 0, PATH_MIN_QUERY_CHARGE);
       if (!result) return { ok: false, reason: "no-path", command };

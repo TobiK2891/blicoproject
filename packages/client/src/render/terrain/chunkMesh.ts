@@ -1,12 +1,4 @@
-import {
-  BufferAttribute,
-  BufferGeometry,
-  Color,
-  Group,
-  Mesh,
-  Vector3,
-  type Material,
-} from "three";
+import { BufferAttribute, BufferGeometry, Color, Group, Mesh, Vector3, type Material } from "three";
 import { CHUNK_CELLS, normalAt, type Heightfield } from "@blico/shared";
 import type { VertexColorFn } from "./palette";
 
@@ -162,10 +154,7 @@ export class TerrainMesh {
     let built = 0;
     const pending = this.chunks
       .filter((chunk) => chunk.dirty)
-      .sort(
-        (a, b) =>
-          this.distanceTo(a, focus) - this.distanceTo(b, focus),
-      );
+      .sort((a, b) => this.distanceTo(a, focus) - this.distanceTo(b, focus));
     for (const chunk of pending) {
       if (built >= budget) break;
       this.build(chunk);

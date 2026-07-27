@@ -318,11 +318,7 @@ function stampSource(
       if (strength > vision.cells[k]!) vision.cells[k] = strength;
       // Recorded as explored only if it was seen well enough to count — otherwise a sliver of light
       // past a ridge would map the ground behind it.
-      if (
-        explored &&
-        strength >= VISIBLE_THRESHOLD * STRENGTH_MAX &&
-        setExplored(explored, k)
-      ) {
+      if (explored && strength >= VISIBLE_THRESHOLD * STRENGTH_MAX && setExplored(explored, k)) {
         out.newlyExplored++;
       }
     }

@@ -77,12 +77,7 @@ function project(
  * click costs a single terrain march rather than one per unit. Reuses the existing
  * primitive, whose own header calls itself the natural line-of-sight tool.
  */
-function occluded(
-  target: PickTarget,
-  camera: Camera,
-  field: Heightfield,
-  lift: number,
-): boolean {
+function occluded(target: PickTarget, camera: Camera, field: Heightfield, lift: number): boolean {
   const ox = camera.position.x;
   const oy = camera.position.y;
   const oz = camera.position.z;

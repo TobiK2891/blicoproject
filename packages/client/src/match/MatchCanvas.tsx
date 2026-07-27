@@ -117,7 +117,9 @@ export function MatchCanvas(props: { code: string | null }) {
       try {
         setup = props.code
           ? await joinMatch(props.code, session, setProgress)
-          : await sandboxSetup({ onProgress: (p) => setProgress({ phase: p.phase, fraction: p.fraction }) });
+          : await sandboxSetup({
+              onProgress: (p) => setProgress({ phase: p.phase, fraction: p.fraction }),
+            });
       } catch (error) {
         if (!disposed) setFailed(error instanceof Error ? error.message : String(error));
         return;
@@ -186,7 +188,8 @@ export function MatchCanvas(props: { code: string | null }) {
 
       const centreOnSelection = () => {
         const mine = driver.state.units.filter(
-          (unit) => unit.owner === driver.localSlot && (selection.size === 0 || selection.has(unit.id)),
+          (unit) =>
+            unit.owner === driver.localSlot && (selection.size === 0 || selection.has(unit.id)),
         );
         if (mine.length === 0) return;
         const x = mine.reduce((sum, unit) => sum + unit.x, 0) / mine.length;
@@ -355,9 +358,7 @@ export function MatchCanvas(props: { code: string | null }) {
         );
 
         const me = driver.state.players.find((player) => player.slot === driver.localSlot);
-        model.setPauseCooldown(
-          me ? pauseCooldownSeconds(driver.state.tick, me.lastPauseTick) : 0,
-        );
+        model.setPauseCooldown(me ? pauseCooldownSeconds(driver.state.tick, me.lastPauseTick) : 0);
 
         if (network) {
           model.setBehind(network.driver.behind);
@@ -472,21 +473,21 @@ export function MatchCanvas(props: { code: string | null }) {
 
       <Show when={ready() !== null && clock() !== null}>
         <Hud
-            model={model}
-            actions={actions}
-            clock={clock()!}
-            localSlot={ready()!.driver.localSlot}
-            networked={props.code !== null}
-            bakeHash={ready()!.bakeHash}
-            minimapRef={(element) => {
-              minimapCanvas = element;
-              attachMinimap?.();
-            }}
-            minimapOpen={minimapOpen()}
-            onMinimapPointer={(event) => onMinimapPointer(event)}
-            onToggleMinimap={toggleMinimap}
-            onOpenMenu={() => setSheetOpen(true)}
-          />
+          model={model}
+          actions={actions}
+          clock={clock()!}
+          localSlot={ready()!.driver.localSlot}
+          networked={props.code !== null}
+          bakeHash={ready()!.bakeHash}
+          minimapRef={(element) => {
+            minimapCanvas = element;
+            attachMinimap?.();
+          }}
+          minimapOpen={minimapOpen()}
+          onMinimapPointer={(event) => onMinimapPointer(event)}
+          onToggleMinimap={toggleMinimap}
+          onOpenMenu={() => setSheetOpen(true)}
+        />
       </Show>
 
       {/*

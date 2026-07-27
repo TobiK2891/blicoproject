@@ -210,7 +210,12 @@ export function MapEditor() {
                 onChange={(e) => editor.setSeed(Number(e.currentTarget.value))}
               />
             </label>
-            <button type="button" class="ed-primary" disabled={busy()} onClick={() => editor.reroll()}>
+            <button
+              type="button"
+              class="ed-primary"
+              disabled={busy()}
+              onClick={() => editor.reroll()}
+            >
               {t("editor.reroll")}
             </button>
           </div>
@@ -363,7 +368,12 @@ export function MapEditor() {
             },
             metres,
           )}
-          <button type="button" class="ed-ghost wide" disabled={busy()} onClick={() => editor.resetSpawns()}>
+          <button
+            type="button"
+            class="ed-ghost wide"
+            disabled={busy()}
+            onClick={() => editor.resetSpawns()}
+          >
             {t("editor.respawn")}
           </button>
         </section>

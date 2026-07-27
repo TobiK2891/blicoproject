@@ -30,13 +30,7 @@
 import { PATH_BUDGET_PER_QUERY } from "../config";
 import type { PathPoint } from "../types";
 import { IntHeap } from "./heap";
-import {
-  nodeCenterX,
-  nodeCenterZ,
-  pathSizeFor,
-  sameRegion,
-  type PathGrid,
-} from "./grid";
+import { nodeCenterX, nodeCenterZ, pathSizeFor, sameRegion, type PathGrid } from "./grid";
 import { lineClear, stringPull, type FineNav } from "./los";
 
 /** Octile step costs. Integers, so no float ever enters the search. */

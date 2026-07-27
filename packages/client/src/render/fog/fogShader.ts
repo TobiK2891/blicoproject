@@ -128,11 +128,7 @@ ${opaque}}
  * materials already have one, and overwriting it would silently drop the hybrid shading and the
  * Gerstner waves.
  */
-export function patchFogMaterial(
-  material: Material,
-  fog: FogMask,
-  role: WorldMaterialRole,
-): void {
+export function patchFogMaterial(material: Material, fog: FogMask, role: WorldMaterialRole): void {
   const previous = material.onBeforeCompile?.bind(material);
   const instanced = role === "scatter";
 

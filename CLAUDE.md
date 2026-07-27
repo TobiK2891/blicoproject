@@ -12,11 +12,15 @@ architectural change**; it is probably already decided there.
 
 ```bash
 pnpm dev          # client on http://localhost:5273
+pnpm dev:server   # server on http://localhost:8887 (HTTP + WebSocket, one port)
 pnpm test         # Vitest, all packages
 pnpm typecheck    # tsc -b + client noEmit
 pnpm lint         # ESLint, must be clean (0 warnings)
 pnpm format       # Prettier
 ```
+
+Multiplayer needs both running. Two browser windows on 5273 is the supported way to
+play-test; tokens are kept per tab in `sessionStorage` precisely so that works.
 
 ## Invariants — do not break these
 
@@ -40,9 +44,22 @@ pnpm format       # Prettier
    pure function of the bake and two peers derive different rivers. (ADR 0014)
 7. **No god files.** Past ~400 lines, split. One concern per module.
 8. **Bump the right version.** `TRANSPORT_VERSION` / `SIM_VERSION` /
-   `MAP_FORMAT_VERSION` are separate on purpose. (ADR 0012)
+   `MAP_FORMAT_VERSION` are separate on purpose. (ADR 0012) The golden-run test is what
+   enforces the `SIM_VERSION` half: change the simulation and it fails until you bump.
 9. **three.js stays pinned at r184.** The water and terrain materials patch its
-   internal shader chunks by name. (ADR 0002)
+   internal shader chunks by name. (ADR 0002) `shaderGuard.test.ts` asserts every
+   patched chunk name still exists.
+10. **Every protocol bound lives in `protocol/limits.ts`.** One home, imported by the
+    schema AND by the code that enforces it. The predecessor's command cap existed in a
+    schema and was never wired to the server. (ADR 0024)
+11. **A client never steps from local input.** A command goes out for a future tick and
+    affects this tab only when it comes back inside `tickCommands`. That is what makes
+    dropping a late command deterministic, and what removes any need for rollback.
+    (ADR 0024)
+12. **Nothing in the UI may reveal what the fog hides.** Visibility is filtered once per
+    frame into one array; no render layer reads the fog itself, the minimap's overlay is
+    written in the same pass as the shader's mask, and every log entry carries
+    `visibleTo` as a required field. (ADR 0021)
 
 ## Conventions
 
@@ -67,17 +84,30 @@ dissolving landmasses).
 **Change a generator constant → run that test and read the numbers.** If a change
 makes the table worse, it is wrong regardless of how it looks in one screenshot.
 
+## Tuning is measured, part two
+
+`packages/shared/src/sim/budget.test.ts` does for the simulation what `terrain/budget`
+does for the generator: `analyseBake` ms, context build ms, held bytes, corner-to-corner
+`findPath` ms **and expansions used**, pad application ms including the navigation
+relabel, 1 000 ticks of `step`, checksum ms, snapshot bytes, fog cells revealed per 100 m
+walked. It caught a 48.5 ms path query — one whole tick, with sixteen allowed.
+
 ## Current state
 
-- ✅ Monorepo, tooling, docs, ADRs
+- ✅ Monorepo, tooling, docs, 26 ADRs
 - ✅ Terrain core in `shared` — heightfield, noise, erosion, hydrology, biomes,
-  scatter, overrides, spawns, nav, pads, recipe, bake, raycast
+  scatter, overrides, spawns, nav, pads, recipe, bake, raycast, `analyseBake`
+- ✅ Simulation in `shared/sim` — state, commands, one A\*, movement, pause,
+  settlements, fog, checksum, snapshot, golden run
 - ✅ Client shell — i18n with interpolation and plurals, theme, menu, settings, audio
-- ✅ Renderer — chunked terrain with LOD and skirts, hybrid shading, Gerstner water,
-  rivers, lakes, procedural scatter with distance bands
+- ✅ Renderer — chunked terrain, hybrid shading, Gerstner water, rivers, lakes,
+  procedural scatter with distance bands, fog in the materials
 - ✅ Map creator — worker-driven generation, height/biome/density brushes, undo,
   spawn tool, eight analysis overlays, recipe save/load/autosave, bake + hash
-- ⬜ Server: lobby, lockstep relay, bake content store, saved games
-- ⬜ Simulation
+- ✅ Server — lobby with three join routes, relay with a submit deadline, authoritative
+  simulation, content-addressed bake store, match persistence, dormant matches
+- ✅ Match UI — HUD grid, minimap, camera, selection, orders, pause, F1 sheet
+- ⬜ Economy: resources, production, buildings
+- ⬜ Combat and victory conditions
 
-154 tests. Known gaps are listed at the end of `docs/ARCHITECTURE.md`.
+441 tests. Known gaps are listed at the end of `docs/ARCHITECTURE.md`.

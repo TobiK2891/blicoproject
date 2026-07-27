@@ -70,7 +70,15 @@ function mazeContext(sizeKey: MapSizeKey): SimContext {
     { x: (size - 4) * CELL_SIZE, z: (size - 4) * CELL_SIZE },
   ];
   return buildSimContext(
-    { size, cellSize: CELL_SIZE, seed: 7, field, walkable, isWater: new Uint8Array(size * size), spawns },
+    {
+      size,
+      cellSize: CELL_SIZE,
+      seed: 7,
+      field,
+      walkable,
+      isWater: new Uint8Array(size * size),
+      spawns,
+    },
     "d".repeat(64),
   );
 }
@@ -127,7 +135,15 @@ function scatteredContext(sizeKey: MapSizeKey): SimContext {
     { x: (size - 4) * CELL_SIZE, z: (size - 4) * CELL_SIZE },
   ];
   return buildSimContext(
-    { size, cellSize: CELL_SIZE, seed: 7, field, walkable, isWater: new Uint8Array(size * size), spawns },
+    {
+      size,
+      cellSize: CELL_SIZE,
+      seed: 7,
+      field,
+      walkable,
+      isWater: new Uint8Array(size * size),
+      spawns,
+    },
     "c".repeat(64),
   );
 }
@@ -228,8 +244,22 @@ function measure(sizeKey: MapSizeKey): Measured {
   // One order each, so movement, separation and path consumption all run every tick rather
   // than measuring an idle loop.
   const orders: Command[] = [
-    { type: "moveUnits", owner: 0, unitIds: [1], x: ctx.spawns[1]!.x, z: ctx.spawns[1]!.z, queue: false },
-    { type: "moveUnits", owner: 1, unitIds: [2], x: ctx.spawns[0]!.x, z: ctx.spawns[0]!.z, queue: false },
+    {
+      type: "moveUnits",
+      owner: 0,
+      unitIds: [1],
+      x: ctx.spawns[1]!.x,
+      z: ctx.spawns[1]!.z,
+      queue: false,
+    },
+    {
+      type: "moveUnits",
+      owner: 1,
+      unitIds: [2],
+      x: ctx.spawns[0]!.x,
+      z: ctx.spawns[0]!.z,
+      queue: false,
+    },
   ];
   state = step(state, orders, DEFAULT_GAME_CONFIG, runtime);
 

@@ -121,16 +121,51 @@ function script(): Map<number, Command[]> {
   const at = (tick: number, ...commands: Command[]): [number, Command[]] => [tick, commands];
   return new Map([
     // Both players walk toward the gap.
-    at(1, { type: "moveUnits", owner: 0, unitIds: [1], x: 39 * CELL_SIZE, z: 31 * CELL_SIZE, queue: false }),
-    at(1, { type: "moveUnits", owner: 1, unitIds: [2], x: 42 * CELL_SIZE, z: 31 * CELL_SIZE, queue: false }),
+    at(1, {
+      type: "moveUnits",
+      owner: 0,
+      unitIds: [1],
+      x: 39 * CELL_SIZE,
+      z: 31 * CELL_SIZE,
+      queue: false,
+    }),
+    at(1, {
+      type: "moveUnits",
+      owner: 1,
+      unitIds: [2],
+      x: 42 * CELL_SIZE,
+      z: 31 * CELL_SIZE,
+      queue: false,
+    }),
     // Slot 0 queues a second leg through the gap.
-    at(40, { type: "moveUnits", owner: 0, unitIds: [1], x: 45 * CELL_SIZE, z: 31 * CELL_SIZE, queue: true }),
+    at(40, {
+      type: "moveUnits",
+      owner: 0,
+      unitIds: [1],
+      x: 45 * CELL_SIZE,
+      z: 31 * CELL_SIZE,
+      queue: true,
+    }),
     // Slot 1 changes its mind.
     at(120, { type: "stopUnits", owner: 1, unitIds: [2] }),
-    at(140, { type: "moveUnits", owner: 1, unitIds: [2], x: 50 * CELL_SIZE, z: 50 * CELL_SIZE, queue: false }),
+    at(140, {
+      type: "moveUnits",
+      owner: 1,
+      unitIds: [2],
+      x: 50 * CELL_SIZE,
+      z: 50 * CELL_SIZE,
+      queue: false,
+    }),
     // Slot 1 pauses; slot 0's order during the pause must be refused.
     at(200, { type: "pauseMatch", owner: 1 }),
-    at(210, { type: "moveUnits", owner: 0, unitIds: [1], x: 30 * CELL_SIZE, z: 30 * CELL_SIZE, queue: false }),
+    at(210, {
+      type: "moveUnits",
+      owner: 0,
+      unitIds: [1],
+      x: 30 * CELL_SIZE,
+      z: 30 * CELL_SIZE,
+      queue: false,
+    }),
     // Slot 0 may resume only after the free window.
     at(300, { type: "resumeMatch", owner: 0 }),
     at(200 + PAUSE_FREE_RESUME_TICKS + 1, { type: "resumeMatch", owner: 0 }),
@@ -265,7 +300,14 @@ describe("pause rules", () => {
     // The load-bearing property. The relay knows nothing about pausing and keeps
     // broadcasting, which is the only reason a resume can arrive at all.
     let state = run1(fresh(), [
-      { type: "moveUnits", owner: 0, unitIds: [1], x: 20 * CELL_SIZE, z: 40 * CELL_SIZE, queue: false },
+      {
+        type: "moveUnits",
+        owner: 0,
+        unitIds: [1],
+        x: 20 * CELL_SIZE,
+        z: 40 * CELL_SIZE,
+        queue: false,
+      },
     ]);
     for (let k = 0; k < 20; k++) state = run1(state, []);
     const before = { x: state.units[0]!.x, z: state.units[0]!.z, tick: state.tick };
@@ -282,7 +324,14 @@ describe("pause rules", () => {
 
   it("resumes movement in the same tick the resume is applied", () => {
     let state = run1(fresh(), [
-      { type: "moveUnits", owner: 0, unitIds: [1], x: 20 * CELL_SIZE, z: 40 * CELL_SIZE, queue: false },
+      {
+        type: "moveUnits",
+        owner: 0,
+        unitIds: [1],
+        x: 20 * CELL_SIZE,
+        z: 40 * CELL_SIZE,
+        queue: false,
+      },
     ]);
     state = run1(state, [{ type: "pauseMatch", owner: 0 }]);
     const held = state.units[0]!.x;
@@ -295,7 +344,16 @@ describe("pause rules", () => {
     let state = run1(fresh(), [{ type: "pauseMatch", owner: 0 }]);
     state = run1(
       state,
-      [{ type: "moveUnits", owner: 0, unitIds: [1], x: 20 * CELL_SIZE, z: 40 * CELL_SIZE, queue: false }],
+      [
+        {
+          type: "moveUnits",
+          owner: 0,
+          unitIds: [1],
+          x: 20 * CELL_SIZE,
+          z: 40 * CELL_SIZE,
+          queue: false,
+        },
+      ],
       events,
     );
     expect(state.units[0]!.path.length).toBe(0);
@@ -418,7 +476,10 @@ describe("checksum sensitivity", () => {
     ],
     [
       "player.control",
-      (s) => ({ ...s, players: [{ ...s.players[0]!, control: Control.Away }, ...s.players.slice(1)] }),
+      (s) => ({
+        ...s,
+        players: [{ ...s.players[0]!, control: Control.Away }, ...s.players.slice(1)],
+      }),
     ],
     [
       "player.lastPauseTick",
@@ -438,7 +499,10 @@ describe("checksum sensitivity", () => {
     ],
     [
       "unit.pathSeg",
-      (s) => ({ ...s, units: [{ ...s.units[0]!, pathSeg: s.units[0]!.pathSeg + 1 }, ...s.units.slice(1)] }),
+      (s) => ({
+        ...s,
+        units: [{ ...s.units[0]!, pathSeg: s.units[0]!.pathSeg + 1 }, ...s.units.slice(1)],
+      }),
     ],
     [
       "unit.path contents",

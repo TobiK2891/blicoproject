@@ -133,7 +133,9 @@ export async function ensureBakeUploaded(
   onProgress?.({ phase: "uploading", fraction: -1 });
   const response = await fetch(bakeUrl(hash), { method: "PUT", body: bytes });
   if (!response.ok) {
-    throw new Error(`upload ${hash.slice(0, 12)}…: HTTP ${response.status} ${await response.text()}`);
+    throw new Error(
+      `upload ${hash.slice(0, 12)}…: HTTP ${response.status} ${await response.text()}`,
+    );
   }
   onProgress?.({ phase: "done", fraction: 1 });
 }

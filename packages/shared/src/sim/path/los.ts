@@ -63,13 +63,7 @@ export function walkableAt(nav: FineNav, x: number, z: number): boolean {
  * Both endpoints are tested too — a caller may hand in a start position that a build pad
  * has since made unwalkable.
  */
-export function lineClear(
-  nav: FineNav,
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number,
-): boolean {
+export function lineClear(nav: FineNav, ax: number, az: number, bx: number, bz: number): boolean {
   const dx = bx - ax;
   const dz = bz - az;
   const length = Math.sqrt(dx * dx + dz * dz);

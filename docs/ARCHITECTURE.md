@@ -34,11 +34,14 @@ See [ADR 0009](adr/0009-heightfield-as-terrain-truth.md).
 ```
 packages/
   shared/    Engine library. Pure: no DOM, no three.js, no network, no clock.
-    terrain/   The heightfield and everything derived from it (15 modules)
-    protocol/  Wire identifiers and schemas
+    terrain/   The heightfield and everything derived from it
+    sim/       The simulation: state, commands, step, paths, fog, checksum, snapshot
+    protocol/  Wire schemas, and every protocol bound in one place
     version.ts Three independent version constants
-  client/    Solid.js UI, three.js renderer, map editor
-  server/    Lobby, lockstep relay, bake content store  (not yet created)
+  client/    Solid.js UI, three.js renderer, map editor, match view and HUD
+    net/       Socket, lockstep client, bake transfer, session
+    match/     Match view, driver, HUD, minimap
+  server/    Lobby, lockstep relay, authoritative simulation, bake and match stores
 docs/
   ARCHITECTURE.md   this file
   adr/              decision records + index
@@ -143,9 +146,40 @@ See [ADR 0005](adr/0005-map-recipe-and-bake.md) and [ADR 0015](adr/0015-procedur
 ## Netcode: deterministic lockstep
 
 Commands over the wire, never state, so bandwidth is independent of unit count. The
-predecessor's relay design is reused: fixed 20 Hz tick, input delay, slot-keyed
-command buckets, FNV-1a checksums for desync detection, seat/token model for
-reconnection.
+predecessor's relay design is reused in its **shape**: fixed 20 Hz tick, input delay,
+slot-keyed command buckets, FNV-1a checksums for desync detection, seat/token model
+for reconnection. Three of its defects are fixed at birth, and the reasoning is in
+[ADR 0024](adr/0024-relay-deadline-and-ungriefable-pause.md):
+
+- A **submit deadline** anchored on the first arrival for a tick, so one slow peer
+  costs everybody 250 ms once rather than up to sixty seconds. The predecessor could
+  hang that long because the server has no tick clock — nothing was scheduled that
+  would have noticed.
+- **Command caps at three levels** — Zod, a server re-check, and the socket's
+  `maxPayload`. Its cap existed in a schema and was never wired.
+- **Absence pauses nothing.** A disconnected slot leaves the must-submit set
+  immediately, the ticks keep flowing, and a system `setControl` takes its units out
+  of that player's hands at a tick every peer agrees on. Pause is a separate game
+  feature with a 60 s per-player cooldown and free resumption by anyone after 30 s, so
+  the way out never depends on the person who paused.
+
+The **server keeps its own copy of the simulation**. That buys a rejoin that hands
+over a snapshot instead of replaying tens of thousands of ticks, a ground truth to
+compare checksums against rather than a majority vote, and resistance to a client that
+lies. It is confined to `match/authority.ts`, so a pure-relay mode would be a matter of
+not constructing it.
+
+A **`contextHash` handshake** gates every join: the client derives its world from the
+bake and compares `contextFingerprint` against the server's. That is worth more than the
+bake hash — that proves two peers hold the same *bytes*, this proves they derived the
+same **walkability** from them, which is the one assumption ADR 0004 states and nothing
+else checked.
+
+A match with no connections goes **dormant** — persisted, its context released — and the
+first `rejoinByCode` rebuilds it. Booting only reads and validates the saved files; the
+expensive derivation is lazy, because the predecessor built a full `SimContext` per file
+at boot, which is about a minute of hydrology for fifty large maps before the first
+socket is accepted.
 
 The determinism requirement is **split in two**, which is the one genuinely new idea
 here:
@@ -199,6 +233,37 @@ runtime: ~2 s on the largest map). Tools:
 The overlays are not a nicety: without them the erosion and hydrology parameters are
 tuned blind.
 
+## The match
+
+Everything between the main menu and the map. Lobby → netcode → simulation → renderer →
+HUD is one axis, and everything later hangs off it.
+
+- **One settler group per player**, selectable and movable, and one action beyond
+  walking: **found a settlement**, which levels a plateau. That is the only runtime
+  change to terrain elevation, and it is the smallest command that exercises the whole
+  coupling chain — state, derived terrain, navigation, scatter, chunk geometry, minimap.
+  ([ADR 0026](adr/0026-a-pad-relabels-navigation.md))
+- **Fog of war in three states**, painted into the world's own materials rather than
+  onto a plane, with graded height-aware visibility so hills obscure and only mountains
+  hide. ([ADR 0021](adr/0021-fog-of-war-in-the-material.md))
+- **Selection and orders pick against simulation state**, not against meshes, so
+  `InstancedMesh` stays possible and the UI cannot select something the simulation does
+  not have. ([ADR 0022](adr/0022-picking-against-sim-state.md))
+- **One A\*** on a 32 m grid built by conservative 2×2 AND aggregation, integer octile
+  costs, partial paths into the unexplored.
+  ([ADR 0025](adr/0025-one-astar-on-a-conservative-grid.md))
+- **The HUD is one CSS grid** with `pointer-events: none`, so the world stays clickable
+  through the layout, plus a collapsible minimap whose fog layer is written in the same
+  pass as the shader's mask. ([ADR 0023](adr/0023-hud-is-a-css-grid.md))
+- **Two ways to a map, one hash.** Pick a baked map from the editor, or generate one in
+  the lobby. Both end at a content hash the server holds; a rematch transfers nothing.
+- **Three ways in** — a typed code, the public lobby list, and "my games" scoped by
+  device id. The device id scopes the *listing* only; the 192-bit resume token is what
+  authorises.
+
+Deliberately absent in this scope: resources, combat, victory conditions, teams, and
+ghosts of foreign units.
+
 ## Roadmap
 
 | Stage | State |
@@ -208,8 +273,11 @@ tuned blind.
 | Client shell — i18n, theme, menu, audio, settings | ✅ |
 | Renderer — terrain, water, scatter | ✅ |
 | Map creator | ✅ |
-| Server — lobby, lockstep relay, bake content store, saved games | planned |
-| Simulation — units, buildings, economy, combat | planned |
+| Simulation — units, paths, pause, settlements, fog, checksum, snapshot | ✅ |
+| Server — lobby, relay, authority, bake and match stores, dormant matches | ✅ |
+| Match UI — HUD, minimap, camera, selection, orders | ✅ |
+| Economy — resources, production, buildings | planned |
+| Combat and victory conditions | planned |
 
 ## Known gaps
 
@@ -229,11 +297,21 @@ Things deliberately left unfinished, so nobody has to rediscover them:
 - **Scatter still pops on zoom.** Streaming is keyed to the camera TARGET, which
   makes orbiting stable, but zooming genuinely changes distance and so crosses band
   boundaries. Hysteresis or a cross-fade would smooth it.
-- **No pathfinding**, only walkability and connected regions. A* over the nav
-  raster with string-pulling is the intended shape. ([ADR 0008](adr/0008-continuous-world-space.md))
-- **No bake store** on either side yet — the editor computes and shows the hash, but
-  nothing caches or serves it. ([ADR 0005](adr/0005-map-recipe-and-bake.md))
-- **Scatter has no clearance** around structures, because there are no structures.
+- **A 16 m corridor one nav cell wide is unreachable.** The path grid aggregates 2×2
+  with AND, which can only be more conservative than the terrain, never less. On a
+  4–16 km map that is a one-cell land bridge; it is made visible by the editor's path
+  overlay rather than hidden. ([ADR 0025](adr/0025-one-astar-on-a-conservative-grid.md))
+- **Vision cost scales with source count.** 8 players × 1 unit is ~1.9 M arithmetic
+  operations per second; 200 units each would be two orders of magnitude more. The
+  mitigations are identified and none is implemented, because none is needed yet.
+  ([ADR 0021](adr/0021-fog-of-war-in-the-material.md))
+- **A pad relabels navigation completely**, 5–10 ms on the largest map. Bounded by the
+  per-player pad cap and one pad per tick, so it is spread rather than summed — but it
+  is not free. ([ADR 0026](adr/0026-a-pad-relabels-navigation.md))
+- **Nothing reclaims a pad.** There is no demolition, so `padCount` only rises.
+- **Deploy-capability is built but unverified.** Nothing is hardcoded — port, host, data
+  directory, retention and `wss://` all derive from the environment or from
+  `location.protocol` — and it has only ever run on one machine.
 - **Rerolling a seed can leave a sculpted plateau** floating over unrelated terrain.
   Detectable, not currently flagged. ([ADR 0006](adr/0006-derived-by-default-delta-where-painted.md))
 - **`CREDITS.md` files are not surfaced in the UI.** Required before any public
@@ -243,9 +321,22 @@ Things deliberately left unfinished, so nobody has to rediscover them:
 
 The predecessor's entire simulation (~9000 lines of Catan-like rules), its
 island/node map model, its 20 in-match render layers, its HUD, and 459 of its 486
-i18n keys. Also three known defects, each fixed structurally rather than reproduced:
-inlined map data in match files ([ADR 0005](adr/0005-map-recipe-and-bake.md)), a
-single version number covering transport and gameplay together
-([ADR 0012](adr/0012-split-version-numbers.md)), and an all-wait lockstep relay with
-no submit deadline (recorded in [ADR 0004](adr/0004-deterministic-lockstep.md) for
-when the server is built).
+i18n keys. Also six known defects, each fixed structurally rather than reproduced:
+
+| Defect there | Fix here |
+| --- | --- |
+| Match files inlined the whole map — 5.2 MB, >99.9 % map data, shipped three times per match | A 64-character content hash; a rematch transfers nothing ([ADR 0005](adr/0005-map-recipe-and-bake.md)) |
+| One version number covered transport and gameplay, reached 20, and left 27 saves unreadable | Three independent numbers gating at three depths ([ADR 0012](adr/0012-split-version-numbers.md)) |
+| An all-wait relay with no submit deadline and no server tick clock — one slow peer blocked everyone for up to 60 s | A 250 ms deadline anchored on the first arrival for the tick ([ADR 0024](adr/0024-relay-deadline-and-ungriefable-pause.md)) |
+| Absence paused the whole match — a weapon among eight players | Absence pauses nothing; pause is a separate feature with a cooldown and third-party resumption ([ADR 0024](adr/0024-relay-deadline-and-ungriefable-pause.md)) |
+| Path grids built from five arbitrary probes per cell with OR semantics, so ships crossed gaps narrower than a cell | 2×2 AND aggregation, which can only be conservative ([ADR 0025](adr/0025-one-astar-on-a-conservative-grid.md)) |
+| A fog plane at y = 0 that could not occlude high terrain, and every layer had to remember to check it | Fog painted into the materials themselves, through one funnel ([ADR 0021](adr/0021-fog-of-war-in-the-material.md)) |
+
+Two more were found in this codebase's own new code before they could ship, both of the
+same shape — an unbounded field driving an allocation across a trust boundary.
+`decodeBake` did `JSON.parse(json) as BakeHeader` and then sized an `Int16Array` from
+`header.size²`, so `size: 100000` asked for 20 GB; `SnapshotSchema.size` was unbounded
+and `fromSnapshot` builds one explored bitset per player from it, so the same value asked
+for 1.25 GB per player. Both are now bounded in Zod, and in both cases the identity check
+that would have caught the value runs *after* the allocation — which is exactly why the
+bound has to live in the schema.

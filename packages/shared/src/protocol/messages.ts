@@ -56,7 +56,11 @@ export const C2SSchema = z.discriminatedUnion("t", [
    * else tests. And a seat is not added to the must-submit set until it arrives, so a three-second
    * map download cannot force the relay onto its deadline path sixty times over.
    */
-  z.object({ t: z.literal("simReady"), contextHash: Hex8, fromTick: z.number().int().nonnegative() }),
+  z.object({
+    t: z.literal("simReady"),
+    contextHash: Hex8,
+    fromTick: z.number().int().nonnegative(),
+  }),
 
   z.object({
     t: z.literal("submitCommands"),

@@ -103,7 +103,13 @@ const move = (owner: number, i: number, j: number): WireCommand => ({
  */
 function plan(): Map<number, { slot: 0 | 1; commands: WireCommand[] }[]> {
   return new Map([
-    [2, [{ slot: 0, commands: [move(0, 30, 31)] }, { slot: 1, commands: [move(1, 34, 31)] }]],
+    [
+      2,
+      [
+        { slot: 0, commands: [move(0, 30, 31)] },
+        { slot: 1, commands: [move(1, 34, 31)] },
+      ],
+    ],
     [40, [{ slot: 1, commands: [{ type: "stopUnits", owner: 1, unitIds: [2] }] }]],
     [60, [{ slot: 0, commands: [{ type: "pauseMatch", owner: 0 }] }]],
     // Refused during the pause, so the batch carries a command that changes nothing — which the replay
@@ -126,11 +132,15 @@ function runServer(): { batches: TickBatch[]; snapshot: Snapshot; tick: number }
       if (frame.t !== "tickCommands") return;
       // Deep-copied, because the replay must not be handed the same arrays the authority stepped — that
       // would hide a mutation bug on either side.
-      batches.push(JSON.parse(JSON.stringify({
-        tick: frame.tick,
-        system: frame.system,
-        perPlayer: frame.perPlayer,
-      })) as TickBatch);
+      batches.push(
+        JSON.parse(
+          JSON.stringify({
+            tick: frame.tick,
+            system: frame.system,
+            perPlayer: frame.perPlayer,
+          }),
+        ) as TickBatch,
+      );
     },
   };
 

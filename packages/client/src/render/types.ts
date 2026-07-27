@@ -1,4 +1,11 @@
-import type { BiomeField, Heightfield, NavField, Spawn, SpawnAnalysis, SpawnContext } from "@blico/shared";
+import type {
+  BiomeField,
+  Heightfield,
+  NavField,
+  Spawn,
+  SpawnAnalysis,
+  SpawnContext,
+} from "@blico/shared";
 
 /**
  * What the renderer needs from an analysis — deliberately NARROWER than

@@ -1,11 +1,4 @@
-import {
-  BufferAttribute,
-  BufferGeometry,
-  Group,
-  Line,
-  LineBasicMaterial,
-  LineLoop,
-} from "three";
+import { BufferAttribute, BufferGeometry, Group, Line, LineBasicMaterial, LineLoop } from "three";
 import type { GroundSampler } from "../core/models";
 
 /**
@@ -91,10 +84,7 @@ export class SelectionRings {
   }
 
   /** Draw a ring around each position. Pool grows on demand and never shrinks. */
-  update(
-    positions: readonly { x: number; z: number }[],
-    groundAt: GroundSampler,
-  ): void {
+  update(positions: readonly { x: number; z: number }[], groundAt: GroundSampler): void {
     while (this.pool.length < positions.length) {
       const line = makeLine(RING_SEGMENTS, this.opts.colour, true);
       this.pool.push(line);

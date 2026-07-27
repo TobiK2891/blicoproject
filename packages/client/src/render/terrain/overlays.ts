@@ -1,8 +1,5 @@
 import { Color } from "three";
-import {
-  BIOME_COLORS,
-  type VertexColorFn,
-} from "./palette";
+import { BIOME_COLORS, type VertexColorFn } from "./palette";
 import {
   MAX_WALK_SLOPE,
   riverThresholdCells,
@@ -26,14 +23,7 @@ import type { ViewHydrology } from "../types";
  */
 
 export type OverlayMode =
-  | "terrain"
-  | "elevation"
-  | "slope"
-  | "moisture"
-  | "flow"
-  | "biome"
-  | "vegetation"
-  | "walkable";
+  "terrain" | "elevation" | "slope" | "moisture" | "flow" | "biome" | "vegetation" | "walkable";
 
 export const OVERLAY_MODES: OverlayMode[] = [
   "terrain",
@@ -115,10 +105,7 @@ const REGION_COLORS = [
  * `terrain` returns null, meaning "use the natural biome colouring and the shaded
  * material".
  */
-export function makeOverlayColorFn(
-  mode: OverlayMode,
-  ctx: OverlayContext,
-): VertexColorFn | null {
+export function makeOverlayColorFn(mode: OverlayMode, ctx: OverlayContext): VertexColorFn | null {
   if (mode === "terrain") return null;
   const { field, hydrology, biomeField, nav } = ctx;
   const { size, data } = field;

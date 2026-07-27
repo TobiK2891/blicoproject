@@ -28,10 +28,18 @@ const TokenSchema = z
   .regex(/^[A-Za-z0-9_-]{32}$/, "token: expected 32 base64url characters");
 
 export const StoredSeatSchema = z.object({
-  slot: z.number().int().min(0).max(LOBBY_LIMITS.maxPlayers - 1),
+  slot: z
+    .number()
+    .int()
+    .min(0)
+    .max(LOBBY_LIMITS.maxPlayers - 1),
   name: z.string().min(1).max(LOBBY_LIMITS.nameMaxLen),
   color: PlayerColorSchema,
-  spawnIndex: z.number().int().min(0).max(LOBBY_LIMITS.maxPlayers - 1),
+  spawnIndex: z
+    .number()
+    .int()
+    .min(0)
+    .max(LOBBY_LIMITS.maxPlayers - 1),
   token: TokenSchema,
   deviceId: z.string().max(64).nullable(),
   awaySinceTick: z.number().int().min(0),

@@ -55,15 +55,7 @@ export function screenToTerrain(
   field: Heightfield,
 ): TerrainHit | null {
   const { origin, direction } = screenRay(clientX, clientY, dom, camera);
-  return raycastTerrain(
-    field,
-    origin.x,
-    origin.y,
-    origin.z,
-    direction.x,
-    direction.y,
-    direction.z,
-  );
+  return raycastTerrain(field, origin.x, origin.y, origin.z, direction.x, direction.y, direction.z);
 }
 
 /**
@@ -77,14 +69,7 @@ export function screenToSeaLevel(
   camera: Camera,
 ): { x: number; z: number } | null {
   const { origin, direction } = screenRay(clientX, clientY, dom, camera);
-  return raycastSeaLevel(
-    origin.x,
-    origin.y,
-    origin.z,
-    direction.x,
-    direction.y,
-    direction.z,
-  );
+  return raycastSeaLevel(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z);
 }
 
 /**
@@ -106,11 +91,7 @@ export function screenToGround(
 }
 
 /** Nearest heightfield vertex to a world position, clamped into the field. */
-export function worldToVertex(
-  field: Heightfield,
-  x: number,
-  z: number,
-): { i: number; j: number } {
+export function worldToVertex(field: Heightfield, x: number, z: number): { i: number; j: number } {
   const i = Math.round(x / field.cellSize);
   const j = Math.round(z / field.cellSize);
   const max = field.size - 1;

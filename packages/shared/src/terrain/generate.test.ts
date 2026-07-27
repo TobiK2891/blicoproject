@@ -97,9 +97,7 @@ describe("generateMap", () => {
       // could not hold the requested separation — which `separationUsed` reports.
       for (const issue of issues) {
         if (issue.code === "too-close") {
-          expect(analysis.spawnAnalysis.separationUsed).toBeLessThan(
-            params().spawn.minSeparation,
-          );
+          expect(analysis.spawnAnalysis.separationUsed).toBeLessThan(params().spawn.minSeparation);
         } else {
           expect(issue.code).toBe("__no_issue_expected__");
         }

@@ -42,9 +42,7 @@ export function StatusStrip(props: { model: HudModel; clock: MatchClock; network
         </Show>
       </div>
       <Show when={props.model.behind() > 0}>
-        <div class="hud-warn">
-          {t("match.status.behind", { ticks: props.model.behind() })}
-        </div>
+        <div class="hud-warn">{t("match.status.behind", { ticks: props.model.behind() })}</div>
       </Show>
       <Show when={props.model.resends() > 0}>
         {/* The visible half of the relay's drop rule. A late command is discarded and re-sent, and

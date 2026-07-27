@@ -90,9 +90,7 @@ function report(sizeKey: MapSizeKey, m: Measured): void {
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = sorted.length >> 1;
-  return sorted.length % 2 === 1
-    ? sorted[mid]!
-    : (sorted[mid - 1]! + sorted[mid]!) / 2;
+  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
 /**
@@ -137,11 +135,7 @@ describe("default parameters produce a playable map", () => {
   for (const sizeKey of sizes) {
     describe(sizeKey, () => {
       // The largest footprint runs a single seed; three would dominate the suite.
-      const m = measureSeeds(
-        sizeKey,
-        TEST_INTENSITY,
-        sizeKey === "large" ? [SEEDS[0]!] : SEEDS,
-      );
+      const m = measureSeeds(sizeKey, TEST_INTENSITY, sizeKey === "large" ? [SEEDS[0]!] : SEEDS);
       report(sizeKey, m);
 
       it("has a sensible land / sea split", () => {

@@ -135,9 +135,7 @@ export function scatterChunk(opts: ScatterOpts): ScatterInstance[] {
   if (!anyDensity) return [];
 
   const cols = Math.max(1, Math.ceil(chunkExtent / spacing));
-  const rng = makeRng(
-    streamSeed(seed, SALT_SCATTER, chunkY * 4096 + chunkX, KIND_INDEX[kind]),
-  );
+  const rng = makeRng(streamSeed(seed, SALT_SCATTER, chunkY * 4096 + chunkX, KIND_INDEX[kind]));
 
   // Local hash grid for the minimum-distance test. Cell size = minDist, so only
   // the 3×3 neighbourhood can possibly hold a conflicting point.

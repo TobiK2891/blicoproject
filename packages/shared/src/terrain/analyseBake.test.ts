@@ -13,13 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 import { analyseBake } from "./analyseBake";
-import {
-  BAKE_FORMAT_VERSION,
-  createBake,
-  decodeBake,
-  encodeBake,
-  type MapBake,
-} from "./bake";
+import { BAKE_FORMAT_VERSION, createBake, decodeBake, encodeBake, type MapBake } from "./bake";
 import { BakeHeaderSchema } from "./bake.schema";
 import { CELL_SIZE, MAP_SIZES } from "./field";
 import { generateMap } from "./generate";

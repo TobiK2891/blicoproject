@@ -12,7 +12,12 @@ import type { AnalysisExtras, ViewAnalysis, WorldSource } from "./types";
 import { createLights, createRenderer, createSky } from "./core/renderer";
 import { disposeScene } from "./core/dispose";
 import { loadProtos, type GroundSampler, type ModelProto } from "./core/models";
-import { resolveQuality, type QualityPreset, type QualityTier, type ResolvedTier } from "./core/quality";
+import {
+  resolveQuality,
+  type QualityPreset,
+  type QualityTier,
+  type ResolvedTier,
+} from "./core/quality";
 import { TerrainMesh } from "./terrain/chunkMesh";
 import { makeBiomeColorFn } from "./terrain/palette";
 import { createOverlayMaterial, createTerrainMaterial } from "./terrain/terrainMaterial";
@@ -299,11 +304,7 @@ export class TerrainView {
     this.rivers = buildRivers(this.world.hydrology.rivers, this.riverWater.material);
     if (this.rivers) this.waterGroup.add(this.rivers);
 
-    this.lakes = buildLakes(
-      this.world.field,
-      this.world.hydrology.lakes,
-      this.riverWater.material,
-    );
+    this.lakes = buildLakes(this.world.field, this.world.hydrology.lakes, this.riverWater.material);
     if (this.lakes) this.waterGroup.add(this.lakes);
   }
 

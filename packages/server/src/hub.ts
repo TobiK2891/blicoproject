@@ -687,5 +687,4 @@ export class Hub {
     }
     return games;
   }
-
 }

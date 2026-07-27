@@ -33,13 +33,7 @@ import {
 
 /** Named stages, for progress reporting and `editor.stage.<name>` i18n keys. */
 export type GenerationStage =
-  | "base"
-  | "erosion"
-  | "sculpt"
-  | "hydrology"
-  | "biomes"
-  | "navigation"
-  | "spawns";
+  "base" | "erosion" | "sculpt" | "hydrology" | "biomes" | "navigation" | "spawns";
 
 export const GENERATION_STAGES: GenerationStage[] = [
   "base",
@@ -131,9 +125,7 @@ export interface TerrainBase {
 export function generateBase(params: GeneratorParams, onProgress?: ProgressFn): TerrainBase {
   const report = makeReporter(["base", "erosion"], onProgress);
   const field = generateBaseElevation(params, (f) => report.stage("base", f));
-  const erosionStats = erode(field, params.seed, params.erosion, (f) =>
-    report.stage("erosion", f),
-  );
+  const erosionStats = erode(field, params.seed, params.erosion, (f) => report.stage("erosion", f));
   return {
     eroded: field.data,
     size: field.size,
@@ -206,13 +198,7 @@ export function analyse(
   report.stage("navigation", 1);
 
   report.stage("spawns", 0);
-  const spawnContext = buildSpawnContext(
-    field,
-    biomeField,
-    nav,
-    hydrology.isWater,
-    params.spawn,
-  );
+  const spawnContext = buildSpawnContext(field, biomeField, nav, hydrology.isWater, params.spawn);
   let spawns: Spawn[];
   let spawnAnalysis: SpawnAnalysis;
   if (authorSpawns.length > 0) {

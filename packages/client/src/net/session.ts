@@ -14,10 +14,7 @@
  */
 
 import { createSignal, type Accessor } from "solid-js";
-import {
-  type LinkState,
-  Link,
-} from "./socket";
+import { type LinkState, Link } from "./socket";
 import { deviceId } from "../game/deviceId";
 import {
   checkVersions,

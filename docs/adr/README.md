@@ -35,6 +35,12 @@ load-bearing — do not renumber.
 | [0018](0018-css-design-tokens.md) | Plain CSS with design tokens | Accepted | 2026-07-26 |
 | [0019](0019-non-selectable-ui-text.md) | UI text is not user-selectable | Accepted | 2026-07-26 |
 | [0020](0020-proprietary-license.md) | Proprietary license | Accepted | 2026-07-26 |
+| [0021](0021-fog-of-war-in-the-material.md) | Fog of war is painted into the world's own materials | Accepted | 2026-07-27 |
+| [0022](0022-picking-against-sim-state.md) | Selection and orders pick against simulation state | Accepted | 2026-07-27 |
+| [0023](0023-hud-is-a-css-grid.md) | The HUD is one CSS grid with named areas | Accepted | 2026-07-27 |
+| [0024](0024-relay-deadline-and-ungriefable-pause.md) | A submit deadline; absence does not pause | Accepted | 2026-07-27 |
+| [0025](0025-one-astar-on-a-conservative-grid.md) | One A\* on a conservatively aggregated grid | Accepted | 2026-07-27 |
+| [0026](0026-a-pad-relabels-navigation.md) | A pad change relabels navigation completely | Accepted | 2026-07-27 |
 
 ## Reading order
 
@@ -47,6 +53,10 @@ New to the project? The decisions build on each other in roughly this order:
 5. **0014** how rivers and lakes fall out of the terrain
 6. **0005** how a map is stored and shared, and the 5.2 MB problem it solves
 7. **0004** why that shape is what makes lockstep safe
+8. **0024** the relay: a deadline, absence that pauses nothing, and a pause that cannot be griefed
+9. **0025** how units find their way, and why the search grid is deliberately pessimistic
+10. **0026** what a settlement changes, and the dependency it inverts
+11. **0021** how the world hides itself, and why not with a fog plane
 
 ## Relationship to the predecessor
 

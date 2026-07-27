@@ -75,11 +75,7 @@ export function MapCanvas() {
       host.clientWidth / host.clientHeight || 1,
       extent,
     );
-    let ortho: OrthographicCamera = createEditCamera(
-      host.clientWidth,
-      host.clientHeight,
-      extent,
-    );
+    let ortho: OrthographicCamera = createEditCamera(host.clientWidth, host.clientHeight, extent);
     let orbit: MapControls = createViewControls(perspective, view.renderer.domElement, extent);
     let pan: OrbitControls = createEditControls(ortho, view.renderer.domElement, extent);
 
@@ -110,8 +106,7 @@ export function MapCanvas() {
         const px = x + Math.cos(a) * radius;
         const pz = z + Math.sin(a) * radius;
         ringPositions[s * 3] = px;
-        ringPositions[s * 3 + 1] =
-          (screenlessHeight(px, pz) ?? 0) + CURSOR_LIFT;
+        ringPositions[s * 3 + 1] = (screenlessHeight(px, pz) ?? 0) + CURSOR_LIFT;
         ringPositions[s * 3 + 2] = pz;
       }
       ringGeo.getAttribute("position").needsUpdate = true;
