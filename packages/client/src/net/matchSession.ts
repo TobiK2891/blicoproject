@@ -62,8 +62,38 @@ export async function joinMatch(
   const token = tokenFor(code);
   if (!token) throw new Error("match.join.noToken");
 
+  /**
+   * Buffer every frame from before the driver exists.
+   *
+   * Subscribed BEFORE the rejoin is even sent, because the gap is real and it is fatal. The server
+   * arms a drain the moment it rebinds the seat — the `setControl` it injects must not wait — so it can
+   * broadcast the first tick while this client is still downloading a bake and deriving a world, which
+   * takes hundreds of milliseconds. Miss that one tick and the client waits forever for a tick that has
+   * already gone out: its inbox fills with later ticks and it never applies any of them. Which is
+   * exactly what happened the first time a match was woken from disk.
+   */
+  const buffered: S2C[] = [];
+  let live: NetMatch | null = null;
+  const status: NetStatus = { awaySlots: [], desync: null, ended: null, resends: 0 };
+  const off = session.on((message) => {
+    if (live) {
+      route(message, live, status);
+      return;
+    }
+    // Bounded: a very slow derive on a very busy match must not grow without limit. Dropping the OLDEST
+    // is wrong here — a gap at the front is the thing that deadlocks — so this drops nothing and instead
+    // relies on the driver's own gap recovery if the cap is ever hit.
+    if (buffered.length < 4096) buffered.push(message);
+  });
+
   onProgress?.({ phase: "joining", fraction: -1 });
-  const resume = await awaitResume(code, token, session);
+  let resume: Extract<S2C, { t: "resumeState" }>;
+  try {
+    resume = await awaitResume(code, token, session);
+  } catch (error) {
+    off();
+    throw error;
+  }
 
   onProgress?.({ phase: "downloading", fraction: 0 });
   const tFetch = performance.now();
@@ -99,12 +129,7 @@ export async function joinMatch(
     throw new Error(`match.join.contextMismatch:${derived}:${resume.contextHash}`);
   }
 
-  const status: NetStatus = {
-    awaySlots: [...resume.awaySlots],
-    desync: null,
-    ended: null,
-    resends: 0,
-  };
+  status.awaySlots = [...resume.awaySlots];
 
   const driver = new NetMatch({
     ctx,
@@ -121,10 +146,17 @@ export async function joinMatch(
       onResend: (count) => {
         status.resends += count;
       },
+      // Last resort, for a gap this join could not prevent — a frame lost to a reconnect mid-match. The
+      // server answers with a fresh snapshot, which the driver adopts.
+      requestResync: () => session.send({ t: "requestResync" }),
     },
   });
 
-  const off = session.on((message) => route(message, driver, status));
+  // Hand over everything that arrived while the world was being derived, then go live. `receive` drops
+  // batches at or before the restored tick, so replaying is safe and order is preserved.
+  live = driver;
+  for (const message of buffered) route(message, driver, status);
+  buffered.length = 0;
 
   onProgress?.({ phase: "ready", fraction: 1 });
   // Last. See the file header: the seat joins `mustSubmit` only now.

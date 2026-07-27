@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "@solidjs/router";
 import {
   COLOR_PALETTE,
   LOBBY_LIMITS,
+  MAP_SIZES,
   MAP_SIZE_KEYS,
   type MapSizeKey,
   type PlayerColor,
@@ -444,8 +445,12 @@ export function Lobby() {
                 value={sizeKey()}
                 onChange={(event) => setSizeKey(event.currentTarget.value as MapSizeKey)}
               >
+                {/* Labelled by extent, exactly as the editor does — "8 km" tells a host something
+                    "medium" does not, and it needs no translation. */}
                 <For each={MAP_SIZE_KEYS}>
-                  {(key) => <option value={key}>{t(`editor.size.${key}`)}</option>}
+                  {(key) => (
+                    <option value={key}>{n(MAP_SIZES[key].extent / 1000, 0)} km</option>
+                  )}
                 </For>
               </select>
             </label>

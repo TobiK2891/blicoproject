@@ -59,6 +59,8 @@ export interface NetMatchHooks {
   reportChecksum: (tick: number, hash: string) => void;
   /** A submission was dropped and re-queued, so the HUD can say so once. */
   onResend?: (count: number) => void;
+  /** A tick is missing and later ones have arrived: ask the server for a fresh snapshot. */
+  requestResync?: () => void;
 }
 
 export interface NetMatchInit {
@@ -81,6 +83,16 @@ export interface NetMatchInit {
  */
 const CATCHUP_THRESHOLD = 5;
 
+/**
+ * Pumps to tolerate a hole in the tick stream before asking for a resync.
+ *
+ * A hole is not the same as being behind. Behind means later ticks are still coming; a hole means the
+ * NEXT tick will never arrive, and no amount of waiting fixes it — the client would sit forever with a
+ * filling inbox it can never apply. One second is long enough that ordinary jitter never trips it and
+ * short enough that a player does not notice the recovery.
+ */
+const GAP_PUMPS_BEFORE_RESYNC = 20;
+
 export class NetMatch implements MatchDriver {
   readonly config: GameConfig = DEFAULT_GAME_CONFIG;
   readonly events: SimEvent[] = [];
@@ -101,6 +113,8 @@ export class NetMatch implements MatchDriver {
   private plannedTick = -1;
   private inputDelay: number;
   private highestSeen = 0;
+  /** Consecutive pumps that applied nothing while later ticks waited. */
+  private gapPumps = 0;
 
   constructor(init: NetMatchInit) {
     this.localSlot = init.localSlot;
@@ -197,6 +211,7 @@ export class NetMatch implements MatchDriver {
     this.outbox = [];
     this.plannedTick = -1;
     this.highestSeen = this.current.tick;
+    this.gapPumps = 0;
   }
 
   setInputDelay(ticks: number): void {
@@ -212,13 +227,33 @@ export class NetMatch implements MatchDriver {
    */
   pump(): void {
     const budget = this.behind > CATCHUP_THRESHOLD ? this.behind : 1;
-    for (let applied = 0; applied < budget; applied++) {
+    let applied = 0;
+    for (; applied < budget; applied++) {
       const next = this.inbox.get(this.current.tick + 1);
       if (!next) break;
       this.inbox.delete(next.tick);
       this.apply(next);
     }
+    this.checkForGap(applied);
     this.plan();
+  }
+
+  /**
+   * Notice a hole in the stream and ask for a snapshot.
+   *
+   * The condition is precise: nothing was applied, yet the inbox holds LATER ticks. That can only mean
+   * the next tick was broadcast and missed, which no amount of waiting repairs. Being merely behind does
+   * not qualify — later ticks with the next one present is normal.
+   */
+  private checkForGap(applied: number): void {
+    if (applied > 0 || this.inbox.size === 0) {
+      this.gapPumps = 0;
+      return;
+    }
+    this.gapPumps++;
+    if (this.gapPumps < GAP_PUMPS_BEFORE_RESYNC) return;
+    this.gapPumps = 0;
+    this.hooks.requestResync?.();
   }
 
   private apply(batch: Batch): void {
@@ -254,18 +289,35 @@ export class NetMatch implements MatchDriver {
     }
   }
 
-  /** Send this pump's submission for the tick `inputDelay` ahead of the one just applied. */
+  /**
+   * Submit for every tick up to `current + inputDelay` that has not been submitted for yet.
+   *
+   * ## Why a range and not just one tick
+   *
+   * At the start — and after every resync — the newest tick submitted for is `current + delay`, which
+   * leaves ticks `current + 1 … current + delay - 1` with no submission from ANY peer. The relay only
+   * broadcasts a tick once at least one submission exists for it, and it only arms its deadline timer
+   * for a tick that has one, so nothing would ever wake it: a hard deadlock, three ticks after the
+   * match began. Priming the pipeline is the standard lockstep answer and it lives entirely here,
+   * leaving the relay's first-arrival deadline rule intact.
+   *
+   * ## Why never twice for the same tick
+   *
+   * Last-write-wins at the relay. A pump that applied nothing and submitted for the same tick again
+   * would silently replace the earlier batch — including commands the player had already issued.
+   */
   private plan(): void {
-    const forTick = this.current.tick + this.inputDelay;
-    // One submission per tick number. Without this a pump that applied nothing would submit for the
-    // same tick again, and last-write-wins at the relay would silently discard the earlier batch —
-    // including commands the player had already issued.
-    if (forTick <= this.plannedTick) return;
-    this.plannedTick = forTick;
+    const target = this.current.tick + this.inputDelay;
+    if (target <= this.plannedTick) return;
 
-    const commands = this.outbox;
-    this.outbox = [];
-    this.sent.set(forTick, commands);
-    this.hooks.send(forTick, commands);
+    // Everything below the target goes out empty; the queued commands ride on the target itself, which
+    // is the earliest tick they can legally reach.
+    for (let forTick = Math.max(this.plannedTick + 1, this.current.tick + 1); forTick <= target; forTick++) {
+      const commands = forTick === target ? this.outbox : [];
+      if (forTick === target) this.outbox = [];
+      this.sent.set(forTick, commands);
+      this.hooks.send(forTick, commands);
+    }
+    this.plannedTick = target;
   }
 }

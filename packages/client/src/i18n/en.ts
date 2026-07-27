@@ -31,6 +31,7 @@ export const en = {
     workInProgress: "Not built yet.",
     notFound: "Page not found",
     cancel: "Cancel",
+    dismiss: "Dismiss",
     close: "Close",
     reset: "Reset",
     apply: "Apply",

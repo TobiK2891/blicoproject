@@ -50,10 +50,14 @@ export class Link {
 
     socket.onopen = () => {
       this.attempt = 0;
+      // `onState` FIRST, then the queue. The owner sends `hello` from that callback, and the server
+      // treats an ungreeted connection as unauthenticated — so draining a queued `listLobbies` before
+      // the handshake gets the whole connection refused with "say hello first". Which is exactly what
+      // happened the first time this ran against a real server.
+      this.hooks.onState("open");
       const pending = this.queue;
       this.queue = [];
       for (const message of pending) socket.send(JSON.stringify(message));
-      this.hooks.onState("open");
     };
 
     socket.onmessage = (event) => {

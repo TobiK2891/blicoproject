@@ -12,6 +12,7 @@ import { joinMatch, type NetworkSetup } from "../net/matchSession";
 import { useSession } from "../net/session";
 import type { MatchSetup, SetupProgress } from "./setup";
 import { MatchClock } from "./clock";
+import { TickPump } from "./tickPump";
 import { coloursForSlots, SELECTION_HEX } from "./palette";
 import { attachMatchInput } from "./input";
 import { Selection, type Rect } from "./selection";
@@ -108,7 +109,7 @@ export function MatchCanvas(props: { code: string | null }) {
     let raf = 0;
     let observer: ResizeObserver | null = null;
     let controls: MapControls | null = null;
-    let pump: number | null = null;
+    let pump: TickPump | null = null;
     let detachInput: (() => void) | null = null;
     let setup: MatchSetup | null = null;
 
@@ -326,7 +327,7 @@ export function MatchCanvas(props: { code: string | null }) {
        */
       let lastNotice = 0;
       let lastTick = driver.state.tick;
-      pump = window.setInterval(() => {
+      pump = new TickPump(TICK_RATE, () => {
         driver.pump();
         if (driver.state.tick !== lastTick) {
           lastTick = driver.state.tick;
@@ -388,7 +389,8 @@ export function MatchCanvas(props: { code: string | null }) {
             );
           }
         }
-      }, 1000 / TICK_RATE);
+      });
+      pump.start();
 
       if (import.meta.env.DEV) {
         window.__blicoMatch = {
@@ -421,7 +423,7 @@ export function MatchCanvas(props: { code: string | null }) {
     onCleanup(() => {
       disposed = true;
       if (raf) cancelAnimationFrame(raf);
-      if (pump !== null) window.clearInterval(pump);
+      pump?.stop();
       detachInput?.();
       observer?.disconnect();
       controls?.dispose();

@@ -27,6 +27,7 @@ export const de: Dictionary = {
     workInProgress: "Noch nicht gebaut.",
     notFound: "Seite nicht gefunden",
     cancel: "Abbrechen",
+    dismiss: "Ausblenden",
     close: "Schließen",
     reset: "Zurücksetzen",
     apply: "Übernehmen",

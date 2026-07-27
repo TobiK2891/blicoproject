@@ -13,10 +13,11 @@ build/
 packages/client/dist/
 packages/client/.vite/
 
-# Server runtime state (match persistence, baked map content store) — written at runtime
+# Server runtime state (match persistence, baked map content store) — written at runtime.
+# `.blico-data` is `CONFIG.dataDir`'s default and lands in whatever directory the server was started
+# from; the earlier `data/` entries named a directory nothing ever wrote to.
 packages/server/dist/
-packages/server/data/
-/data/
+.blico-data/
 
 # Logs
 logs/

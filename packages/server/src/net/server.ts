@@ -1,8 +1,9 @@
 /**
  * The listener: one HTTP server, with the WebSocket upgrade and the bake routes on the same port.
  *
- * One origin for both is deliberate. A map fetch then needs no CORS setup, no second hostname and no
- * second certificate later — the client derives the HTTP base from the socket URL it already has.
+ * One origin for both is deliberate: no second hostname and no second certificate later, and the client
+ * derives the HTTP base from the socket URL it already has. In DEV the client is still on Vite's own
+ * port, so the bake routes do need CORS — see below.
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -38,8 +39,28 @@ async function readBody(request: IncomingMessage, limit: number): Promise<Buffer
   return Buffer.concat(chunks);
 }
 
+/**
+ * CORS for the bake routes.
+ *
+ * Needed because of the DEV split: Vite serves the client on 5273 while this listens on 8887, so every
+ * bake fetch is cross-origin. The WebSocket is not — sockets are exempt from CORS — which is exactly why
+ * this was missed until the first real upload: the handshake worked and only `fetch` failed.
+ *
+ * Permissive on purpose, and safe here. A bake is public content addressed by the hash of its own bytes:
+ * there is nothing to authorise, nothing user-specific to leak, and a `PUT` is already verified against
+ * the digest in the URL — so an attacker who can reach this port gains nothing a same-origin policy
+ * would have prevented. Cookies are never involved (`credentials` is never set), so `*` cannot be used
+ * to read anybody's data.
+ */
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, HEAD, PUT, OPTIONS",
+  "access-control-allow-headers": "content-type",
+  "access-control-max-age": "86400",
+};
+
 function send(response: ServerResponse, status: number, body = ""): void {
-  response.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
+  response.writeHead(status, { "content-type": "text/plain; charset=utf-8", ...CORS });
   response.end(body);
 }
 
@@ -55,12 +76,18 @@ async function handleBake(
   response: ServerResponse,
   hash: string,
 ): Promise<void> {
+  // A PUT with a binary body is not a "simple" request, so the browser sends a preflight first.
+  if (request.method === "OPTIONS") {
+    response.writeHead(204, CORS);
+    response.end();
+    return;
+  }
   if (!BakeStore.isHash(hash)) return send(response, 400, "bad hash");
 
   if (request.method === "HEAD") {
     const size = await hub.bakes.size(hash);
     if (size === null) return send(response, 404);
-    response.writeHead(200, { "content-length": String(size) });
+    response.writeHead(200, { "content-length": String(size), ...CORS });
     response.end();
     return;
   }
@@ -72,6 +99,7 @@ async function handleBake(
       "content-type": "application/octet-stream",
       "cache-control": "public, max-age=31536000, immutable",
       "content-encoding": "deflate",
+      ...CORS,
     });
     // Compressed on the fly. The store holds raw canonical bytes so it stays self-verifying; the
     // encoding is purely a transport choice, and the browser decompresses for free.
@@ -114,7 +142,7 @@ export async function startServer(): Promise<RunningServer> {
     if (url === "/health") {
       // Deliberately trivial and dependency-free: a health check that can fail for a reason unrelated
       // to serving is worse than none.
-      response.writeHead(200, { "content-type": "application/json" });
+      response.writeHead(200, { "content-type": "application/json", ...CORS });
       response.end(JSON.stringify({ ok: true, mapFormat: MAP_FORMAT_VERSION }));
       return;
     }

@@ -102,7 +102,8 @@ describe("a command never affects this tab before the server returns it", () => 
     const h = harness();
     h.match.submit({ ...move(0), owner: 0 });
     h.match.pump();
-    const submitted = h.sent[0]!;
+    // The commands ride on the FURTHEST primed tick, so that is the batch to echo back.
+    const submitted = h.sent.at(-1)!;
 
     h.match.receive(batch(1, submitted.commands));
     h.match.pump();
@@ -115,31 +116,44 @@ describe("a command never affects this tab before the server returns it", () => 
     // A slot-3 owner from the UI would be a bug; it must not reach the wire.
     h.match.submit({ ...move(3), owner: 3 });
     h.match.pump();
-    expect(h.sent[0]!.commands[0]!.owner).toBe(0);
+    expect(h.sent.at(-1)!.commands[0]!.owner).toBe(0);
   });
 
   it("never sends a system command", () => {
     const h = harness();
     h.match.submit({ type: "setControl", owner: -1, slot: 1, control: 1 });
     h.match.pump();
-    expect(h.sent[0]!.commands).toEqual([]);
+    expect(h.sent.every((entry) => entry.commands.length === 0)).toBe(true);
   });
 });
 
 describe("submission planning", () => {
-  it("submits for tick + inputDelay", () => {
+  it("primes the pipeline: every tick from the next one up to tick + inputDelay", () => {
+    // THE deadlock this caught. The relay broadcasts a tick only once at least one submission exists for
+    // it, and arms its deadline timer only for a tick that has one. Submitting solely for tick 3 leaves
+    // ticks 1 and 2 with no submission from any peer and nothing scheduled to notice — the match froze
+    // three ticks in, on a real server, and looked like a browser throttling problem.
     const h = harness(3);
     h.match.pump();
-    expect(h.sent[0]!.forTick).toBe(3);
+    expect(h.sent.map((entry) => entry.forTick)).toEqual([1, 2, 3]);
   });
 
-  it("submits every pump, including empty, so the relay never waits on us", () => {
+  it("puts queued commands on the furthest tick, the earliest they can legally reach", () => {
+    const h = harness(3);
+    h.match.submit({ ...move(0), owner: 0 });
+    h.match.pump();
+    expect(h.sent[0]!.commands).toEqual([]);
+    expect(h.sent[1]!.commands).toEqual([]);
+    expect(h.sent[2]!.commands).toHaveLength(1);
+  });
+
+  it("adds exactly one tick per applied tick once the pipeline is full", () => {
     const h = harness(3);
     h.match.pump();
     h.match.receive(batch(1));
     h.match.pump();
-    expect(h.sent.map((entry) => entry.forTick)).toEqual([3, 4]);
-    expect(h.sent[1]!.commands).toEqual([]);
+    expect(h.sent.map((entry) => entry.forTick)).toEqual([1, 2, 3, 4]);
+    expect(h.sent[3]!.commands).toEqual([]);
   });
 
   it("does not submit twice for the same tick when nothing arrived", () => {
@@ -150,8 +164,15 @@ describe("submission planning", () => {
     h.match.pump();
     h.match.pump();
     h.match.pump();
-    expect(h.sent).toHaveLength(1);
-    expect(h.sent[0]!.commands).toHaveLength(1);
+    expect(h.sent).toHaveLength(3);
+    expect(h.sent.filter((entry) => entry.commands.length > 0)).toHaveLength(1);
+  });
+
+  it("re-primes after a resync, so a rejoin cannot deadlock either", () => {
+    const h = harness(3);
+    h.match.resync({ ...toSnapshot(h.match.state), tick: 500 });
+    h.match.pump();
+    expect(h.sent.map((entry) => entry.forTick)).toEqual([501, 502, 503]);
   });
 });
 
@@ -160,7 +181,7 @@ describe("a dropped submission", () => {
     const h = harness(3);
     h.match.submit({ ...move(0), owner: 0 });
     h.match.pump();
-    expect(h.sent[0]!.commands).toHaveLength(1);
+    expect(h.sent.at(-1)!.commands).toHaveLength(1);
 
     // The relay missed the deadline for tick 3, so the batch carries nothing for our slot.
     h.match.receive(batch(3));
@@ -169,14 +190,14 @@ describe("a dropped submission", () => {
     // …and it goes out again on the next plan.
     h.match.receive(batch(1));
     h.match.pump();
-    expect(h.sent[1]!.commands).toHaveLength(1);
+    expect(h.sent.at(-1)!.commands).toHaveLength(1);
   });
 
   it("stays silent when the batch comes back complete", () => {
     const h = harness(3);
     h.match.submit({ ...move(0), owner: 0 });
     h.match.pump();
-    h.match.receive(batch(3, h.sent[0]!.commands));
+    h.match.receive(batch(3, h.sent.at(-1)!.commands));
     expect(h.resends).toEqual([]);
   });
 
@@ -245,10 +266,62 @@ describe("resync", () => {
     expect(h.match.state.tick).toBe(50);
   });
 
-  it("submits for a tick relative to the resynced state, not the old one", () => {
+  it("submits relative to the resynced state, not the old one", () => {
     const h = harness(3);
     h.match.resync({ ...toSnapshot(h.match.state), tick: 500 });
     h.match.pump();
     expect(h.sent.at(-1)!.forTick).toBe(503);
   });
 });
+
+describe("a hole in the tick stream", () => {
+  it("asks for a resync when the next tick will never arrive", () => {
+    // The bug that stalled the first woken match: the server broadcast tick N+1 while this client was
+    // still deriving its world, so the inbox filled with N+2 onward and the client waited forever for a
+    // tick that had already gone out. Being merely behind must NOT trigger this; a hole must.
+    const resyncs: number[] = [];
+    const h = harnessWith((count) => resyncs.push(count));
+    h.match.receive(batch(2));
+    h.match.receive(batch(3));
+    for (let k = 0; k < 19; k++) h.match.pump();
+    expect(resyncs).toHaveLength(0);
+    h.match.pump();
+    expect(resyncs).toHaveLength(1);
+  });
+
+  it("stays quiet while it is merely behind", () => {
+    const resyncs: number[] = [];
+    const h = harnessWith((count) => resyncs.push(count));
+    for (let tick = 1; tick <= 30; tick++) h.match.receive(batch(tick));
+    for (let k = 0; k < 40; k++) h.match.pump();
+    expect(resyncs).toEqual([]);
+    expect(h.match.state.tick).toBe(30);
+  });
+
+  it("stays quiet with an empty inbox — that is just a quiet match", () => {
+    const resyncs: number[] = [];
+    const h = harnessWith((count) => resyncs.push(count));
+    for (let k = 0; k < 40; k++) h.match.pump();
+    expect(resyncs).toEqual([]);
+  });
+});
+
+/** Harness variant that records resync requests. */
+function harnessWith(onResync: (count: number) => void) {
+  const sent: Sent[] = [];
+  const match = new NetMatch({
+    ctx: context(),
+    players: [
+      { slot: 0, spawnIndex: 0 },
+      { slot: 1, spawnIndex: 1 },
+    ],
+    localSlot: 0,
+    inputDelay: DEFAULT_INPUT_DELAY,
+    hooks: {
+      send: (forTick, commands) => sent.push({ forTick, commands }),
+      reportChecksum: () => {},
+      requestResync: () => onResync(1),
+    },
+  });
+  return { match, sent };
+}

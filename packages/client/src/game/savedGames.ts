@@ -7,8 +7,9 @@
  * way back in even though the seat is still theirs — which is why it is written the moment a match
  * starts rather than when it ends.
  *
- * `localStorage` rather than IndexedDB: a handful of short strings, and a synchronous read at startup
- * is worth more here than the extra capacity.
+ * `localStorage` rather than IndexedDB: a handful of short strings, and a synchronous read at startup is
+ * worth more here than the extra capacity. Each token ALSO goes into `sessionStorage`, which is scoped to
+ * one tab — see `rememberGame`.
  */
 
 const KEY = "blico-saved-games";
@@ -52,6 +53,16 @@ export function loadSavedGames(): SavedGame[] {
 
 export function rememberGame(entry: Omit<SavedGame, "savedAt">): void {
   try {
+    // Per TAB as well as per browser. `sessionStorage` is scoped to one tab, so two windows can hold
+    // two different seats in the same match — which is the only way to play-test locally, and would
+    // otherwise fail in a way that looks like a server bug: the second window's token would overwrite
+    // the first's in `localStorage`, and the first window would then rejoin as the second player and
+    // evict it.
+    sessionStorage.setItem(`${KEY}:${entry.code}`, entry.token);
+  } catch {
+    /* per-tab convenience only */
+  }
+  try {
     const existing = loadSavedGames().filter((saved) => saved.code !== entry.code);
     const next = [{ ...entry, savedAt: Date.now() }, ...existing].slice(0, MAX_ENTRIES);
     localStorage.setItem(KEY, JSON.stringify(next));
@@ -62,6 +73,11 @@ export function rememberGame(entry: Omit<SavedGame, "savedAt">): void {
 
 export function forgetGame(code: string): void {
   try {
+    sessionStorage.removeItem(`${KEY}:${code}`);
+  } catch {
+    /* ignore */
+  }
+  try {
     const next = loadSavedGames().filter((saved) => saved.code !== code);
     localStorage.setItem(KEY, JSON.stringify(next));
   } catch {
@@ -69,6 +85,19 @@ export function forgetGame(code: string): void {
   }
 }
 
+/**
+ * This tab's token for a match.
+ *
+ * Tab-scoped first, browser-scoped second. That order is what lets one browser play two seats: the tab
+ * that joined a seat keeps its own token, while `localStorage` holds whichever was written last and
+ * serves the "resume after a restart" case.
+ */
 export function tokenFor(code: string): string | null {
+  try {
+    const mine = sessionStorage.getItem(`${KEY}:${code}`);
+    if (mine) return mine;
+  } catch {
+    /* fall through to the shared list */
+  }
   return loadSavedGames().find((saved) => saved.code === code)?.token ?? null;
 }
