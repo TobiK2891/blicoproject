@@ -56,7 +56,8 @@ function publicFile(url: string): string {
 
 interface Gltf {
   meshes?: { primitives?: { indices?: number; attributes: Record<string, number> }[] }[];
-  accessors?: { count: number }[];
+  accessors?: { count: number; min?: number[]; max?: number[] }[];
+  nodes?: { mesh?: number; translation?: number[] }[];
   materials?: {
     name?: string;
     pbrMetallicRoughness?: {
@@ -78,6 +79,36 @@ function readGltf(url: string): Gltf {
   expect(bytes.readUInt32LE(0)).toBe(0x46546c67);
   const jsonLength = bytes.readUInt32LE(12);
   return JSON.parse(bytes.subarray(20, 20 + jsonLength).toString("utf8")) as Gltf;
+}
+
+/**
+ * The widest XZ extent of a GLB, in metres.
+ *
+ * Read out of the POSITION accessors' own `min`/`max`, which glTF requires, plus each node's translation —
+ * so it needs no buffer decoding and no WebGL. This pipeline places parts by translation only (no rotation
+ * or scale on a node), which is what makes summing the two enough; a scaled node would need the full matrix
+ * and would also be a departure from the authored style.
+ */
+function gltfExtent(gltf: Gltf): number {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  const nodes = gltf.nodes ?? [];
+  for (const node of nodes) {
+    if (node.mesh === undefined) continue;
+    const [tx, , tz] = node.translation ?? [0, 0, 0];
+    for (const primitive of gltf.meshes?.[node.mesh]?.primitives ?? []) {
+      const accessor = gltf.accessors?.[primitive.attributes.POSITION!];
+      if (!accessor?.min || !accessor.max) continue;
+      minX = Math.min(minX, tx! + accessor.min[0]!);
+      maxX = Math.max(maxX, tx! + accessor.max[0]!);
+      minZ = Math.min(minZ, tz! + accessor.min[2]!);
+      maxZ = Math.max(maxZ, tz! + accessor.max[2]!);
+    }
+  }
+  if (!Number.isFinite(minX)) return 0;
+  return Math.max(maxX - minX, maxZ - minZ);
 }
 
 function triangles(gltf: Gltf): number {
@@ -168,6 +199,53 @@ describe("the building asset contract", () => {
       expect(radiusOf(kind), `kind ${kind}`).toBeGreaterThanOrEqual(exact);
       // …but not absurdly generous, or placement refuses ground that is plainly free.
       expect(radiusOf(kind), `kind ${kind}`).toBeLessThan(exact + PAD_STEP);
+    }
+  });
+
+  /**
+   * Kinds whose authored art does NOT fit the class box the rules reserve for them.
+   *
+   * The Encampment and the Settlement centre are modelled 10 m square in a class-M 8 m slot, so the
+   * simulation reserves a 5.75 m circle for a building that needs 7.07 — two of them can pass the overlap
+   * check and still intersect on screen, and anything placed 6 m away clips them. `STYLE.md` says an outer
+   * bounding box fills its size class exactly, so this is the ASSET disagreeing with the spec, not the code.
+   *
+   * Listed rather than tolerated silently. Fixing it is one of two things and both belong to whoever owns
+   * the art: re-author them at 8 m, or move the two kinds to class L and accept the larger reservation. What
+   * this list buys meanwhile is that a THIRD kind cannot join them unnoticed.
+   */
+  const OVERSIZED: BuildingKindId[] = [BuildingKind.Camp, BuildingKind.Centre];
+
+  it("keeps every authored building inside the class box the rules reserve for it", () => {
+    // The check that would have caught the skirt bug from the other side. The plinth is now measured off the
+    // art rather than off the class box (`buildingLayer.footprintExtent`), which fixed a two-metre collar of
+    // foundation around a log store — but a building LARGER than its box is the dangerous direction, because
+    // no amount of drawing fixes a placement rule that reserved too little ground.
+    for (const kind of KINDS) {
+      const box = footprintOf(kind);
+      let widest = 0;
+      let sawArt = false;
+      for (const state of BUILD_STATES) {
+        let gltf;
+        try {
+          gltf = readGltf(buildingUrl(kind, state));
+        } catch {
+          // Not authored yet — the Shepherd hut. `placeholderBuilding` is massed to the class box by
+          // construction, so an absent GLB cannot break this rule.
+          continue;
+        }
+        sawArt = true;
+        widest = Math.max(widest, gltfExtent(gltf));
+      }
+      if (!sawArt) continue;
+      if (OVERSIZED.includes(kind)) {
+        expect(
+          widest,
+          `kind ${kind} is a known offender and should stay one until the art changes`,
+        ).toBeGreaterThan(box);
+        continue;
+      }
+      expect(widest, `kind ${kind} art is wider than its class box`).toBeLessThanOrEqual(box);
     }
   });
 

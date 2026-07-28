@@ -60,6 +60,9 @@ const RADIANS_PER_STEP = (Math.PI * 2) / BUILDING_ROTATIONS;
  */
 const MIN_SKIRT_M = 0.35;
 
+/** How far inside the walls the skirt sits, per side, so its faces do not z-fight with theirs. */
+const SKIRT_INSET_M = 0.05;
+
 export interface BuildingView {
   id: number;
   owner: number;
@@ -79,6 +82,19 @@ export interface BuildingView {
 interface Bucket {
   meshes: InstancedMesh[];
   skirt: InstancedMesh | null;
+  /**
+   * The skirt's own footprint in metres, measured off the PROTO rather than the kind's class box.
+   *
+   * Sized from `footprintOf` it was wrong for four of the ten kinds, and badly: a log store is authored
+   * 4 m inside an 8 m class-M box, so its plinth stuck out two metres on every side as a flat collar of
+   * foundation lying on the grass. The Granary and the Bakery are 5 m in the same box, and the Warehouse is
+   * 10 x 5 in a 12 m one — which the single square edge could not have expressed anyway.
+   *
+   * The class box is the right thing for the RULES to reserve, so `radiusOf` still uses it. It is the wrong
+   * thing to draw, because what the skirt covers is the gap under the walls that are actually there.
+   */
+  skirtX: number;
+  skirtZ: number;
   capacity: number;
   count: number;
 }
@@ -121,6 +137,42 @@ export interface BuildingLayerOpts {
   patchMaterial?: (material: Material, role: "building") => void;
 }
 
+/**
+ * A proto's footprint in metres, or the kind's class box when there is no proto yet.
+ *
+ * Shrunk a little on purpose. Flush with the walls, the skirt's own side faces are coplanar with theirs and
+ * z-fight along the whole edge; a few centimetres in tucks it under the building, which is where a plinth
+ * belongs. It only has to fill the gap the ground leaves, not stand in for a wall.
+ *
+ * Falls back to the class box while the placeholder is showing, which is exactly what the placeholder is
+ * massed to — so the skirt matches whichever of the two is on screen.
+ */
+function footprintExtent(
+  proto: ModelProto | undefined,
+  kind: BuildingKindId,
+): { x: number; z: number } {
+  if (!proto || proto.submeshes.length === 0) {
+    const edge = footprintOf(kind) - 2 * SKIRT_INSET_M;
+    return { x: edge, z: edge };
+  }
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const sub of proto.submeshes) {
+    sub.geometry.computeBoundingBox();
+    const box = sub.geometry.boundingBox!;
+    if (box.min.x < minX) minX = box.min.x;
+    if (box.max.x > maxX) maxX = box.max.x;
+    if (box.min.z < minZ) minZ = box.min.z;
+    if (box.max.z > maxZ) maxZ = box.max.z;
+  }
+  return {
+    x: Math.max(0.5, maxX - minX - 2 * SKIRT_INSET_M),
+    z: Math.max(0.5, maxZ - minZ - 2 * SKIRT_INSET_M),
+  };
+}
+
 export class BuildingLayer {
   readonly group = new Group();
   private readonly colours: ReadonlyMap<number, number>;
@@ -141,7 +193,13 @@ export class BuildingLayer {
   /** The placement preview: one group, rebuilt only when the armed kind changes. */
   private readonly ghost = new Group();
   private readonly ghostMeshes: Mesh[] = [];
-  private ghostKey = "";
+  /**
+   * The proto the ghost's meshes were built from, compared by REFERENCE.
+   *
+   * Not a `${kind}` string: a kind's proto is swapped from placeholder to authored art as the GLB arrives,
+   * and identity is the only thing that notices. See `setGhost`.
+   */
+  private ghostProto: ModelProto | null = null;
   private readonly ghostMaterial: MeshStandardMaterial;
 
   constructor(opts: BuildingLayerOpts) {
@@ -282,11 +340,11 @@ export class BuildingLayer {
 
       if (bucket.skirt) {
         const depth = Math.max(MIN_SKIRT_M, view.drop);
-        const edge = footprintOf(view.kind);
-        // A unit box scaled and centred so its TOP sits exactly at the building's base.
+        // A unit box scaled and centred so its TOP sits exactly at the building's base, at the extent of
+        // the ART rather than of the class box — see `Bucket.skirtX`.
         this.dummy.position.set(view.x, view.y - depth / 2, view.z);
         this.dummy.rotation.set(0, view.rot * RADIANS_PER_STEP, 0);
-        this.dummy.scale.set(edge, depth, edge);
+        this.dummy.scale.set(bucket.skirtX, depth, bucket.skirtZ);
         this.dummy.updateMatrix();
         bucket.skirt.setMatrixAt(index, this.dummy.matrix);
         bucket.skirt.count = index + 1;
@@ -320,7 +378,15 @@ export class BuildingLayer {
 
     const room = Math.max(4, capacity);
     const pair = this.materialsFor(owner);
-    const built: Bucket = { meshes: [], skirt: null, capacity: room, count: 0 };
+    const extent = footprintExtent(proto, kind);
+    const built: Bucket = {
+      meshes: [],
+      skirt: null,
+      skirtX: extent.x,
+      skirtZ: extent.z,
+      capacity: room,
+      count: 0,
+    };
 
     for (const sub of proto?.submeshes ?? []) {
       const material = paletteName(sub.material.name) === DARK_MATERIAL ? pair.dark : pair.light;
@@ -385,6 +451,17 @@ export class BuildingLayer {
    * the BUILDING goes — showing them a foundation would be answering a question they did not ask.
    *
    * Green or red comes from the caller, which got it from the simulation's own placement predicate.
+   *
+   * ## The ghost is keyed on the PROTO, not on the kind
+   *
+   * `request` installs a placeholder synchronously and swaps in the authored GLB when it arrives — so the
+   * first time a kind is armed, the proto here is the placeholder. Keyed on the kind alone, the ghost was
+   * then built once from that placeholder and never rebuilt, so the preview stayed a grey block for the rest
+   * of the session while the building it previewed was the real thing.
+   *
+   * Worse, and invisibly: `replaceProto` DISPOSES the placeholder it replaces, so those meshes went on
+   * referencing freed geometry. Comparing the proto by reference fixes both at once, because the swap is
+   * exactly a change of object identity.
    */
   setGhost(spec: GhostSpec | null): void {
     if (!spec) {
@@ -398,10 +475,9 @@ export class BuildingLayer {
       return;
     }
 
-    const key = `${spec.kind}`;
-    if (this.ghostKey !== key) {
-      // A different kind: rebuild the meshes. Their geometry belongs to the proto, so only the
-      // per-mesh wrappers are ours to drop.
+    if (this.ghostProto !== proto) {
+      // A different kind, or the same kind's art having just arrived: rebuild the meshes. Their geometry
+      // belongs to the proto, so only the per-mesh wrappers are ours to drop.
       for (const mesh of this.ghostMeshes) this.ghost.remove(mesh);
       this.ghostMeshes.length = 0;
       for (const sub of proto.submeshes) {
@@ -414,7 +490,7 @@ export class BuildingLayer {
         this.ghost.add(mesh);
         this.ghostMeshes.push(mesh);
       }
-      this.ghostKey = key;
+      this.ghostProto = proto;
     }
 
     // `spec.y` comes from the same ground fit a placed building gets, so the preview stands exactly
