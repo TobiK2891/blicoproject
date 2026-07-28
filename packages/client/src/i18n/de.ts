@@ -389,15 +389,20 @@ export const de: Dictionary = {
       rect: "Rechteck",
       freehand: "Freihand",
       erase: "Wegwischen",
-      erasing: "Wischt weg",
+      // Am Wisch-Knopf, der leuchtet, sobald der nächste Zug wegwischt — hier wird also die Umschalttaste
+      // erklärt, da es kein Abzeichen mehr dafür gibt.
+      eraseHint: "Zone wegwischen · Umschalt kehrt um, wie auch immer gerastet ist",
       cells: { one: "{count} Feld", other: "{count} Felder" },
       treesLeft: { one: "{count} Baum steht noch", other: "{count} Bäume stehen noch" },
       planted: "{count} gepflanzt",
       // Ein Feld wird in Parzellen von 50 Zellen bewirtschaftet, jede mit eigener Uhr — deshalb nennt es
       // alle drei Zustände zugleich statt eines Wortes für das ganze Feld.
       crop: "{bare} brach · {growing} wächst · {ripe} reif",
+      // Die Satzformen sind TOOLTIPS. In der Zeile steht das Verhältnis, weil eine Spalte zwei kurze
+      // Angaben trägt und der Satz mehr Platz wollte, als die Erntebilanz übrig hatte.
       workers: "{count} bei der Arbeit",
       workersOf: "{workers} von {cap} bei der Arbeit, siedlungsweit",
+      workersRatio: "{workers}/{cap}",
       empty: "Noch keine Zonen — mal eine, damit eine Familie etwas zu tun hat",
       foraging: "Sammeln",
       deforestation: "Holzschlag",
@@ -435,6 +440,8 @@ export const de: Dictionary = {
       // auf das nächste Lager mit Platz aus, statt die Familie anzuhalten — das muss die Anzeige sagen.
       storeTo: "Liefert an: {building}",
       storeFull: "{building} ist voll — liefert woanders hin",
+      groupStalled: { one: "{count} steht", other: "{count} stehen" },
+      groupHungry: { one: "{count} hungrig", other: "{count} hungrig" },
       homeless: "Kein Haus",
       home: "Wohnt in: {building}",
       hungry: "Hungrig",

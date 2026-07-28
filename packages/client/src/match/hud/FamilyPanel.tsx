@@ -1,90 +1,122 @@
 import { Index, Show } from "solid-js";
-import { ZONE_KEYS, type ZoneKindId } from "@blico/shared";
+import { JobKind } from "@blico/shared";
 import { useI18n } from "../../i18n";
 import { AimKind } from "../aim";
-import type { FamilyRowView, HudModel, HudActions, ZoneRowView } from "./model";
+import type { FamilyRowView, HudModel, HudActions } from "./model";
 
 /**
- * The settlement's whole workforce: who is doing what, and where they live.
+ * The settlement's workforce, one row per JOB.
  *
- * ## This list stopped being the picker
+ * ## Why it groups, and why it is not the picker any more
  *
- * It used to open an inline list of every zone and every workplace, and that was the only control in the
- * client that could give a family work. The controls now live on the family's HOUSE — click the roof, pick a
- * resident, then click the ground — for two reasons. The ground already distinguishes twelve felling zones
- * that a list can only render as twelve identical labels; and a family lives somewhere, so "where it lives"
- * is a thing a player can point at.
+ * The controls live on a family's HOUSE now — click the roof, pick a resident, then click the ground. What
+ * this panel keeps is the settlement-wide view the per-house panel cannot give: after the centre upgrade
+ * every family lives one-per-hut, so reviewing a dozen of them by clicking roofs would be a dozen clicks
+ * with nothing in between.
  *
- * What this list keeps is the settlement-wide VIEW, which the per-house panel cannot give: after the centre
- * upgrade every family lives one-per-hut, so reviewing a dozen families by clicking roofs would be a dozen
- * clicks with nothing in between.
+ * It groups because a per-FAMILY list cannot be bounded. At 1280x720 the column has about 225 px, which is
+ * roughly nine rows, and a settlement can hold far more families than that — fourteen of them measured
+ * 562 px on their own. Grouped by job it is at most ten rows however many people there are, because there
+ * are that many jobs, and that is a bound rather than a hope.
  *
- * ## Clicking a row goes to the house
+ * The idle row comes FIRST and names its members, because "who is free" is the question this panel is
+ * actually opened to answer.
  *
- * `showFamilyHome` selects the housing AND centres the camera on it. The camera move is not a courtesy: the
- * flow that follows is a world click, and a house off the edge of the screen cannot be clicked. A family with
- * no home at all — which `step/jobs/begin.ts` handles — is the one case the housing-first design cannot
- * serve, so its row carries the Relocate button itself.
+ * ## Clicking a member goes to the house
+ *
+ * `showFamilyHome` selects the housing AND centres the camera on it. The camera move is not a courtesy: what
+ * follows is a world click, and a house off the edge of the screen cannot be clicked. A family with no home
+ * at all — which `step/jobs/begin.ts` handles — is the one case the housing-first design cannot serve, so
+ * its button arms Relocate directly instead.
  */
 export function FamilyPanel(props: { model: HudModel; actions: HudActions }) {
   const { t } = useI18n();
 
-  const jobLabel = (row: FamilyRowView): string => {
-    if (row.building) return t("match.job.building");
-    return t(`match.job.${row.jobKey}`);
-  };
+  interface Group {
+    job: number;
+    jobKey: string;
+    members: FamilyRowView[];
+    stalled: number;
+    hungry: number;
+  }
 
-  /** The zone a working family is assigned to, for the row's subtitle. */
-  const zoneOf = (row: FamilyRowView): ZoneRowView | undefined =>
-    props.model.zones().find((zone) => zone.id === row.zoneId);
+  /** One group per job present, idle first and the rest in job order. */
+  const groups = (): Group[] => {
+    const byJob = new Map<number, Group>();
+    for (const row of props.model.families()) {
+      // A family on a site is a Builder whatever its job says, which is what the panel should show.
+      const job = row.building ? -1 : row.job;
+      const jobKey = row.building ? "building" : row.jobKey;
+      const group = byJob.get(job) ?? { job, jobKey, members: [], stalled: 0, hungry: 0 };
+      group.members.push(row);
+      if (row.stallKey !== "none") group.stalled++;
+      if (row.hungry) group.hungry++;
+      byJob.set(job, group);
+    }
+    return [...byJob.values()].sort((a, b) => {
+      // Idle first: it is the one group a player comes here to find.
+      if (a.job === JobKind.None) return -1;
+      if (b.job === JobKind.None) return 1;
+      return a.job - b.job;
+    });
+  };
 
   return (
     <Show when={props.model.settlement() && props.model.families().length > 0}>
-      <div class="hud-panel hud-family">
-        <div class="hud-family-head">{t("match.job.title")}</div>
-        <ul class="hud-family-list">
-          <Index each={props.model.families()}>
-            {(row) => (
+      {/* A BODY inside `SidePanel`, whose tab already names it — no chrome and no heading of its own. */}
+      <div class="hud-family">
+        <ul class="ui-list">
+          <Index each={groups()}>
+            {(group) => (
               <li class="hud-family-row">
-                <button
-                  type="button"
-                  class="hud-button hud-family-pick-entry"
-                  title={
-                    row().homeKey
-                      ? t("match.job.home", { building: t(`match.build.${row().homeKey}`) })
-                      : t("match.job.homeless")
-                  }
-                  onClick={() => props.actions.showFamilyHome(row().id)}
-                >
-                  <span class="hud-family-job">{jobLabel(row())}</span>
-                  <Show when={zoneOf(row())}>
-                    {(zone) => (
-                      <span class="hud-dim hud-family-zone">
-                        {t(`match.zone.${ZONE_KEYS[zone().kind as ZoneKindId]!}`)}
-                      </span>
-                    )}
+                <div class="ui-row hud-family-line">
+                  <span class="hud-family-job">
+                    {t(`match.job.${group().jobKey}`)}
+                    <Show when={group().members.length > 1}>
+                      <span class="ui-dim"> ×{group().members.length}</span>
+                    </Show>
+                  </span>
+                  {/* One warning per group rather than per family: the count is what a player acts on, and
+                      the reason itself is on the resident's own row in its house. */}
+                  <Show when={group().stalled > 0 || group().hungry > 0}>
+                    <span class="hud-warn-text">
+                      {group().stalled > 0
+                        ? t("match.job.groupStalled", { count: group().stalled })
+                        : ""}
+                      {group().stalled > 0 && group().hungry > 0 ? " · " : ""}
+                      {group().hungry > 0
+                        ? t("match.job.groupHungry", { count: group().hungry })
+                        : ""}
+                    </span>
                   </Show>
-                </button>
+                </div>
 
-                <Show when={row().stallKey !== "none"}>
-                  <div class="hud-warn hud-family-stall">{t(`match.stall.${row().stallKey}`)}</div>
-                </Show>
-                <Show when={row().hungry}>
-                  <div class="hud-warn hud-family-stall">{t("match.job.hungry")}</div>
-                </Show>
-                {/* No house to click, so the one control it needs is here. Without it a homeless family
-                    would be unreachable by the new flow entirely. */}
-                <Show when={row().homeId === 0}>
-                  <div class="hud-warn hud-family-stall">
-                    {t("match.job.homeless")}
-                    <button
-                      type="button"
-                      class="hud-button hud-family-work"
-                      title={t("match.job.relocate")}
-                      onClick={() => props.actions.armAim(row().id, AimKind.Home)}
-                    >
-                      <img src="/icons/ui/relocate.png" alt={t("match.job.relocate")} />
-                    </button>
+                {/* The idle group names its members, because those are the families a player is hunting.
+                    Bounded by the housing they occupy; every other group stays one line. */}
+                <Show when={group().job === JobKind.None}>
+                  <div class="hud-family-idle">
+                    <Index each={group().members}>
+                      {(row) => (
+                        <button
+                          type="button"
+                          class="ui-btn ui-btn-sm"
+                          title={
+                            row().homeKey
+                              ? t("match.job.home", { building: t(`match.build.${row().homeKey}`) })
+                              : t("match.job.homeless")
+                          }
+                          onClick={() =>
+                            row().homeId === 0
+                              ? props.actions.armAim(row().id, AimKind.Home)
+                              : props.actions.showFamilyHome(row().id)
+                          }
+                        >
+                          {row().homeKey
+                            ? t(`match.build.${row().homeKey}`)
+                            : t("match.job.homeless")}
+                        </button>
+                      )}
+                    </Index>
                   </div>
                 </Show>
               </li>
@@ -92,7 +124,7 @@ export function FamilyPanel(props: { model: HudModel; actions: HudActions }) {
           </Index>
         </ul>
         <Show when={props.model.aim()}>
-          <div class="hud-dim hud-zone-hint">{t("match.aim.hint")}</div>
+          <div class="ui-dim">{t("match.aim.hint")}</div>
         </Show>
       </div>
     </Show>

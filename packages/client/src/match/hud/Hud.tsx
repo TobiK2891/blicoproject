@@ -5,11 +5,8 @@ import { SelectionPanel } from "./SelectionPanel";
 import { StatusStrip } from "./StatusStrip";
 import { DesyncBanner } from "./Overlays";
 import { GoodsBar } from "./GoodsBar";
-import { BuildMenu } from "./BuildMenu";
-import { SettlementPanel } from "./SettlementPanel";
-import { BuildingPanel } from "./BuildingPanel";
-import { ZonePanel } from "./ZonePanel";
-import { FamilyPanel } from "./FamilyPanel";
+import { SidePanel } from "./SidePanel";
+import { ToolPanel } from "./ToolPanel";
 import type { HudActions, HudModel } from "./model";
 import type { MatchClock } from "../clock";
 
@@ -55,17 +52,10 @@ export function Hud(props: {
           only has two places to look. `mid-right` holds whichever panel applies: a selected building
           wins over the settlement, because selecting one is the more specific act. */}
       <div class="hud-mid-stack" style={{ "grid-area": "mid-left" }}>
-        <BuildMenu model={props.model} actions={props.actions} />
-        <ZonePanel model={props.model} actions={props.actions} />
+        <ToolPanel model={props.model} actions={props.actions} />
       </div>
       <div class="hud-mid-stack" style={{ "grid-area": "mid-right" }}>
-        <Show
-          when={props.model.building()}
-          fallback={<SettlementPanel model={props.model} actions={props.actions} />}
-        >
-          <BuildingPanel model={props.model} actions={props.actions} />
-        </Show>
-        <FamilyPanel model={props.model} actions={props.actions} />
+        <SidePanel model={props.model} actions={props.actions} />
       </div>
 
       {/* One grid cell, two stacked children: two elements claiming the same area would overlap, and a

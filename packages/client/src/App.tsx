@@ -7,6 +7,7 @@ import { Match } from "./routes/Match";
 import { Lobby } from "./routes/Lobby";
 import { MyGames } from "./routes/MyGames";
 import { Placeholder } from "./components/Placeholder";
+import "./styles/controls.css";
 import "./styles/editor.css";
 import "./styles/match.css";
 import "./styles/lobby.css";

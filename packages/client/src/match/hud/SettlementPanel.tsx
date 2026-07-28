@@ -21,13 +21,11 @@ export function SettlementPanel(props: { model: HudModel; actions: HudActions })
   return (
     <Show when={props.model.settlement()}>
       {(settlement) => (
-        <div class="hud-panel hud-settlement">
-          <div class="hud-settlement-head">
-            {t(settlement().upgraded ? "match.build.centre" : "match.build.camp")}
-          </div>
-
+        <div class="hud-settlement">
           <div class="hud-row">
-            <span class="hud-dim">{t("match.settlement.families")}</span>
+            <span class="ui-dim">
+              {t(settlement().upgraded ? "match.build.centre" : "match.build.camp")}
+            </span>
             <span>
               {t("match.settlement.housed", {
                 families: n(settlement().families),
@@ -36,19 +34,19 @@ export function SettlementPanel(props: { model: HudModel; actions: HudActions })
             </span>
           </div>
           <div class="hud-row">
-            <span class="hud-dim">{t("match.settlement.idle")}</span>
+            <span class="ui-dim">{t("match.settlement.idle")}</span>
             {/* Highlighted at zero, because that is the state in which every build button is
                 disabled and the reason is not otherwise on screen. */}
             <span classList={{ "hud-warn-text": settlement().idle === 0 }}>
               {n(settlement().idle)}
+              <Show when={settlement().sites > 0}>
+                <span class="ui-dim">
+                  {" "}
+                  · {t("match.settlement.sites")} {n(settlement().sites)}
+                </span>
+              </Show>
             </span>
           </div>
-          <Show when={settlement().sites > 0}>
-            <div class="hud-row">
-              <span class="hud-dim">{t("match.settlement.sites")}</span>
-              <span>{n(settlement().sites)}</span>
-            </div>
-          </Show>
           {/* A warning and nothing else — nobody starves in this scope. It is here rather than beside a
               family row because it is the SETTLEMENT that has run out of food, and the answer is a
               transporter or a forager, not something to do to the family. */}
@@ -58,10 +56,10 @@ export function SettlementPanel(props: { model: HudModel; actions: HudActions })
             </div>
           </Show>
 
-          <div class="hud-actions">
+          <div class="hud-buys">
             <button
               type="button"
-              class="hud-button"
+              class="ui-btn ui-btn-sm"
               disabled={settlement().familyProblem !== null}
               title={
                 settlement().familyProblem
@@ -74,7 +72,7 @@ export function SettlementPanel(props: { model: HudModel; actions: HudActions })
             </button>
             <button
               type="button"
-              class="hud-button"
+              class="ui-btn ui-btn-sm"
               disabled={settlement().settlersProblem !== null}
               title={
                 settlement().settlersProblem
@@ -87,7 +85,7 @@ export function SettlementPanel(props: { model: HudModel; actions: HudActions })
             </button>
             <button
               type="button"
-              class="hud-button"
+              class="ui-btn ui-btn-sm"
               disabled={settlement().explorerProblem !== null}
               title={
                 settlement().explorerProblem
@@ -98,13 +96,12 @@ export function SettlementPanel(props: { model: HudModel; actions: HudActions })
             >
               {t("match.settlement.buyExplorer")}
             </button>
-          </div>
-
-          <Show when={!settlement().upgraded}>
-            <div class="hud-actions">
+            {/* The upgrade sits in the same grid rather than owning a row of its own: it is one more thing
+                bought with the settlement's own goods, and a row per button is what blew the budget. */}
+            <Show when={!settlement().upgraded}>
               <button
                 type="button"
-                class="hud-button"
+                class="ui-btn ui-btn-sm"
                 disabled={settlement().upgradeProblem !== null}
                 title={
                   settlement().upgradeProblem
@@ -115,7 +112,9 @@ export function SettlementPanel(props: { model: HudModel; actions: HudActions })
               >
                 {t("match.settlement.upgrade")}
               </button>
-            </div>
+            </Show>
+          </div>
+          <Show when={!settlement().upgraded}>
             <Show when={settlement().upgradeProblem}>
               {(problem) => (
                 <div class="hud-dim hud-settlement-why">{t(`match.reject.${problem()}`)}</div>

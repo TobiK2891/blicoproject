@@ -88,16 +88,7 @@
   flex-wrap: wrap;
 }
 
-.ed-chip {
-  padding: 0.3rem 0.55rem;
-  color: var(--text-muted);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  font: inherit;
-  font-size: 0.78rem;
-  white-space: nowrap;
-}
+/* `.ed-chip`'s base now lives in `styles/controls.css`, shared with the HUD's own buttons. */
 
 .ed-chip:hover:not(:disabled) {
   color: var(--text);

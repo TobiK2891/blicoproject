@@ -55,6 +55,15 @@
   padding: 0.75rem;
   pointer-events: none;
   font-family: var(--font-ui);
+  /*
+   * The HUD's own type scale, and the one number the side columns are tuned against.
+   *
+   * Everything in `controls.css` sizes in `em`, so this is the single knob: at 1280x720 the middle grid row
+   * is about 235 px tall and each column has to fit inside it. `0.74rem` is what that measured out at, with both
+   * columns landing near 220 — so this is a tuned number, not a taste, and moving it moves the whole layout.
+   */
+  font-size: 0.74rem;
+  line-height: 1.4;
   color: var(--text);
 }
 
@@ -107,6 +116,25 @@
   text-align: center;
 }
 
+/*
+ * The settlement's four purchases, as a two-by-two grid.
+ *
+ * They were a wrapping flex row, and at this column width they wrapped to three lines of 45 px — 72 px of a
+ * 235 px budget on four buttons. A grid gives them a fixed two rows whatever the labels do, which German
+ * needs: "Siedler aussenden" does not share a line with anything.
+ */
+.hud-buys {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.15em;
+}
+
+.hud-buys > .ui-btn {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .hud-actions {
   display: flex;
   justify-content: center;
@@ -115,30 +143,10 @@
 }
 
 /*
- * Duplicated from `.ed-chip` rather than shared, deliberately and temporarily. The clean move is
- * a `styles/controls.css` with `.ui-*` classes used by both — but the editor's markup lives in a
- * 670-line component that is already over the size rule, and pulling it apart belongs with that
- * split rather than with this feature. Recorded as a follow-up, not forgotten.
+ * `.hud-button` is styled by `styles/controls.css` — the file ADR 0023's known limitations named — through
+ * its selector list, alongside `.ui-btn` and the editor's `.ed-*`. One copy of the rule, and no markup
+ * outside this directory had to move for it.
  */
-.hud-button {
-  font: inherit;
-  color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 0.25rem 0.6rem;
-  cursor: pointer;
-}
-
-.hud-button:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-
-.hud-button:disabled {
-  color: var(--text-muted);
-  cursor: default;
-  opacity: 0.6;
-}
 
 .hud-toast {
   border-color: color-mix(in srgb, var(--warning) 60%, var(--border));
@@ -288,14 +296,14 @@
 }
 
 .hud-warn {
-  color: var(--warning, #d8a02e);
+  color: var(--warning);
   font-size: 0.72rem;
 }
 
 /* Not dismissable, and coloured to say so. */
 .hud-desync {
-  border-color: var(--danger, #d6493f);
-  color: var(--danger, #d6493f);
+  border-color: var(--danger);
+  color: var(--danger);
   display: flex;
   flex-direction: column;
   text-align: center;
@@ -394,15 +402,6 @@
   max-width: 15rem;
 }
 
-.hud-build {
-  justify-self: start;
-}
-
-.hud-settlement,
-.hud-building {
-  justify-self: end;
-}
-
 .hud-build-head,
 .hud-settlement-head {
   font-weight: 600;
@@ -420,11 +419,6 @@
 }
 
 /* The armed kind. A border rather than a fill, so the button's disabled state stays readable. */
-.hud-build-armed {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
 .hud-build-cost {
   display: inline-flex;
   align-items: center;
@@ -439,7 +433,7 @@
 
 .hud-build-hint,
 .hud-settlement-why {
-  font-size: 0.78rem;
+  font-size: inherit;
   line-height: 1.3;
 }
 
@@ -452,7 +446,7 @@
 }
 
 .hud-warn-text {
-  color: var(--warning, #e0b062);
+  color: var(--warning);
 }
 
 .hud-party {
@@ -474,23 +468,36 @@
 
 /* ------------------------------------------------------------------ zones and families
  *
- * `mid-left` and `mid-right` each hold a STACK now rather than a single panel: build over brush on
- * the left, settlement over families on the right. The stack owns the grid placement and the panels
- * inside it are plain flow, which is why their own `grid-area` styles were removed — a grid-area on a
- * child of a flex container does nothing, and leaving them would have read as though it did.
+ * `mid-left` and `mid-right` each hold a STACK rather than a single panel: the tool panel on the left,
+ * settlement over the roster on the right. The stack owns the grid placement and the panels inside it are
+ * plain flow, which is why their own `grid-area` styles were removed — a grid-area on a child of a flex
+ * container does nothing, and leaving them would have read as though it did.
  *
- * Both columns can overflow on a short window, so each scrolls in its own right rather than pushing
- * the grid out of shape.
+ * ## Nothing here scrolls, and that took measuring
+ *
+ * It used to: `max-height: 100%` plus `overflow-y: auto`. At 1280x720 the middle grid row is about 225 px
+ * tall, and loaded to the bound the rules allow — twelve zones, fourteen families, a Camp selected — the two
+ * columns wanted 1 226 px and 798 px. So the scroller was not a safety net, it was the design.
+ *
+ * What replaced it is a BOUND per panel, because a scroller hides the one thing the panel exists to say: a
+ * stalled family below the fold produces no signal at all. The bounds are:
+ *
+ * - the tool panel shows the build menu OR the brush, never both — they are already exclusive tools;
+ * - the zone panel shows the SELECTED zone, not all twelve;
+ * - the roster groups families by JOB, so it is at most nine rows however many families there are;
+ * - the resident rows are bounded by `HOUSING`, which is five.
+ *
+ * `min-height: 0` on the stack is what makes the flex children shrink rather than push the grid out of
+ * shape, and every panel carries `overflow: hidden` — so a bound that is ever wrong clips visibly instead of
+ * scrolling quietly.
  */
 .hud-mid-stack {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
   pointer-events: none;
+  min-height: 0;
   max-height: 100%;
-  overflow-y: auto;
-  /* The scrollbar is the stack's, so it must not eat pointer events meant for the world behind. */
-  scrollbar-width: thin;
 }
 
 .hud-mid-stack > * {
@@ -506,20 +513,25 @@
 
 .hud-zone-kinds {
   display: grid;
-  /* Two columns: six kinds in one column is a tall thin panel, and in three it is unreadably narrow. */
-  grid-template-columns: 1fr 1fr;
-  gap: 0.2rem;
+  /*
+   * THREE columns, which reverses what this comment used to say.
+   *
+   * "In three it is unreadably narrow" was true when the labels could wrap: a narrow column turned
+   * "Deforestation" into two lines and the grid into a wall of text. With `nowrap` and an ellipsis they
+   * cannot, and the full name is on the tooltip — so three columns is six kinds plus the rubber in three
+   * rows instead of four, which is the last twenty pixels the left column needed.
+   */
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.1em;
 }
 
 .hud-zone-kind {
-  font-size: 0.85em;
-  padding: 0.25rem 0.4rem;
   text-align: left;
-}
-
-.hud-zone-armed,
-.hud-build-armed {
-  outline: 1px solid var(--accent, #8ab4f8);
+  /* One line, always. A wrapped label costs a whole row of a 235 px column, and the tooltip carries the
+     full name for the two German words that do not fit. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Spans both columns and sits under the six kinds, because it is not a seventh kind of zone — it is
@@ -532,12 +544,32 @@
 .hud-zone-brush {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  /* Tighter than the other rows on purpose, and a stepper reads fine packed. Measured in English it takes
+     the truncation of "Rectangle" from 14 px to 9; the last 5 px are bought below. */
+  gap: 0.25rem;
   padding-top: 0.25rem;
 }
 
+/*
+ * The stroke modes shrink before the row does.
+ *
+ * A flex item will not go below its min-content width unless it is told it may, and two German words that
+ * refuse to shrink are what made this row overflow its own panel by 53 px — spilling text over the world,
+ * because a row is not a scroll container. With this it fits in any locale and truncates only when it must,
+ * which is the same bargain `.hud-zone-kind` strikes: one line, an ellipsis, the full word on the tooltip.
+ */
+.hud-zone-mode {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .hud-zone-step {
-  min-width: 1.6rem;
+  /* 1.3 rem is still a comfortable target for a single glyph, and gives 10 px back over the pair.
+     "Rectangle" ends up 5 px short — one glyph of ellipsis, with the word on the tooltip. Worth stating
+     rather than rounding to "it fits": the numbers here are measured, and the last 5 px were not won. */
+  min-width: 1.3rem;
   padding: 0.1rem 0.3rem;
   line-height: 1;
 }
@@ -548,10 +580,29 @@
   font-variant-numeric: tabular-nums;
 }
 
-.hud-zone-hint,
 .hud-zone-empty {
   font-size: 0.8em;
   line-height: 1.3;
+}
+
+/*
+ * One line per row, everywhere in the side columns.
+ *
+ * This is where the height actually went: three spans on a zone row wrapped to two and sometimes three
+ * lines, so six rows measured 216 px instead of 96. `min-width: 0` on the flex children is what lets the
+ * ellipsis happen at all — without it a long word refuses to shrink and pushes its siblings out.
+ */
+.hud-zone-row,
+.hud-family-line {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.hud-zone-row > *,
+.hud-family-line > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hud-zone-list,
@@ -566,15 +617,31 @@
 
 .hud-zone-row {
   display: grid;
-  /* Name, detail, workers, and a fixed slot for the remove button so the rows line up whatever the
-     text length. */
-  grid-template-columns: auto 1fr auto 1.4rem;
+  /*
+   * TWO columns: the name with its worker count, then the detail.
+   *
+   * There were four. The fourth was a fixed 1.4 rem slot for a per-zone remove button that went away
+   * when the list became one row per KIND, and an empty track still costs its width — measured in German
+   * it pushed the `1fr` detail column to exactly 0 px, so the crop tally rendered at zero width and
+   * nothing said so. A track for a button that does not exist is worse than a ragged edge.
+   */
+  grid-template-columns: auto 1fr;
   align-items: center;
   gap: 0.35rem;
   font-size: 0.85em;
 }
 
-.hud-zone-clear,
+/* The count sits inside the name cell, so the two shortest facts share one track. */
+.hud-zone-name > .hud-zone-workers {
+  padding-left: 0.3em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The detail is the sentence, so it takes the slack and reads from the right edge. */
+.hud-zone-detail {
+  text-align: right;
+}
+
 .hud-family-clear {
   padding: 0 0.3rem;
   line-height: 1.2;
@@ -660,14 +727,15 @@
   font-size: 0.78em;
 }
 
-.hud-zone-modes {
+/* The idle families, as a wrapped row of small buttons. Bounded by the housing they occupy. */
+.hud-family-idle {
   display: flex;
-  gap: 0.2rem;
-  padding-top: 0.2rem;
+  flex-wrap: wrap;
+  gap: 0.15em;
+  padding: 0.1em 0 0.15em 0.3em;
 }
 
-.hud-zone-mode {
+/* The brush row runs radius on the left and the two stroke modes on the right, in one line. */
+.hud-zone-spacer {
   flex: 1;
-  font-size: 0.8em;
-  padding: 0.2rem 0.3rem;
 }

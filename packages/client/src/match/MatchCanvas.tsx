@@ -29,7 +29,7 @@ import { Selection, type Rect } from "./selection";
 import { FrameDriver } from "./frame";
 import { Minimap } from "./minimap/minimapCanvas";
 import { Hud } from "./hud/Hud";
-import { createHudModel, type HudActions } from "./hud/model";
+import { createHudModel, type HudActions, type HudModel } from "./hud/model";
 import { focusSettlement, summariseBuilding } from "./hud/summary";
 import { EconomySync } from "./hud/sync";
 import { Placement } from "./placement";
@@ -94,6 +94,15 @@ export interface MatchDebugHandle {
    */
   aim: Aim | null;
   tools: ModalTools;
+  /**
+   * The HUD's own signals.
+   *
+   * Exposed for the layout, which is the one thing in this codebase that cannot be asserted in a test: CSS
+   * worst cases depend on the real cascade, and a `rem`-arithmetic test would model CSS it does not read. So
+   * the panels have to be driven to their bound and LOOKED at — and reaching that state by playing takes ten
+   * minutes of founding, painting and hiring, which means in practice it would not be checked at all.
+   */
+  model: HudModel;
 }
 
 declare global {
@@ -769,6 +778,7 @@ export function MatchCanvas(props: { code: string | null }) {
           // cannot check it at all.
           aim,
           tools,
+          model,
         };
       }
 

@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import { GOOD_KEYS } from "@blico/shared";
 import { useI18n } from "../../i18n";
+import { ResidentRows } from "./ResidentRows";
 import type { HudActions, HudModel } from "./model";
 
 /**
@@ -24,7 +25,7 @@ export function BuildingPanel(props: { model: HudModel; actions: HudActions }) {
   return (
     <Show when={props.model.building()}>
       {(building) => (
-        <div class="hud-panel hud-building">
+        <div class="hud-building">
           <div class="hud-settlement-head">{t(`match.build.${building().key}`)}</div>
 
           <Show when={!building().built}>
@@ -84,6 +85,9 @@ export function BuildingPanel(props: { model: HudModel; actions: HudActions }) {
                 })}
               </span>
             </div>
+            {/* One row per resident, with the three things you can tell it. Bounded by `HOUSING`, which is
+                five for a Camp and one for a hut — which is what lets this column stop scrolling. */}
+            <ResidentRows model={props.model} actions={props.actions} />
           </Show>
 
           <Show when={!building().built || building().canDemolish}>

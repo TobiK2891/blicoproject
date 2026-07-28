@@ -411,15 +411,20 @@ export const en = {
       rect: "Rectangle",
       freehand: "Freehand",
       erase: "Rub out",
-      erasing: "Rubbing out",
+      // On the eraser button, which lights whenever the next stroke would rub out — so this is where the
+      // shift key is explained, there being no badge for it any more.
+      eraseHint: "Rub a zone out · hold shift to invert whichever way it is latched",
       cells: { one: "{count} cell", other: "{count} cells" },
       treesLeft: { one: "{count} tree standing", other: "{count} trees standing" },
       planted: "{count} planted",
       // A field is worked in 50-cell parcels, each on its own clock, so it reports all three at once
       // rather than one word for the whole thing.
       crop: "{bare} bare · {growing} growing · {ripe} ripe",
+      // The sentence forms are TOOLTIPS. What the row shows is the ratio, because the row has one
+      // column for two short facts and the sentence wanted more of it than the crop tally had.
       workers: "{count} working",
       workersOf: "{workers} of {cap} working, settlement-wide",
+      workersRatio: "{workers}/{cap}",
       empty: "No zones yet — paint one to give a family somewhere to work",
       foraging: "Foraging",
       deforestation: "Felling",
@@ -457,6 +462,8 @@ export const en = {
       // falls through to the nearest with space rather than stopping the worker, so the panel has to say so.
       storeTo: "Delivers to the {building}",
       storeFull: "{building} is full — delivering elsewhere",
+      groupStalled: { one: "{count} stuck", other: "{count} stuck" },
+      groupHungry: { one: "{count} hungry", other: "{count} hungry" },
       homeless: "No house",
       home: "Lives in the {building}",
       hungry: "Hungry",

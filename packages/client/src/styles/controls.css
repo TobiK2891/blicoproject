@@ -1,0 +1,230 @@
+/*
+ * The one button, and the panel furniture around it.
+ *
+ * ADR 0023 named this file and this class prefix in its "Known limitations", and said the only reason it did
+ * not exist was that extracting it looked like it meant editing the 670-line `MapEditor.tsx`. It does not:
+ * the base rule is a SELECTOR LIST, so `.ed-chip` and friends keep working with no markup change anywhere
+ * outside the match HUD. `match.css` and `editor.css` lose their duplicated copies of it.
+ *
+ * ## Sizes are in `em`, not `rem`
+ *
+ * The HUD sets one font size on `.hud` and everything here scales with it. That is what makes the whole
+ * layout tunable from a single declaration — which matters, because the side columns have about 225 px of
+ * height at 1280x720 and every panel has to fit inside that measured budget.
+ *
+ * ## Armed is a FILL, and it lives on one attribute
+ *
+ * `aria-pressed` rather than a class: a latched tool is a toggle button, the attribute says so to a screen
+ * reader, and it collapses four bespoke modifier classes (`.hud-build-armed` — declared twice — plus
+ * `.hud-zone-armed` and `.hud-zone-mode`) into one rule that cannot disagree with itself.
+ */
+
+.ui-btn,
+.hud-button,
+.ed-chip,
+.ed-primary,
+.ed-ghost {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.25em 0.6em;
+  cursor: pointer;
+  /* Snappy rather than smooth: this is a game HUD, and a button that eases is a button that feels late. */
+  transition:
+    border-color 90ms linear,
+    background-color 90ms linear;
+}
+
+.ui-btn:hover:not(:disabled),
+.hud-button:hover:not(:disabled),
+.ed-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+/*
+ * The editor's ghost keeps its own hover, which changes the BACKGROUND and not the border.
+ *
+ * Stated rather than left to specificity: folding it into the rule above gave the editor, the lobby and the
+ * main menu an accent border they never had, which is a visual change to three screens this file is not
+ * supposed to touch.
+ */
+.ed-ghost:hover:not(:disabled) {
+  border-color: var(--border);
+}
+
+.ui-btn:active:not(:disabled),
+.hud-button:active:not(:disabled) {
+  /* One pixel, so a press is felt rather than watched. */
+  transform: translateY(1px);
+}
+
+.ui-btn:focus-visible,
+.hud-button:focus-visible,
+.ed-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ui-btn:disabled,
+.hud-button:disabled,
+.ed-chip:disabled,
+.ed-primary:disabled,
+.ed-ghost:disabled {
+  color: var(--text-muted);
+  cursor: default;
+  opacity: 0.6;
+}
+
+/** Latched: the tool in the player's hand. A fill, because an outline reads as focus. */
+.ui-btn[aria-pressed="true"],
+.hud-button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+
+.ui-btn[aria-pressed="true"]:hover:not(:disabled),
+.hud-button[aria-pressed="true"]:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+/** Tight enough for a grid of six, or a stepper. */
+.ui-btn-sm {
+  font-size: 0.85em;
+  padding: 0.15em 0.35em;
+  line-height: 1.2;
+}
+
+/**
+ * Icon only.
+ *
+ * `line-height: 0` so the box is the icon and not the icon plus a text line — which is why a `×` or a `−`
+ * must use `.ui-btn-sm` instead: a zero line box collapses a glyph.
+ */
+.ui-btn-icon {
+  padding: 0.15em;
+  line-height: 0;
+}
+
+.ui-btn-icon img {
+  width: 1.1em;
+  height: 1.1em;
+  display: block;
+}
+
+/** Fills its row, label left and value right. The build menu's shape. */
+.ui-btn-wide {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5em;
+  width: 100%;
+  text-align: left;
+}
+
+.ui-btn-danger:hover:not(:disabled) {
+  border-color: var(--danger);
+}
+
+/* ------------------------------------------------------------------ panel furniture */
+
+.ui-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.4em 0.55em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25em;
+  /* A panel never scrolls. Its content is bounded instead — see `hudBounds` in the match styles. */
+  overflow: hidden;
+}
+
+.ui-panel-head {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.ui-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1em;
+}
+
+/** Two columns, for six zone kinds or eight building kinds. */
+.ui-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.15em;
+}
+
+/**
+ * A row of tabs where only one body shows at a time.
+ *
+ * The build menu and the zone brush are already mutually exclusive TOOLS — arming one disarms the other
+ * through `ModalTools` — so showing both bodies at once was spending 300 px of a 225 px column on a state
+ * the game does not have.
+ */
+.ui-tabs {
+  display: flex;
+  gap: 0.15em;
+}
+
+.ui-tabs > .ui-btn {
+  flex: 1;
+  text-align: center;
+}
+
+.ui-dim {
+  color: var(--text-muted);
+  font-size: 0.78em;
+  line-height: 1.25;
+}
+
+.ui-warn {
+  color: var(--warning);
+  font-size: 0.78em;
+  line-height: 1.25;
+}
+
+.ui-bar {
+  height: 0.4em;
+  border-radius: 0.2em;
+  background: rgb(0 0 0 / 35%);
+  overflow: hidden;
+}
+
+.ui-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-btn,
+  .hud-button,
+  .ed-chip,
+  .ed-primary,
+  .ed-ghost,
+  .ui-bar-fill {
+    transition: none;
+  }
+
+  .ui-btn:active:not(:disabled),
+  .hud-button:active:not(:disabled) {
+    transform: none;
+  }
+}

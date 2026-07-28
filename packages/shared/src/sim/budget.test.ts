@@ -386,11 +386,23 @@ function measure(sizeKey: MapSizeKey): Measured {
 
   // Warm queries inside the chunk just derived, so this is the marginal per-cell cost rather than a
   // first-touch derivation charged to one unlucky cell.
+  //
+  // The stride is CHUNK_CELLS and not 400, and that is the whole point. Walking 400 cells of 16 m is
+  // 6 400 m: it leaves the derived chunk after thirty-two of them and pays a COLD derivation for every
+  // chunk it wanders into, which is the exact opposite of what this line says it measures. The derived
+  // `zoneStrokeMs` was therefore mostly chunk derivation sampled at whatever the machine was doing —
+  // 5.5 ms standalone, 61 ms with a dev server running, 97 ms when the suite scheduled this map size
+  // first. Three readings of one unchanged code path, which is a broken measurement rather than a
+  // flaky one, and raising the bound would only have made it quieter.
   const REACH_QUERIES = 2000;
   const base = chunkX * CHUNK_CELLS * CELL_SIZE;
+  // Clamped, because the chunk holding the centre of a small map can run off its edge.
+  const reachSpan = Math.min(CHUNK_CELLS, ctx.size - chunkX * CHUNK_CELLS);
   const t6 = performance.now();
   for (let k = 0; k < REACH_QUERIES; k++) {
-    treeWithin(ctx, trees, base + (k % 400) * CELL_SIZE, base + ((k / 400) | 0) * CELL_SIZE, 20);
+    const cx = k % reachSpan;
+    const cz = ((k / reachSpan) | 0) % reachSpan;
+    treeWithin(ctx, trees, base + cx * CELL_SIZE, base + cz * CELL_SIZE, 20);
   }
   const treeReachMs = (performance.now() - t6) / REACH_QUERIES;
   // A full 250 m-radius zone at 8 m cells is ~3 070 of them, and every one is asked the question. Four
@@ -672,14 +684,18 @@ describe("simulation budgets", () => {
 
       it("validates a whole brush stroke inside one tick", () => {
         // A tick is 50 ms and a stroke arrives with up to fifteen other commands, so this is the
-        // figure that actually has to fit. Measured at 5.5–8.2 ms — about a sixth of a tick, and 4×
-        // what it was before zone cells were subdivided to 8 m, which makes a brush stroke the most
-        // expensive single command in the game.
+        // figure that actually has to fit. Measured at 3.9–6.5 ms idle across the three map sizes —
+        // about an eighth of a tick, and 4× what it was before zone cells were subdivided to 8 m,
+        // which makes a brush stroke the most expensive single command in the game.
         //
         // The bound is generous on purpose, in the same spirit as the pathological-path one above: it
-        // is a guard against a TENFOLD regression, not a latency budget. A tighter one failed
-        // intermittently under full-suite load while the standalone figure was unchanged — which
-        // measures the test runner, not the simulation.
+        // is a guard against a TENFOLD regression, not a latency budget.
+        //
+        // It also used to fail intermittently, and the cause was NOT the runner: `treeReachMs` was
+        // walking out of the chunk it had just derived, so this number was part chunk derivation and
+        // read 97 ms at one size and 9 at the next in the same run. With that fixed the three sizes
+        // agree to a couple of milliseconds and the worst seen under full-suite load is 15.4 — so 60
+        // is four times the noise and still catches the regression it is here for.
         expect(m.zoneStrokeMs).toBeLessThan(60);
       });
 
