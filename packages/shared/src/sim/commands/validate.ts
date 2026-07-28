@@ -25,7 +25,8 @@ import {
 // the protocol layer landed. That is the same "a duplicated constant will drift" lesson the editor's
 // paintable-biome list taught, only cheaper.
 import { MAX_SELECTION } from "../../protocol/limits";
-import { makeBuildPad } from "../../terrain/pads";
+import { makeBuildPad, padBounds } from "../../terrain/pads";
+import { fellTrees, treesInRect } from "../zones/trees";
 import { Control, UnitKind, type GameState, type PlayerState, type Unit } from "../types";
 import type { SimRuntime } from "../runtime";
 import { findPath, pathBudgetFor } from "../path/astar";
@@ -224,7 +225,20 @@ export function validateCommand(
       // Level to the mean of the footprint, quantized — `makeBuildPad` does both, which is why
       // pads can enter the checksum at all.
       const pad = makeBuildPad(ctx.field, unit.x, unit.z, half, half, SETTLEMENT_BLEND);
-      return { ok: true, command, unitIndices: resolved.indices, pad };
+      // The pad's own rectangle, not the Camp's footprint: the renderer already grows nothing inside a
+      // pad, so clearing anything smaller would leave the simulation believing in trees that are not
+      // drawn — and a lumberjack would be sent to fell one standing in the middle of the camp.
+      const bounds = padBounds(pad);
+      return {
+        ok: true,
+        command,
+        unitIndices: resolved.indices,
+        pad,
+        clearedTrees: fellTrees(
+          state,
+          treesInRect(ctx, runtime.trees, bounds.minX, bounds.minZ, bounds.maxX, bounds.maxZ),
+        ),
+      };
     }
 
     case "moveUnits": {

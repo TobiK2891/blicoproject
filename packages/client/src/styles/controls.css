@@ -8,9 +8,13 @@
  *
  * ## Sizes are in `em`, not `rem`
  *
- * The HUD sets one font size on `.hud` and everything here scales with it. That is what makes the whole
- * layout tunable from a single declaration — which matters, because the side columns have about 225 px of
+ * Everything here scales with the font size of whatever encloses it, which is what makes a whole panel
+ * tunable from a single declaration — and that matters, because the side columns have about 235 px of
  * height at 1280x720 and every panel has to fit inside that measured budget.
+ *
+ * For the match's side columns that declaration is on **`.hud-panel`**, not on `.hud`. It was worth
+ * finding out the hard way: `.hud-panel` sets its own size in `rem`, so turning `.hud` down moved the
+ * measured overflow by exactly zero pixels.
  *
  * ## Armed is a FILL, and it lives on one attribute
  *
@@ -90,11 +94,11 @@
   border-color: var(--accent);
 }
 
-/** Tight enough for a grid of six, or a stepper. */
+/** Tight enough for a grid of six, or a stepper — but not so tight the grid reads as one slab. */
 .ui-btn-sm {
   font-size: 0.85em;
-  padding: 0.15em 0.35em;
-  line-height: 1.2;
+  padding: 0.25em 0.45em;
+  line-height: 1.25;
 }
 
 /**
@@ -134,10 +138,10 @@
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 0.4em 0.55em;
+  padding: 0.55em 0.7em;
   display: flex;
   flex-direction: column;
-  gap: 0.25em;
+  gap: 0.4em;
   /* A panel never scrolls. Its content is bounded instead — see `hudBounds` in the match styles. */
   overflow: hidden;
 }
@@ -161,14 +165,14 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.1em;
+  gap: 0.25em;
 }
 
 /** Two columns, for six zone kinds or eight building kinds. */
 .ui-grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0.15em;
+  gap: 0.25em;
 }
 
 /**
@@ -180,7 +184,8 @@
  */
 .ui-tabs {
   display: flex;
-  gap: 0.15em;
+  gap: 0.25em;
+  padding-bottom: 0.15em;
 }
 
 .ui-tabs > .ui-btn {

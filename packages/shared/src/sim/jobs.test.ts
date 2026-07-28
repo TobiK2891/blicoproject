@@ -22,7 +22,8 @@ import { Good, JobKind } from "./econ/goods";
 import { CARRYING_NONE, Stall, WorkPhase } from "./jobs/types";
 import { ZoneKind } from "./zones/types";
 import { ZONE_SUBDIV, zoneSizeOf } from "./zones/grid";
-import { cellIndexAt, treeKey, treesOnCells } from "./zones/trees";
+import { cellIndexAt, treeKey, treesOnCells, treesWithinRadius } from "./zones/trees";
+import { radiusOf } from "./econ/buildings";
 import type { Command, RejectReason, ZoneRect } from "./commands/types";
 import type { Building, Family, GameState } from "./types";
 
@@ -249,12 +250,17 @@ describe("a lumberjack", () => {
   it("fells one tree per log, and reports it", () => {
     const { runtime, state, zoneId } = withWoodyard();
     const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    // The fixture's settlement already cleared its own pad, so `felled` does not start at zero any more
+    // (`SIM_VERSION` 15). What this test is about is the lumberjack's own contribution, so every count
+    // here is a DELTA from what founding left behind — an absolute length would be asserting the size of
+    // the Camp's clearing, which is a different rule's business.
+    const cleared = assigned.felled.length;
     const events: SimEvent[] = [];
     let current = assigned;
-    for (let k = 0; k < 8000 && current.felled.length < 2; k++) {
+    for (let k = 0; k < 8000 && current.felled.length < cleared + 2; k++) {
       current = run(current, runtime, [], events);
     }
-    expect(current.felled).toHaveLength(2);
+    expect(current.felled).toHaveLength(cleared + 2);
     expect(events.filter((e) => e.type === "treeFelled")).toHaveLength(2);
   });
 
@@ -367,7 +373,8 @@ describe("a lumberjack", () => {
     const assigned = run(full, runtime, [assign(first(full).id, JobKind.Lumberjack, zoneId)]);
     const stalled = until(assigned, runtime, (s) => first(s).stall === Stall.StoreFull, 400);
     expect(first(stalled).carrying).toBe(CARRYING_NONE);
-    expect(stalled.felled).toHaveLength(0);
+    // Unchanged, not empty: the settlement's own foundations cleared trees before this worker existed.
+    expect(stalled.felled).toEqual(assigned.felled);
   });
 });
 
@@ -512,7 +519,9 @@ describe("a forester", () => {
     const planted = until(assigned, runtime, (s) => s.planted.length >= 1, 8000);
     expect(planted.planted).toHaveLength(1);
     expect(planted.zones[0]!.cells).toContain(planted.planted[0]!);
-    expect(planted.felled).toHaveLength(0);
+    // A forester takes nothing down, so the felled set is exactly what the settlement's own foundations
+    // left — not empty, which it stopped being at `SIM_VERSION` 15.
+    expect(planted.felled).toEqual(assigned.felled);
     expect(first(planted).carrying).toBe(CARRYING_NONE);
   });
 
@@ -616,9 +625,13 @@ describe("the tree that vanishes", () => {
     expect(before.length).toBeGreaterThan(3);
 
     let current = run(state, runtime, [assign(1, JobKind.Lumberjack, zoneId)]);
-    current = until(current, runtime, (s) => s.felled.length >= 1, 8000);
+    // The settlement's own foundations are already in `felled` (`SIM_VERSION` 15), and they are not in
+    // any particular geographic order — so the tree THIS test is about is the one that appears next,
+    // not `felled[0]`.
+    const cleared = new Set(current.felled);
+    current = until(current, runtime, (s) => s.felled.length > cleared.size, 8000);
 
-    const goneKey = current.felled[0]!;
+    const goneKey = current.felled.find((key) => !cleared.has(key))!;
     const gone = before.find((t) => treeKey(t.chunkKey, t.index) === goneKey)!;
     expect(gone).toBeDefined();
     const distance = (t: { x: number; z: number }) =>
@@ -638,8 +651,10 @@ describe("the tree that vanishes", () => {
     const before = treesOnCells(runtime.ctx, runtime.trees, zone.cells);
     const workCell = current.families[0]!.workCell;
 
-    current = until(current, runtime, (s) => s.felled.length >= 1, 8000);
-    const goneKey = current.felled[0]!;
+    // The delta again, and for the same reason as the test above.
+    const cleared = new Set(current.felled);
+    current = until(current, runtime, (s) => s.felled.length > cleared.size, 8000);
+    const goneKey = current.felled.find((key) => !cleared.has(key))!;
     const gone = before.find((t) => treeKey(t.chunkKey, t.index) === goneKey)!;
     expect(cellIndexAt(runtime.ctx, gone.x, gone.z)).toBe(workCell);
   });
@@ -649,7 +664,8 @@ describe("the tree that vanishes", () => {
     // would re-order the remaining trees and change which ones were gone — stumps would move.
     const { runtime, state, zoneId } = withWoodyard();
     let current = run(state, runtime, [assign(1, JobKind.Lumberjack, zoneId)]);
-    current = until(current, runtime, (s) => s.felled.length >= 1, 8000);
+    const cleared = new Set(current.felled);
+    current = until(current, runtime, (s) => s.felled.length > cleared.size, 8000);
     const goneBefore = [...current.felled];
 
     // A second store, right beside the wood, which would have re-anchored any order.
@@ -666,8 +682,115 @@ describe("the tree that vanishes", () => {
         rot: 0,
       },
     ]);
-    // Whatever the placement did, the trees already taken are exactly the ones still taken.
-    expect(current.felled).toEqual(goneBefore);
+    /*
+     * Whatever the placement did, every tree already taken is still taken — a SUPERSET now rather than an
+     * equality, and the change is the point.
+     *
+     * The store is placed right beside the wood, so at `SIM_VERSION` 15 it clears trees of its own and
+     * `felled` legitimately grows. What must not happen is a tree LEAVING the set or a different one
+     * appearing in place of one already gone, which is what a count plus a store-relative order would do:
+     * the stump would move to a tree that is still standing.
+     */
+    for (const key of goneBefore) expect(current.felled).toContain(key);
+    expect(current.felled.length).toBeGreaterThanOrEqual(goneBefore.length);
+    // Still sorted and unique, which the snapshot's encoding and the checksum both assume.
+    expect([...new Set(current.felled)].sort((a, b) => a - b)).toEqual(current.felled);
+  });
+});
+
+describe("the ground under a building", () => {
+  it("is cleared of trees when the site is placed", () => {
+    const { runtime, state } = settled();
+    const core = coreCell(state);
+    // A spot well clear of the Camp's own pad, so what this measures is the new building's clearing and
+    // not the one founding already made.
+    const at = zoneCellWorldOf(runtime, (core.j + 16) * zoneSizeOf(runtime.ctx.size) + core.i + 16);
+    const before = new Set(state.felled);
+    const standing = treesWithinRadius(
+      runtime.ctx,
+      runtime.trees,
+      at.x,
+      at.z,
+      radiusOf(BuildingKind.LogStorage),
+    );
+    // The fixture is forest at full density, so there is something there to clear. If this ever reads
+    // zero the test below would pass vacuously.
+    expect(standing.length).toBeGreaterThan(0);
+
+    const placed = run(state, runtime, [
+      {
+        type: "placeBuilding",
+        owner: 0,
+        settlementId: 1,
+        kind: BuildingKind.LogStorage,
+        x: at.x,
+        z: at.z,
+        rot: 0,
+      },
+    ]);
+    // Every tree inside the footprint is gone, and it happened at PLACEMENT — the site still has its
+    // wood to haul and no progress at all.
+    const site = placed.buildings.find((b) => b.kind === BuildingKind.LogStorage)!;
+    expect(site.built).toBe(0);
+    for (const tree of standing) {
+      expect(placed.felled).toContain(treeKey(tree.chunkKey, tree.index));
+    }
+    expect(placed.felled.length).toBe(before.size + standing.length);
+  });
+
+  it("clears nothing when the ground was already bare, and keeps the same array", () => {
+    // The identity check, not just the count: `felledSetFor` memoises on the ARRAY REFERENCE, so a
+    // placement that replaced the array with an equal one would silently throw that cache away on every
+    // hut and re-derive the set from scratch.
+    const { runtime, state } = settled(fixture(() => 0));
+    const core = coreCell(state);
+    const at = zoneCellWorldOf(runtime, (core.j + 16) * zoneSizeOf(runtime.ctx.size) + core.i + 16);
+    const placed = run(state, runtime, [
+      {
+        type: "placeBuilding",
+        owner: 0,
+        settlementId: 1,
+        kind: BuildingKind.LogStorage,
+        x: at.x,
+        z: at.z,
+        rot: 0,
+      },
+    ]);
+    expect(placed.buildings.some((b) => b.kind === BuildingKind.LogStorage)).toBe(true);
+    expect(placed.felled).toBe(state.felled);
+  });
+
+  it("leaves a tree standing just outside the footprint", () => {
+    // The circle is the footprint's own circumscribed circle (ADR 0029), so clearing must not spill into
+    // the wood around it — otherwise a settlement would eat its own lumber supply from a distance.
+    const { runtime, state } = settled();
+    const core = coreCell(state);
+    const at = zoneCellWorldOf(runtime, (core.j + 16) * zoneSizeOf(runtime.ctx.size) + core.i + 16);
+    const radius = radiusOf(BuildingKind.LogStorage);
+    const inside = new Set(
+      treesWithinRadius(runtime.ctx, runtime.trees, at.x, at.z, radius).map((t) =>
+        treeKey(t.chunkKey, t.index),
+      ),
+    );
+    // Everything within three times the radius, so there is a ring to check.
+    const around = treesWithinRadius(runtime.ctx, runtime.trees, at.x, at.z, radius * 3);
+    const outside = around.filter((t) => !inside.has(treeKey(t.chunkKey, t.index)));
+    expect(outside.length).toBeGreaterThan(0);
+
+    const placed = run(state, runtime, [
+      {
+        type: "placeBuilding",
+        owner: 0,
+        settlementId: 1,
+        kind: BuildingKind.LogStorage,
+        x: at.x,
+        z: at.z,
+        rot: 0,
+      },
+    ]);
+    for (const tree of outside) {
+      expect(placed.felled).not.toContain(treeKey(tree.chunkKey, tree.index));
+    }
   });
 });
 

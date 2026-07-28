@@ -137,6 +137,9 @@ export function analyseBake(bake: MapBake, onProgress?: BakeProgressFn): BakeAna
     hydrology.isMarsh,
     hydrology.slope,
     bake.biome,
+    // Both peers derive this independently, so a mask on one side only would put a tree in the river
+    // for one player and not the other — and the canonical tree derivation would then disagree.
+    hydrology.noVegetation,
   );
   // Overrides land on the biome BEFORE anything reads it, so a hand-painted meadow is meadow to
   // the zone rules as much as to the renderer. Skipping this on one peer and not the other would

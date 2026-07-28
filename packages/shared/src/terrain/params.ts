@@ -63,7 +63,18 @@ export const SHAPE_RANGES: Record<keyof ShapeParams, Range> = {
 export const SHAPE_DEFAULTS: ShapeParams = {
   waterLine: 0.1,
   continentScale: 0.35,
-  mountainous: 0.55,
+  /**
+   * Halved from 0.55.
+   *
+   * This is the amplitude of the ridged mountain layer, and `base.ts` states the arithmetic: slope is
+   * amplitude over wavelength, and the ridge layer's whole contribution is steepness. So halving it
+   * halves how steep a range is — and, unavoidably, how tall. That is the trade: at 0.55 the crests
+   * were cliffs with rock and snow on them and nothing could walk the range at all; at 0.28 a mountain
+   * is climbable ground that still reads as a mountain against a 700 m relief.
+   *
+   * The slider still spans 0…1, so a steeper map is one drag away rather than a code change.
+   */
+  mountainous: 0.28,
   reliefHeight: 700,
   roughness: 0.4,
   warp: 0.45,
@@ -184,6 +195,7 @@ export const HYDROLOGY_RANGES: Record<keyof HydrologyParams, Range> = {
 };
 
 export const HYDROLOGY_DEFAULTS: HydrologyParams = {
+  // Overridden per footprint by `RIVER_DENSITY_BY_SIZE`, which is where the real defaults live.
   riverDensity: 0.55,
   riverBaseWidth: 14,
   riverWidthGrowth: 0.5,
@@ -326,10 +338,19 @@ const EXTENT_FRACTION = {
  * cells (so a slider value means the same CHANNEL SIZE everywhere), which means
  * the DEFAULT has to shift: a small map has no catchment big enough to feed a
  * river system, so it is dialled toward brooks.
+ *
+ * Raised on the two smaller footprints when a river became required to run 300 m
+ * (`RIVER_MIN_LENGTH_M`). A higher density starts the channel further upstream, which is the only knob
+ * that makes a watercourse LONGER rather than merely wider — and length is what the rule now asks for.
+ * Measured over seven seeds at the previous values, the filter left both the small and the medium map
+ * with no river at all on 2 of 7; the brooks it deleted were the whole network on those seeds.
+ *
+ * `large` is unchanged because it never needed help: 4–15 rivers on every one of the seven, the longest
+ * between 691 m and 4.8 km.
  */
 const RIVER_DENSITY_BY_SIZE: Record<MapSizeKey, number> = {
-  small: 0.85,
-  medium: 0.55,
+  small: 0.92,
+  medium: 0.72,
   large: 0.42,
 };
 

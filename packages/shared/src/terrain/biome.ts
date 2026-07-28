@@ -122,6 +122,13 @@ export function buildBiomeField(
   isMarsh: Uint8Array,
   slope: Float32Array,
   p: BiomeParams,
+  /**
+   * Where nothing may grow — the river channel plus a cell of bank (`HydrologyResult.noVegetation`).
+   *
+   * Optional so the biome pass stays usable with a bare heightfield, which is what its own tests do.
+   * Omitting it puts trees back in the water, so the two real callers both pass it.
+   */
+  noVegetation?: Uint8Array,
 ): BiomeField {
   const { size, data } = field;
   const n = size * size;
@@ -179,6 +186,23 @@ export function buildBiomeField(
         break;
       default:
         break;
+    }
+
+    /*
+     * A river's channel and its banks carry no scatter at all.
+     *
+     * Both kinds, not only trees: a boulder standing mid-stream reads exactly as wrong as an oak does,
+     * and the rock density on Grass and Beach is high enough to put one there.
+     *
+     * This is a density gate rather than a biome, deliberately. The cell keeps whatever it classified
+     * as — a forest with a river through it is still forest, on the minimap and in the biome mix — and
+     * what changes is only whether anything is planted on it. Reclassifying the bank would move the
+     * mix, the moisture and the spawn scoring for a strip of ground that has not changed.
+     */
+    if (noVegetation && noVegetation[k] === 1) {
+      treeDensity[k] = 0;
+      rockDensity[k] = 0;
+      continue;
     }
 
     treeDensity[k] = toByte(tree * slopeFade * altFade * p.vegetationDensity);

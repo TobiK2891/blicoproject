@@ -66,6 +66,18 @@ export const TRANSPORT_VERSION = 1;
  *     hungry at once. A family may also be told WHICH store its output goes to, carried on `setJob` into
  *     the existing `Family.sourceId` and refused with the new `wrong-store` — a validity change, so it
  *     belongs to this number even though it adds no state.
+ * 15 — the ground under a building is cleared, and the water is wider. Placing a site or founding a
+ *     settlement now adds the canonical trees inside its footprint to `state.felled`, which is what makes
+ *     a camp stand in a clearing rather than in a wood the simulation still believed in. And the river
+ *     mask finally reads `RiverPoint.half`: it used to mark the single nearest vertex per centreline
+ *     point whatever the channel's width, so a 40 m river blocked 16 m of movement and grew forest on
+ *     the other 24. Rivers under 300 m of traced channel are no longer drawn at all. All three change
+ *     what a peer derives from an UNCHANGED bake — walkability, tree density, canonical trees — so a
+ *     match stored on 14 would resume on different ground.
+ *
+ *     The golden run cannot see any of it: its fixture is a synthetic heightfield with `walkable` and
+ *     `treeDensity` supplied by hand and nothing marked as water, so it never runs hydrology or the
+ *     biome pass. That is the same blind spot entry 12 records, and the same rule covers it.
  *
  * Bumps 2–11 were each forced by `determinism.test.ts` refusing its committed golden digest, which is the
  * only thing in the codebase that enforces ADR 0012's rule that this number must move when behaviour does.
@@ -75,7 +87,7 @@ export const TRANSPORT_VERSION = 1;
  * hashed into it. Two peers on 11 and 12 would nonetheless disagree about whether a field may be brushed,
  * which is precisely what this number exists to prevent. A quiet digest is not evidence that nothing changed.
  */
-export const SIM_VERSION = 14;
+export const SIM_VERSION = 15;
 
 /**
  * Map recipe and bake format compatibility. Gates whether a stored map can be

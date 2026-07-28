@@ -69,9 +69,28 @@ export const RIVER_SURFACE_RISE = 1;
  * same channel COUNT, so a 4 km map gets a few brooks and a 16 km one gets river
  * systems. The upper bound is kept modest so even the smallest map still grows
  * some water — at 20 000 cells a small map has no single catchment large enough.
+ *
+ * What compensates per footprint is `RIVER_DENSITY_BY_SIZE`, which shifts the DEFAULT slider position
+ * rather than the meaning of a slider value. Scaling the threshold by the cell count here instead was
+ * tried and is wrong twice over: it double-compensates against that table, and it silently redefines
+ * what a river IS per map size, which is the property this comment exists to protect.
  */
 const RIVER_THRESHOLD_MIN = 60;
 const RIVER_THRESHOLD_MAX = 8000;
+
+/**
+ * The shortest watercourse worth drawing, in metres of traced channel.
+ *
+ * The only length rule used to be `points.length < 2`, which admits a river 16 m long: one cell that
+ * crossed the catchment threshold and immediately reached the sea, a lake or a confluence. Those stubs
+ * are most of the count on a map with any relief — they read as puddles with a current, they each stamp
+ * a hole in the forest, and they each cost a ribbon to draw.
+ *
+ * 300 m is a little under twenty cells at 16 m, so a river has to actually go somewhere. Measured in
+ * metres rather than points because a diagonal step covers 22.6 m and an axial one 16, so counting
+ * points would make the rule 40 % looser along a diagonal reach.
+ */
+const RIVER_MIN_LENGTH_M = 300;
 
 /** Regional humidity noise wavelength in metres. */
 const HUMIDITY_FEATURE = 5200;
@@ -350,6 +369,24 @@ export function riverThresholdCells(density: number): number {
   return Math.round(RIVER_THRESHOLD_MIN + (RIVER_THRESHOLD_MAX - RIVER_THRESHOLD_MIN) * q * q);
 }
 
+/**
+ * Length of a traced polyline in metres.
+ *
+ * `sqrt` and not `Math.hypot`: the generator is exempt from the simulation's arithmetic rule, but this
+ * runs again inside `analyseBake` on every peer, and `hypot` is not bit-specified across engines.
+ */
+function tracedLength(points: readonly RiverPoint[]): number {
+  let total = 0;
+  for (let k = 1; k < points.length; k++) {
+    const a = points[k - 1]!;
+    const b = points[k]!;
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    total += Math.sqrt(dx * dx + dz * dz);
+  }
+  return total;
+}
+
 /** Half-width in metres for a given catchment, growing sub-linearly with area. */
 function halfWidthFor(catchment: number, threshold: number, p: HydrologyParams): number {
   // sqrt of the area ratio: doubling a river's catchment widens it by ~1.4×,
@@ -444,6 +481,7 @@ export function extractRivers(
     }
 
     if (points.length < 2) continue;
+    if (tracedLength(points) < RIVER_MIN_LENGTH_M) continue;
 
     // No monotonicity post-pass: `filled` already decreases along every flow path
     // by construction. A running minimum here is what produced the dashed ribbons,
@@ -712,6 +750,20 @@ export interface HydrologyResult {
   lakeCellOf: Int32Array;
   /** 1 where the cell is sea, lake or river channel. */
   isWater: Uint8Array;
+  /**
+   * 1 where vegetation must not grow: the channel plus one cell of bank either side.
+   *
+   * Wider than `isWater` on purpose, and the extra cell is arithmetic rather than taste. Tree density
+   * is a per-vertex byte field sampled BILINEARLY, so a point half a cell from a zeroed vertex still
+   * reads half of its neighbour's density — zeroing only the channel's own vertices left roughly a
+   * one-in-three chance of a tree in open water at every slot along the bank. Both vertices bracketing
+   * a position have to be zero for the sample to be, so the mask has to reach one cell past the water.
+   *
+   * Separate from `isWater` rather than folded into it, because `isWater` also decides the biome, the
+   * moisture field and what blocks movement: marking a bank as water would paint the terrain blue and
+   * wall off a 46 m corridor along every river.
+   */
+  noVegetation: Uint8Array;
   /** 1 where the cell is a wetland — see `buildMarshMask`. */
   isMarsh: Uint8Array;
   moisture: Float32Array;
@@ -726,6 +778,37 @@ export interface HydrologyResult {
 
 export interface HydrologyProgress {
   (stage: "fill" | "flow" | "extract" | "moisture", fraction: number): void;
+}
+
+/**
+ * Set every vertex whose position lies within `radius` metres of (x, z).
+ *
+ * A disc and not the enclosing square: a square stamp along a diagonal reach of river would mark
+ * √2 times too much ground, and the corners of it are what would have shown as a squared-off clearing.
+ * `radius` below half a cell still marks the nearest vertex, so the narrowest river is never a gap.
+ */
+function stampDisc(
+  mask: Uint8Array,
+  size: number,
+  cellSize: number,
+  x: number,
+  z: number,
+  radius: number,
+): void {
+  const ci = Math.round(x / cellSize);
+  const cj = Math.round(z / cellSize);
+  const reach = Math.ceil(radius / cellSize);
+  const r2 = radius * radius;
+  for (let j = cj - reach; j <= cj + reach; j++) {
+    if (j < 0 || j >= size) continue;
+    for (let i = ci - reach; i <= ci + reach; i++) {
+      if (i < 0 || i >= size) continue;
+      const dx = i * cellSize - x;
+      const dz = j * cellSize - z;
+      // `<=` and not `<`, so a radius that lands exactly on a vertex includes it.
+      if (dx * dx + dz * dz <= r2 || (i === ci && j === cj)) mask[j * size + i] = 1;
+    }
+  }
 }
 
 /** Run the whole hydrology pipeline over a finished heightfield. */
@@ -756,15 +839,25 @@ export function computeHydrology(
 
   // Water mask: sea, lake surfaces, and the cells the traced rivers occupy.
   const isWater = new Uint8Array(n);
+  const noVegetation = new Uint8Array(n);
   for (let k = 0; k < n; k++) {
-    if (data[k]! <= 0 || lakeCellOf[k]! >= 0) isWater[k] = 1;
+    if (data[k]! <= 0 || lakeCellOf[k]! >= 0) {
+      isWater[k] = 1;
+      noVegetation[k] = 1;
+    }
   }
+  /*
+   * A river's own WIDTH, which this used to ignore.
+   *
+   * It marked the single nearest vertex per centreline point, so the mask was one cell wide whatever
+   * the channel was: a river grown to 40 m by its catchment blocked movement over 16 m of it, and the
+   * vertices to either side stayed full forest. `nav.ts` and `zones/validate.ts` both already say a
+   * river channel is water, so this is the mask catching up with what two other modules assert about it.
+   */
   for (const river of rivers) {
     for (const pt of river.points) {
-      const i = Math.round(pt.x / cellSize);
-      const j = Math.round(pt.z / cellSize);
-      if (i < 0 || j < 0 || i >= size || j >= size) continue;
-      isWater[j * size + i] = 1;
+      stampDisc(isWater, size, cellSize, pt.x, pt.z, pt.half);
+      stampDisc(noVegetation, size, cellSize, pt.x, pt.z, pt.half + cellSize);
     }
   }
 
@@ -787,6 +880,7 @@ export function computeHydrology(
     lakes,
     lakeCellOf,
     isWater,
+    noVegetation,
     isMarsh,
     moisture,
     slope,

@@ -439,6 +439,117 @@ export function fellTree(felled: readonly number[], key: number): number[] {
 }
 
 /**
+ * Every canonical tree whose trunk stands within `radius` metres of `(x, z)`, in canonical order.
+ *
+ * A circle rather than the square that encloses it, because a building's footprint is already
+ * validated as its circumscribed circle (`radiusOf`, ADR 0029) and clearing a different shape than the
+ * one the placement rule tested would leave a tree inside a corner that the rule called occupied.
+ *
+ * Squared distance, so no `sqrt` and no tolerance — a tree is in or out by integer-ish arithmetic on
+ * two multiplications, and both peers get the same answer.
+ */
+export function treesWithinRadius(
+  ctx: SimContext,
+  index: TreeIndex,
+  x: number,
+  z: number,
+  radius: number,
+): CanonicalTree[] {
+  const found: CanonicalTree[] = [];
+  if (radius <= 0) return found;
+  deriveArea(ctx, index, x - radius, z - radius, x + radius, z + radius);
+  const r2 = radius * radius;
+  // Every derived chunk in the box, then the circle test per tree. The box is at most four chunks for
+  // any building in the ladder, so this is a few thousand comparisons on the rare placement path.
+  const extent = CHUNK_CELLS * ctx.cellSize;
+  const cx0 = Math.floor((x - radius) / extent);
+  const cx1 = Math.floor((x + radius) / extent);
+  const cy0 = Math.floor((z - radius) / extent);
+  const cy1 = Math.floor((z + radius) / extent);
+  const perAxis = index.chunksPerAxis;
+  for (let cy = cy0; cy <= cy1; cy++) {
+    for (let cx = cx0; cx <= cx1; cx++) {
+      if (cx < 0 || cy < 0 || cx >= perAxis || cy >= perAxis) continue;
+      const trees = index.chunks.get(cy * perAxis + cx);
+      if (!trees) continue;
+      for (const tree of trees) {
+        const dx = tree.x - x;
+        const dz = tree.z - z;
+        if (dx * dx + dz * dz <= r2) found.push(tree);
+      }
+    }
+  }
+  found.sort((a, b) => (a.chunkKey === b.chunkKey ? a.index - b.index : a.chunkKey - b.chunkKey));
+  return found;
+}
+
+/**
+ * Every canonical tree standing inside a world-space rectangle, in canonical order.
+ *
+ * The shape a settlement needs: its build pad is a square, and the renderer already refuses to grow
+ * anything inside that square (`insidePad`). Clearing the same rectangle is what makes the simulation
+ * agree with the picture — before this, a Camp stood in a clearing the simulation still thought was
+ * forest, so a lumberjack could be sent to fell a tree nobody could see.
+ */
+export function treesInRect(
+  ctx: SimContext,
+  index: TreeIndex,
+  minX: number,
+  minZ: number,
+  maxX: number,
+  maxZ: number,
+): CanonicalTree[] {
+  const found: CanonicalTree[] = [];
+  if (maxX < minX || maxZ < minZ) return found;
+  deriveArea(ctx, index, minX, minZ, maxX, maxZ);
+  const extent = CHUNK_CELLS * ctx.cellSize;
+  const perAxis = index.chunksPerAxis;
+  for (let cy = Math.floor(minZ / extent); cy <= Math.floor(maxZ / extent); cy++) {
+    for (let cx = Math.floor(minX / extent); cx <= Math.floor(maxX / extent); cx++) {
+      if (cx < 0 || cy < 0 || cx >= perAxis || cy >= perAxis) continue;
+      const trees = index.chunks.get(cy * perAxis + cx);
+      if (!trees) continue;
+      for (const tree of trees) {
+        if (tree.x >= minX && tree.x <= maxX && tree.z >= minZ && tree.z <= maxZ) found.push(tree);
+      }
+    }
+  }
+  found.sort((a, b) => (a.chunkKey === b.chunkKey ? a.index - b.index : a.chunkKey - b.chunkKey));
+  return found;
+}
+
+/**
+ * Fell a set of trees at once: `state.felled` with all of them added, sorted and unique.
+ *
+ * Returns the SAME array when there was nothing to add, which is what keeps the array-identity
+ * memoisation in `felledSetFor` from being thrown away by every hut raised on open grass.
+ *
+ * It goes through `state.felled` rather than any new field, because that set already means "trees that
+ * are gone, whatever took them" (invariant 13, ADR 0028): the renderer hides them, `treesLeft` stops
+ * counting them, and a lumberjack will not walk to one. A separate "cleared by building" list would be
+ * a second answer to a question that already has one — and would need its own snapshot slot, checksum
+ * line and wire bound to say the same thing twice.
+ */
+export function fellTrees(
+  state: { felled: number[] },
+  standing: readonly CanonicalTree[],
+): number[] {
+  if (standing.length === 0) return state.felled;
+  const gone = new Set(state.felled);
+  let added = false;
+  for (const tree of standing) {
+    const key = treeKey(tree.chunkKey, tree.index);
+    if (!gone.has(key)) {
+      gone.add(key);
+      added = true;
+    }
+  }
+  if (!added) return state.felled;
+  // Sorted, because that is what the snapshot's run-length encoding and the checksum assume.
+  return [...gone].sort((a, b) => a - b);
+}
+
+/**
  * The felled keys as a set, memoised against the array it was built from.
  *
  * Array identity is the staleness check, exactly as `zoneMapFor` and `plantedSetFor` do it.

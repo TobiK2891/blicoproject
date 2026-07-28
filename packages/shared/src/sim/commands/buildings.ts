@@ -34,6 +34,7 @@ import {
   ZONE_RADIUS,
 } from "../config";
 import { PAD_STEP, terrainHeightAt } from "../../terrain/pads";
+import { fellTrees, treesWithinRadius } from "../zones/trees";
 import { walkableAt } from "../path/los";
 import type { SimRuntime } from "../runtime";
 import type { Command, Plan, RejectReason } from "./types";
@@ -194,6 +195,13 @@ export function validatePlaceBuilding(
       cost: COST_WOOD[kind],
       familyIndex: idleFamilyIndex(state, settlement.id),
     },
+    // The ground is cleared when the SITE is placed, not when the building finishes. A hut takes a
+    // minute to raise and the builders are standing there the whole time; leaving the trees until the
+    // roof goes on would put them inside the scaffolding.
+    clearedTrees: fellTrees(
+      state,
+      treesWithinRadius(runtime.ctx, runtime.trees, x, z, radiusOf(kind)),
+    ),
   };
 }
 

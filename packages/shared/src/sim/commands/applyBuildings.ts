@@ -70,6 +70,11 @@ export function applyFoundSettlement(
   const coreId = state.nextBuildingId++;
   const settlementId = state.nextSettlementId++;
 
+  // The site is cleared. `validate` worked out which trees stood on the pad, and hands back the same
+  // array when none did — so this assignment is free in the common case rather than a new array per
+  // founding (see `fellTrees`).
+  if (plan.clearedTrees) state.felled = plan.clearedTrees;
+
   state.settlements = [
     ...state.settlements,
     { id: settlementId, owner: command.owner, pad, coreId },
@@ -133,6 +138,8 @@ export function applyPlaceBuilding(
   command: Extract<Command, { type: "placeBuilding" }>,
 ): void {
   const site = plan.site!;
+  // The ground is cleared when the site is placed — see the note on `clearedTrees` in the plan.
+  if (plan.clearedTrees) state.felled = plan.clearedTrees;
   const buildings = state.buildings.slice();
   // Pay first, so the site's `sourceId` names a store the wood actually came out of.
   const { sourceId } = takeWood(buildings, command.settlementId, site.x, site.z, site.cost);

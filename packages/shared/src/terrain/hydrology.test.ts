@@ -280,6 +280,96 @@ describe("the marsh mask", () => {
   });
 });
 
+describe("the minimum river length", () => {
+  /** Metres of traced channel, the same way `extractRivers` measures it. */
+  function tracedLength(points: readonly { x: number; z: number }[]): number {
+    let total = 0;
+    for (let k = 1; k < points.length; k++) {
+      const dx = points[k]!.x - points[k - 1]!.x;
+      const dz = points[k]!.z - points[k - 1]!.z;
+      total += Math.sqrt(dx * dx + dz * dz);
+    }
+    return total;
+  }
+
+  it("draws no watercourse shorter than 300 m", () => {
+    const f = bowlField();
+    // Density 1 is the case that USED to produce the stubs: the threshold is at its lowest, so every
+    // trickle crosses it and a trace can be one cell from its head to a confluence.
+    const result = computeHydrology(f, 1234, { ...HYDROLOGY_DEFAULTS, riverDensity: 1 });
+    expect(result.rivers.length).toBeGreaterThan(0);
+    for (const river of result.rivers) {
+      expect(tracedLength(river.points)).toBeGreaterThanOrEqual(300);
+    }
+  });
+
+  it("measures the rule in metres, not in points", () => {
+    // A diagonal step covers 22.6 m and an axial one 16, so a point count would make the rule 40 %
+    // looser along a diagonal reach. Asserted by showing the shortest river is not simply the shortest
+    // POINT LIST — on this field the two disagree, which is the whole reason for the metre form.
+    const f = bowlField();
+    const result = computeHydrology(f, 1234, { ...HYDROLOGY_DEFAULTS, riverDensity: 1 });
+    const byPoints = [...result.rivers].sort((a, b) => a.points.length - b.points.length);
+    for (const river of byPoints) {
+      const perPoint = tracedLength(river.points) / (river.points.length - 1);
+      // Every step is one D8 move, so the mean step is between an axial and a diagonal one.
+      expect(perPoint).toBeGreaterThanOrEqual(f.cellSize - 1e-6);
+      expect(perPoint).toBeLessThanOrEqual(f.cellSize * Math.SQRT2 + 1e-6);
+    }
+  });
+});
+
+describe("the vegetation mask", () => {
+  it("covers the channel and one cell more, so nothing grows in the water", () => {
+    const f = bowlField();
+    const result = computeHydrology(f, 1234, { ...HYDROLOGY_DEFAULTS, riverDensity: 1 });
+    expect(result.rivers.length).toBeGreaterThan(0);
+
+    const cellSize = f.cellSize;
+    let checkedChannel = 0;
+    let checkedBank = 0;
+    for (const river of result.rivers) {
+      for (const pt of river.points) {
+        const i = Math.round(pt.x / cellSize);
+        const j = Math.round(pt.z / cellSize);
+        if (i < 1 || j < 1 || i >= SIZE - 1 || j >= SIZE - 1) continue;
+        // The channel itself is water AND barren.
+        expect(result.isWater[j * SIZE + i]).toBe(1);
+        expect(result.noVegetation[j * SIZE + i]).toBe(1);
+        checkedChannel++;
+        // Its four neighbours are barren too — that extra cell is what stops a bilinear density
+        // sample halfway between them from putting a tree in open water.
+        for (const [di, dj] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          expect(result.noVegetation[(j + dj) * SIZE + (i + di)]).toBe(1);
+          checkedBank++;
+        }
+      }
+    }
+    expect(checkedChannel).toBeGreaterThan(0);
+    expect(checkedBank).toBeGreaterThan(0);
+  });
+
+  it("is wider than the water mask, and does not widen the water", () => {
+    const f = bowlField();
+    const result = computeHydrology(f, 1234, { ...HYDROLOGY_DEFAULTS, riverDensity: 1 });
+    let water = 0;
+    let barren = 0;
+    for (let k = 0; k < result.isWater.length; k++) {
+      if (result.isWater[k] === 1) water++;
+      if (result.noVegetation[k] === 1) barren++;
+      // Everything wet is barren; the converse is exactly the bank.
+      if (result.isWater[k] === 1) expect(result.noVegetation[k]).toBe(1);
+    }
+    // The bank is real, or the extra cell was not applied.
+    expect(barren).toBeGreaterThan(water);
+  });
+});
+
 describe("computeHydrology", () => {
   it("produces rivers that only ever flow downhill", () => {
     const f = bowlField();

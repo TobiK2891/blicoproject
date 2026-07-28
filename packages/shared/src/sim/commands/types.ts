@@ -218,6 +218,18 @@ export type Plan =
        */
       site?: { x: number; z: number; cost: number; familyIndex: number };
       /**
+       * For `foundSettlement` and `placeBuilding`: `state.felled` with the trees under the footprint
+       * added, or the array unchanged when nothing stood there.
+       *
+       * Computed here for the same reason the pad and the site are: it needs the tree index and the
+       * context, which `apply` does not have — and because deriving the canonical trees is the
+       * expensive half, so doing it once on the command that was accepted beats doing it again.
+       *
+       * Unchanged means the SAME array reference, which is what keeps `felledSetFor`'s memoisation
+       * from being thrown away by every hut raised on open grass.
+       */
+      clearedTrees?: number[];
+      /**
        * For `paintZone` and `eraseZone`: exactly which cells change, and for a paint, which zone
        * they join.
        *

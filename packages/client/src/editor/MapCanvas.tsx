@@ -287,6 +287,14 @@ export function MapCanvas() {
     createEffect(() => view.setOverlay(editor.overlay()));
     createEffect(() => view.setQuality(editor.quality(), autoTier));
 
+    // Dev-only handle, the same bargain `__blicoMatch` strikes: the editor's scatter is streamed into
+    // the scene and cannot be inspected from the outside, so a question like "did that reroll actually
+    // move the trees" has no answer without one.
+    if (import.meta.env.DEV) {
+      (window as unknown as { __blicoEditor?: unknown }).__blicoEditor = { view, editor };
+      onCleanup(() => delete (window as unknown as { __blicoEditor?: unknown }).__blicoEditor);
+    }
+
     // ---- resize ----
     const resize = () => {
       const w = host.clientWidth;

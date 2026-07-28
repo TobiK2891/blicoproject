@@ -77,7 +77,15 @@
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   padding: 0.5rem 0.6rem;
-  font-size: 0.8rem;
+  /*
+   * THE lever for the side columns, and it is this rather than `.hud`.
+   *
+   * Everything inside a panel sizes in `em`, so this one declaration scales every gap, padding and label
+   * in both columns together — but `.hud`'s own size does not reach in here, which is why turning that
+   * knob moved nothing. 0.72 rather than 0.8 is what buys the breathing room the panels now have: with
+   * the wider gaps at 0.8 the left column wanted 260 px of its 235, and at 0.72 both fit exactly.
+   */
+  font-size: 0.72rem;
   line-height: 1.45;
 }
 
@@ -522,7 +530,7 @@
    * rows instead of four, which is the last twenty pixels the left column needed.
    */
   grid-template-columns: repeat(3, 1fr);
-  gap: 0.1em;
+  gap: 0.25em;
 }
 
 .hud-zone-kind {
@@ -609,10 +617,10 @@
 .hud-family-list {
   list-style: none;
   margin: 0;
-  padding: 0.25rem 0 0;
+  padding: 0.35rem 0 0;
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
+  gap: 0.3rem;
 }
 
 .hud-zone-row {

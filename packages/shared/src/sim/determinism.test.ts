@@ -598,21 +598,39 @@ describe("the golden run", () => {
       throw new Error(`no lumberjack working. families: ${stalls}`);
     }
     expect(state.felled.length, "at least one tree felled").toBeGreaterThan(0);
-    // Every felling event is one tree gone. The wood and the nursery are on different ground here, so the
-    // lumberjack only ever takes NATURAL trees and `felled` accounts for all of them — a planted one would
-    // have left `planted` instead and this equality would catch the mix-up.
-    expect(events.filter((e) => e.type === "treeFelled").length).toBe(state.felled.length);
+    /*
+     * The HARVEST is the event count, and `state.felled` is no longer the same number.
+     *
+     * It used to be, and the equality was the assertion. `SIM_VERSION` 15 clears the ground under a
+     * building, so `felled` now means "gone" — by a lumberjack or by a foundation — while `treeFelled`
+     * still means "a log was produced". Two facts that used to coincide, and every line below that
+     * wants the harvest now says so.
+     *
+     * Both halves are asserted rather than just the new one: a harvest of zero and a clearance of ten
+     * would satisfy an inequality on its own.
+     */
+    const harvested = events.filter((e) => e.type === "treeFelled").length;
+    expect(harvested, "the lumberjack produced logs").toBeGreaterThan(0);
+    expect(
+      state.felled.length,
+      "and a foundation cleared trees the lumberjack did not",
+    ).toBeGreaterThan(harvested);
     // Wood is conserved, which is a stronger statement than any particular total and is the one worth
     // asserting. Every log the settlement has is either in a store or on somebody's shoulder:
     //
-    //   what it started with − what the hut cost + what was felled = what is stored + what is carried
+    //   what it started with − what the hut cost + what was HARVESTED = what is stored + what is carried
+    //
+    // Harvested, not felled, and the distinction is the rule: a tree cleared to make room for a
+    // foundation yields nothing. Reading `felled.length` here would demand logs for the trees the Camp
+    // stood on and fail by exactly the size of the clearance — which is how this line found the
+    // question worth answering in the first place.
     //
     // The hut's three logs came OUT when the site was placed rather than when they arrived, which is the
     // P1 invariant this line has always guarded. The carried term is why an equality on the Camp's stock
     // alone would be wrong: at tick 4 800 the lumberjack is mid-cycle with a log in hand.
     const stored = state.buildings.reduce((sum, b) => sum + b.stock[Good.Wood]!, 0);
     const carried = state.families.filter((f) => f.carrying === Good.Wood).length;
-    expect(stored + carried).toBe(CARRIED_WOOD - COST_WOOD[BuildingKind.Hut] + state.felled.length);
+    expect(stored + carried).toBe(CARRIED_WOOD - COST_WOOD[BuildingKind.Hut] + harvested);
 
     // The field went round its cycle: sown, ripened on its own clock, reaped for grain. Asserted through
     // the GRAIN rather than through the stage, because a field sitting at `Unsown` is what both a
@@ -758,7 +776,13 @@ function ctxSize(state: GameState): number {
  * 5 010 and refused at 5 000, the second aimed at the Hut deliberately AFTER it finishes, because before
  * that the same command is refused `already-built` and the digest could not tell the two apart.
  *
- * Two things this run does NOT cover, stated so nobody assumes otherwise:
+ * Re-baselined at `SIM_VERSION` 15, when a foundation started clearing the ground. The fixture's wood is
+ * dense and the Camp's pad is 48 m across, so founding alone now fells several trees before a lumberjack
+ * has taken one — which is why the wood-conservation line above counts the HARVEST and not `felled`. That
+ * distinction is the substance of this baseline: the two numbers used to be equal, and a version that kept
+ * reading `felled` as "logs produced" would demand wood for trees a building stood on.
+ *
+ * Three things this run does NOT cover, stated so nobody assumes otherwise:
  *
  * - **A lumberjack refusing a sapling.** The script's nursery sits on the fixture's dense wood, so natural
  *   trees are always the nearer choice and the planted ones are never reached. `jobs.test.ts` asserts that
@@ -767,8 +791,12 @@ function ctxSize(state: GameState): number {
  *   the sixth left idle on purpose because the explorer needs it. So the second parcel stays bare here, and
  *   "two farmers yield twice what one does" is asserted in `economy.test.ts` by counting grain — which is
  *   where a behaviour claim belongs anyway.
+ * - **The river mask and the 300 m minimum**, also part of `SIM_VERSION` 15. The fixture is a synthetic
+ *   heightfield with `walkable` and `treeDensity` handed in and nothing marked as water, so it never runs
+ *   hydrology or the biome pass at all. `hydrology.test.ts` covers both rules directly; this digest cannot
+ *   and never could.
  */
-const GOLDEN_CHECKSUM = "019d8cd3";
+const GOLDEN_CHECKSUM = "def72039";
 
 describe("pause rules", () => {
   const ctx = fixtureContext();
