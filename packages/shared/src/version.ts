@@ -49,14 +49,23 @@ export const TRANSPORT_VERSION = 1;
  *     felling zone and a nursery on the same cells. Felled trees moved from a per-zone count into
  *     `state.felled`, which let the tree that goes be the one nearest the store rather than the next in the
  *     generator's order; `Zone.count` is gone. Workers on one zone no longer share a work cell.
+ * 12 — two rule changes with no new state: a field needs 16 m from the nearest trunk rather than 20, and the
+ *     worker cap on gathering ground counts every zone of the kind in the settlement together instead of one
+ *     zone at a time. Both change which commands a peer accepts, so both have to move this number.
  * 13 — a second unit kind and an age per planted tree. `UnitKind.Explorer` walks at 8 m/s and cannot found,
  *     so the stat table is now read per kind and the snapshot carries the kind it always encoded but never
  *     restored. `state.plantedTick` joins the state, index-aligned with `planted`: a tree needs five
  *     minutes before a lumberjack may take it, which makes the age a RULE rather than a size. A forester
  *     also stopped walking home, so it plants two a minute instead of two thirds of one.
- * 12 — two rule changes with no new state: a field needs 16 m from the nearest trunk rather than 20, and the
- *     worker cap on gathering ground counts every zone of the kind in the settlement together instead of one
- *     zone at a time. Both change which commands a peer accepts, so both have to move this number.
+ * 14 — a field is worked in 50-cell PARCELS, one farmer to each, and the crop is a deadline rather than a
+ *     countdown. `Zone.stage` and `Zone.stageTicks` become `Zone.ripeAt`, one world tick per parcel, and the
+ *     per-tick `advanceFields` pass is gone with them — so two farmers on one field now produce twice what
+ *     one does instead of taking turns undoing each other's work. The clock they are measured against is the
+ *     new `GameState.grownTicks`, counted only on unpaused ticks, which `plantedTick` and `fedTick` moved
+ *     onto as well: all three used to read `tick`, so a pause matured a plantation and made every family
+ *     hungry at once. A family may also be told WHICH store its output goes to, carried on `setJob` into
+ *     the existing `Family.sourceId` and refused with the new `wrong-store` — a validity change, so it
+ *     belongs to this number even though it adds no state.
  *
  * Bumps 2–11 were each forced by `determinism.test.ts` refusing its committed golden digest, which is the
  * only thing in the codebase that enforces ADR 0012's rule that this number must move when behaviour does.
@@ -66,7 +75,7 @@ export const TRANSPORT_VERSION = 1;
  * hashed into it. Two peers on 11 and 12 would nonetheless disagree about whether a field may be brushed,
  * which is precisely what this number exists to prevent. A quiet digest is not evidence that nothing changed.
  */
-export const SIM_VERSION = 13;
+export const SIM_VERSION = 14;
 
 /**
  * Map recipe and bake format compatibility. Gates whether a stored map can be

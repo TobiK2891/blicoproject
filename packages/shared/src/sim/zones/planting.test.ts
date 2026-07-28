@@ -194,7 +194,10 @@ describe("the planted list", () => {
   it("groups every planted tree by chunk", () => {
     const ctx = fixture();
     const planted = [...block(10, 10, 3, 3), ...block(80, 80, 2, 2)];
-    const byChunk = plantedByChunk({ planted, plantedTick: planted.map(() => 0), tick: 0 }, ctx);
+    const byChunk = plantedByChunk(
+      { planted, plantedTick: planted.map(() => 0), grownTicks: 0 },
+      ctx,
+    );
     let total = 0;
     for (const [key, trees] of byChunk) {
       for (const tree of trees) expect(tree.chunkKey).toBe(key);
@@ -206,6 +209,6 @@ describe("the planted list", () => {
   });
 
   it("has nothing to group before anybody has planted", () => {
-    expect(plantedByChunk({ planted: [], plantedTick: [], tick: 0 }, fixture()).size).toBe(0);
+    expect(plantedByChunk({ planted: [], plantedTick: [], grownTicks: 0 }, fixture()).size).toBe(0);
   });
 });

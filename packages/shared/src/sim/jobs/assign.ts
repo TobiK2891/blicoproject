@@ -30,7 +30,8 @@ import type { SimRuntime } from "../runtime";
 import type { Building, GameState, Zone } from "../types";
 import type { SimContext } from "../context";
 import { zoneCellSize, zoneSize } from "../zones/grid";
-import { workerCapOf, type ZoneKindId } from "../zones/types";
+import { parcelCount } from "../zones/parcels";
+import { growsCrop, workerCapOf, type ZoneKindId } from "../zones/types";
 
 /** Rings of neighbouring nodes to search when a point is not itself on walkable ground. */
 const SNAP_RINGS = 6;
@@ -96,59 +97,6 @@ function straightTicks(
 }
 
 /**
- * The cell of `zone` a family should work, or -1 for an empty zone.
- *
- * Nearest to the store, so the carry is as short as the zone allows, with ties broken by the lower
- * cell index. The tie-break is not cosmetic: without it the answer would depend on the order `cells`
- * happens to be in, which is stable but not obviously so — and "obviously so" is the standard for
- * anything two peers compute separately.
- */
-export function pickWorkCell(
-  ctx: SimContext,
-  zone: Zone,
-  /**
-   * Cells this zone's other families already hold.
-   *
-   * Skipped, so two workers on one zone never stand in the same 8 m square. Every family used to get the
-   * single cell nearest the store, so a zone with four foragers had four figures inside each other.
-   */
-  taken: ReadonlySet<number>,
-  toX: number,
-  toZ: number,
-): number {
-  const free = nearestCell(ctx, freeCells(zone, taken), toX, toZ);
-  // Sharing beats stalling when a zone genuinely has fewer cells than workers — a three-cell wood with
-  // four lumberjacks should still produce, and refusing would be a rule the player cannot see.
-  return free >= 0 ? free : nearestCell(ctx, zone.cells, toX, toZ);
-}
-
-/** The cells of `zone` that nobody else is working. */
-export function freeCells(zone: Zone, taken: ReadonlySet<number>): number[] {
-  const out: number[] = [];
-  for (const cell of zone.cells) if (!taken.has(cell)) out.push(cell);
-  return out;
-}
-
-/**
- * The work cells this zone's families occupy, excluding `exceptId`.
- *
- * Excluding the family being placed, so re-issuing its own job does not make it avoid itself.
- */
-export function takenCells(
-  state: GameState,
-  zoneId: number,
-  exceptId: number,
-): ReadonlySet<number> {
-  const out = new Set<number>();
-  for (const family of state.families) {
-    if (family.zoneId !== zoneId || family.id === exceptId) continue;
-    if (family.job === JobKind.None) continue;
-    out.add(family.workCell);
-  }
-  return out;
-}
-
-/**
  * Ticks to step from one zone cell to another, in a straight line.
  *
  * For a walk INSIDE one zone, which is what a forester does between holes. No path query: both cells
@@ -172,55 +120,6 @@ export function hopTicks(
   return ticks > 1 ? ticks : 1;
 }
 
-/** Nearest of `cells` to a point, ties broken by the lower cell index. */
-function nearestCell(ctx: SimContext, cells: readonly number[], toX: number, toZ: number): number {
-  // A zone's cells are ZONE cells (8 m). Taking the context rather than a size and a cell size means a
-  // caller cannot pass the nav grid's numbers by mistake, which is exactly the error that would put
-  // every worker at a quarter of its intended distance from the store.
-  const span = zoneSize(ctx);
-  const step = zoneCellSize(ctx);
-  let best = -1;
-  let bestDistance = 0;
-  for (const cell of cells) {
-    const i = cell % span;
-    const j = (cell - i) / span;
-    const dx = i * step - toX;
-    const dz = j * step - toZ;
-    const distance = dx * dx + dz * dz;
-    if (best >= 0 && distance >= bestDistance) continue;
-    best = cell;
-    bestDistance = distance;
-  }
-  return best;
-}
-
-/**
- * The cell of `zone` a forester should plant next, or -1 when every cell is taken.
- *
- * The nearest cell that has NO tree in it yet, so a plantation grows outward from the side closest to the
- * settlement — which is both what a person would do and deterministic, where hashing a free cell would
- * need an ordinal into a list whose length changes.
- *
- * Re-asked every cycle, unlike `pickWorkCell`, because the answer moves: the cell planted last cycle is no
- * longer free. That is the one job whose work cell is not fixed at assignment.
- */
-export function pickPlantingCell(
-  ctx: SimContext,
-  zone: Zone,
-  planted: ReadonlySet<number>,
-  /** Cells another forester on this zone is already walking to, so two never aim at the same hole. */
-  taken: ReadonlySet<number>,
-  toX: number,
-  toZ: number,
-): number {
-  const open: number[] = [];
-  for (const cell of zone.cells) {
-    if (planted.has(cell) || taken.has(cell)) continue;
-    open.push(cell);
-  }
-  return nearestCell(ctx, open, toX, toZ);
-}
-
 /** Families already working a zone, not counting `exceptId`. */
 export function workersOnZone(state: GameState, zoneId: number, exceptId: number): number {
   let count = 0;
@@ -237,6 +136,14 @@ export function workersOnZone(state: GameState, zoneId: number, exceptId: number
  * at 1 and "exclude family 0" otherwise reads like a bug.
  */
 export const NO_FAMILY = 0;
+
+/**
+ * `Family.sourceId` for "no store chosen — take the nearest that will have it".
+ *
+ * Zero is free by construction, because building ids start at 1. The opposite of `CARRYING_NONE`, which has
+ * to be -1 precisely because `Good.Wood` is 0.
+ */
+export const NO_STORE = 0;
 
 /**
  * How many families may work one KIND of ground in a settlement, and how many already do.
@@ -278,11 +185,54 @@ export function kindCrowding(
 }
 
 /**
+ * How many families may work this ground, and how many already do — for whichever rule applies.
+ *
+ * One entry point over two genuinely different rules, so the validator and the panel cannot ask different
+ * questions (`commands/jobs.ts` and `hud/summary.ts` both come through here).
+ *
+ * - **Gathering ground pools**, per `kindCrowding` above: the cap is about AREA and area does not care how
+ *   many strokes painted it, so remainders across a settlement's zones of the kind are added up.
+ * - **A field does not pool, and must not.** Its cap is a count of PARCELS, and a parcel lives in exactly
+ *   one zone. Pooling would let a second farmer onto a one-parcel field on the strength of a different
+ *   field's spare ground — and the two would then sow the same fifty cells, which is the whole failure
+ *   parcels exist to end.
+ */
+export function crowdingOf(
+  state: GameState,
+  settlementId: number,
+  kind: ZoneKindId,
+  zoneId: number,
+  exceptId: number,
+): { workers: number; cap: number } {
+  if (!growsCrop(kind)) return kindCrowding(state, settlementId, kind, exceptId);
+  const zone = zoneById(state.zones, zoneId);
+  if (!zone) return { workers: 0, cap: 0 };
+  return {
+    workers: workersOnZone(state, zoneId, exceptId),
+    cap: parcelCount(zone.cells.length),
+  };
+}
+
+/**
  * The building a job should deliver to, as an index into `state.buildings`, or -1.
  *
  * Nearest one with room that accepts this good from this job. Nearest to the WORK, not to the home,
  * because the loaded leg is the one worth shortening — and because a settlement with two log stores
  * should see its lumberjacks split between them by geography rather than by array order.
+ *
+ * ## The player's choice comes first, and it is a preference
+ *
+ * `preferId` is `Family.sourceId` for a producing zone job: the store the player picked, or 0 for "the
+ * nearest that will take it". It wins whenever it exists and has room, and otherwise the nearest scan runs
+ * exactly as it always did.
+ *
+ * Falling through rather than stalling is deliberate. A store that fills up would otherwise stop a worker
+ * over a decision made ten minutes earlier, and `Stall.StoreFull` keeps its one meaning — nowhere at all
+ * will take this. A demolished store needs no cleanup pass either: it simply stops winning, and a dangling
+ * id both peers hold identically cannot desync (ADR 0035).
+ *
+ * The parameter is REQUIRED rather than defaulted, so a future call site cannot silently drop the
+ * preference and leave the feature quietly doing nothing.
  */
 export function storeForJob(
   state: GameState,
@@ -290,9 +240,19 @@ export function storeForJob(
   job: JobId,
   x: number,
   z: number,
+  preferId: number,
 ): number {
   const good = JOB_PRODUCES[job];
   if (good === null) return -1;
+  if (preferId !== NO_STORE) {
+    for (let index = 0; index < state.buildings.length; index++) {
+      const building = state.buildings[index]!;
+      if (building.id !== preferId || building.settlementId !== settlementId) continue;
+      if (acceptableAmount(building, good, job) > 0) return index;
+      // It exists and has no room. Fall through to the nearest that does, rather than refusing.
+      break;
+    }
+  }
   let best = -1;
   let bestDistance = 0;
   for (let index = 0; index < state.buildings.length; index++) {

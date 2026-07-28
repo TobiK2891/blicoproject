@@ -93,15 +93,14 @@ export const PAINTABLE_ZONES: ZoneKindId[] = [
 ];
 
 /**
- * What a field has growing in it.
+ * What one PARCEL of a field has growing in it.
  *
- * Only an Agriculture zone uses this; every other kind stays `Unsown` forever, which is the honest way to
- * spell "not applicable" for a field that is one integer wide. A separate optional record per zone would
- * cost a branch at every read for one number.
+ * Derived, not stored: `stageOf` reads it off the parcel's ripening tick and the current world clock. It was
+ * a stored field once, per zone rather than per parcel, and the change of shape is the whole of ADR 0034.
  *
- * Two stages rather than a continuous "growth" value, because the player's decision is binary — is there
+ * Three stages rather than a continuous "growth" value, because the player's decision is binary — is there
  * anything to reap — and a percentage would invite a UI that reports it, which is a number nobody can act
- * on. `Zone.stageTicks` carries the countdown for the renderer to show if it ever wants to.
+ * on. `ticksToRipe` exists for a panel that ever wants the countdown anyway.
  */
 export const FieldStage = {
   /** Bare earth. The farmer's next trip sows it. */
@@ -130,10 +129,15 @@ export function growsCrop(kind: ZoneKindId): boolean {
  * boring. The cap makes AREA the input: more food means more ground, which means brushing more of the map
  * and defending it.
  *
- * The other four kinds need no cap because they already have one. Felling and planting are bounded by the
- * trees actually there; a field is bounded by its own ripening clock; a pasture — like foraging — is
- * unbounded and is left so deliberately, because wool buys families and a second limit on population
- * growth would compound with the housing one.
+ * Felling and planting need no cap because the trees actually there are one, and a pasture — like foraging —
+ * is unbounded deliberately, because wool buys families and a second limit on population growth would
+ * compound with the housing one.
+ *
+ * **A field is zero here and is nonetheless capped**, which is the one entry that needs explaining. It used
+ * to be zero because "a field is bounded by its own ripening clock", and that was true and was the problem:
+ * the clock bounded the FIELD, so a second farmer on one raced the first rather than adding to it. A field's
+ * cap is now a count of PARCELS and it lives in `crowdingOf`, not here — because this table is POOLED across
+ * a settlement's zones of a kind, and a parcel belongs to exactly one zone. See `zones/parcels.ts`, ADR 0034.
  *
  * At 8 m cells, 100 cells is 6 400 m² — an 80 m square — and 50 cells is half that. A fisher gets the
  * smaller share because a fishing zone is water, and a shoreline strip wide enough to hold 100 cells is
@@ -144,16 +148,21 @@ export const CELLS_PER_WORKER: Record<ZoneKindId, number> = {
   [ZoneKind.Fishing]: 50,
   [ZoneKind.Deforestation]: 0,
   [ZoneKind.Reforestation]: 0,
+  /** Not "uncapped" — capped by parcel count, in `crowdingOf`. See the note above. */
   [ZoneKind.Agriculture]: 0,
   [ZoneKind.Meadow]: 0,
 };
 
 /**
- * How many families may work a zone at once. `Infinity` for the uncapped kinds.
+ * How many families the pooled AREA of a kind supports. `Infinity` for the kinds this rule does not govern.
  *
  * Floor, not a rounded-up minimum: "one forager per 100 cells" is a DENSITY, and a 99-cell zone that
  * supported one worker would break it. The consequence is real and intended — a foraging zone smaller than
  * an 80 m square supports nobody, which the panel says out loud so it reads as a rule rather than a bug.
+ *
+ * A field's cap is deliberately NOT here. Its rule rounds the other way and does not pool, and putting it in
+ * this function would mean `kindCrowding` — which calls this with the cells of every field in the settlement
+ * added together — computing a number no rule uses and the panel showing it.
  */
 export function workerCapOf(kind: ZoneKindId, cells: number): number {
   const per = CELLS_PER_WORKER[kind];

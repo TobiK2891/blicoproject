@@ -36,8 +36,10 @@ import { BuildingKind } from "./econ/buildings";
 import { Good, JobKind } from "./econ/goods";
 import { Stall } from "./jobs/types";
 import { FieldStage, ZoneKind } from "./zones/types";
+import { cropTally, parcelCount, parcelOfCell, stageOf, ticksToRipe } from "./zones/parcels";
 import { ZONE_SUBDIV } from "./zones/grid";
 import { isHungry } from "./step/upkeep";
+import { jobProblem } from "./commands/jobs";
 import type { Command, RejectReason, ZoneRect } from "./commands/types";
 import { UnitKind, type Building, type GameState, type Zone } from "./types";
 
@@ -176,6 +178,11 @@ const zoneOf = (s: GameState, id: number): Zone => s.zones.find((z) => z.id === 
 /* ------------------------------------------------------------------ the field */
 
 describe("a field", () => {
+  /**
+   * A 36-cell field: one parcel, so every assertion below is about a whole field AND about a single strip
+   * at once. That is deliberate — these tests pin the behaviour a field had before parcels existed, and it
+   * has to survive unchanged for a field only one farmer can work.
+   */
   function withField() {
     const { runtime, state } = settled();
     const core = coreCell(state);
@@ -184,51 +191,56 @@ describe("a field", () => {
     ]);
     const zone = current.zones[0]!;
     expect(zone).toBeDefined();
+    expect(parcelCount(zone.cells.length)).toBe(1);
     return { runtime, state: current, zoneId: zone.id };
   }
 
+  /** What is growing in the field's only parcel, on the world clock. */
+  const cropOf = (s: GameState, id: number): number => stageOf(zoneOf(s, id), 0, s.grownTicks);
+
   it("starts bare", () => {
     const { state, zoneId } = withField();
-    expect(zoneOf(state, zoneId).stage).toBe(FieldStage.Unsown);
+    expect(cropOf(state, zoneId)).toBe(FieldStage.Unsown);
   });
 
   it("is sown by the farmer's first trip, and brings nothing home", () => {
     const { runtime, state, zoneId } = withField();
     const assigned = run(state, runtime, [assign(1, JobKind.Farmer, zoneId)]);
-    const sown = until(assigned, runtime, (s) => zoneOf(s, zoneId).stage === FieldStage.Sown);
-    expect(zoneOf(sown, zoneId).stageTicks).toBe(RIPEN_TICKS);
+    const sown = until(assigned, runtime, (s) => cropOf(s, zoneId) === FieldStage.Sown);
+    expect(ticksToRipe(zoneOf(sown, zoneId), 0, sown.grownTicks)).toBe(RIPEN_TICKS);
     // No grain anywhere: sowing produces nothing, which is the whole reason the field is two-stage.
     for (const building of sown.buildings) expect(building.stock[Good.Grain]).toBe(0);
   });
 
   it("ripens on its own clock, with nobody assigned", () => {
     // The property that makes reassigning a farmer non-destructive. A field that froze without one
-    // would punish a player for moving a family and explain nothing.
+    // would punish a player for moving a family and explain nothing. It survives the ripening pass being
+    // deleted, because a deadline needs nothing to advance it.
     const { runtime, state, zoneId } = withField();
     const assigned = run(state, runtime, [assign(1, JobKind.Farmer, zoneId)]);
-    let current = until(assigned, runtime, (s) => zoneOf(s, zoneId).stage === FieldStage.Sown);
+    let current = until(assigned, runtime, (s) => cropOf(s, zoneId) === FieldStage.Sown);
     current = run(current, runtime, [assign(1, JobKind.None)]);
-    current = until(current, runtime, (s) => zoneOf(s, zoneId).stage === FieldStage.Ripe, 2000);
-    expect(zoneOf(current, zoneId).stage).toBe(FieldStage.Ripe);
-    expect(zoneOf(current, zoneId).stageTicks).toBe(0);
+    current = until(current, runtime, (s) => cropOf(s, zoneId) === FieldStage.Ripe, 2000);
+    expect(cropOf(current, zoneId)).toBe(FieldStage.Ripe);
+    expect(ticksToRipe(zoneOf(current, zoneId), 0, current.grownTicks)).toBe(0);
   });
 
   it("takes exactly the ripening time it says it does", () => {
     const { runtime, state, zoneId } = withField();
     const assigned = run(state, runtime, [assign(1, JobKind.Farmer, zoneId)]);
-    const sown = until(assigned, runtime, (s) => zoneOf(s, zoneId).stage === FieldStage.Sown);
+    const sown = until(assigned, runtime, (s) => cropOf(s, zoneId) === FieldStage.Sown);
     let current = sown;
     for (let k = 0; k < RIPEN_TICKS - 1; k++) current = run(current, runtime);
-    expect(zoneOf(current, zoneId).stage).toBe(FieldStage.Sown);
+    expect(cropOf(current, zoneId)).toBe(FieldStage.Sown);
     current = run(current, runtime);
-    expect(zoneOf(current, zoneId).stage).toBe(FieldStage.Ripe);
+    expect(cropOf(current, zoneId)).toBe(FieldStage.Ripe);
   });
 
   it("stalls its farmer while the crop is growing, and says why", () => {
     const { runtime, state, zoneId } = withField();
     const assigned = run(state, runtime, [assign(1, JobKind.Farmer, zoneId)]);
     const waiting = until(assigned, runtime, (s) => s.families[0]!.stall === Stall.Ripening, 4000);
-    expect(zoneOf(waiting, zoneId).stage).toBe(FieldStage.Sown);
+    expect(cropOf(waiting, zoneId)).toBe(FieldStage.Sown);
   });
 
   it("yields one grain when reaped, and goes bare again", () => {
@@ -241,8 +253,157 @@ describe("a field", () => {
       runtime,
       (s) => (s.buildings.find((b) => b.id === granary.id)?.stock[Good.Grain] ?? 0) > 0,
     );
-    expect(zoneOf(current, zoneId).stage).toBe(FieldStage.Unsown);
+    expect(cropOf(current, zoneId)).toBe(FieldStage.Unsown);
     expect(current.buildings.find((b) => b.id === granary.id)!.stock[Good.Grain]).toBe(1);
+  });
+
+  /* ---------------------------------------------------------------- several farmers on one field */
+
+  /**
+   * A field wide enough for three parcels — 150 cells, so 50 each.
+   *
+   * The whole reason parcels exist. Before them, a second farmer on one field raced the first: it arrived to
+   * find the crop sown, stalled, and when the field ripened the two took turns reaping and re-sowing the
+   * same ground. Two farmers produced what one produced.
+   */
+  function withBigField() {
+    const { runtime, state } = settled();
+    const core = coreCell(state);
+    const current = run(state, runtime, [
+      paint(ZoneKind.Agriculture, [{ i: core.i + 8, j: core.j - 8, w: 10, h: 15 }]),
+    ]);
+    const zone = current.zones[0]!;
+    expect(parcelCount(zone.cells.length)).toBe(3);
+    return { runtime, state: current, zoneId: zone.id };
+  }
+
+  it("supports one farmer per parcel and refuses the fourth", () => {
+    const { state, zoneId } = withBigField();
+    const family = { id: 99, siteId: 0, settlementId: 1 };
+    expect(jobProblem(state, family, JobKind.Farmer, zoneId, 0)).toBeNull();
+    // Three families on it already, and the cap is three.
+    const crowded: GameState = {
+      ...state,
+      families: state.families.map((f, k) =>
+        k < 3 ? { ...f, job: JobKind.Farmer, zoneId, workCell: state.zones[0]!.cells[k * 50]! } : f,
+      ),
+    };
+    expect(jobProblem(crowded, family, JobKind.Farmer, zoneId, 0)).toBe("zone-crowded");
+  });
+
+  it("does not pool its cap across fields, because a parcel lives in one zone", () => {
+    // Three small fields are three parcels, not `floor(90 / 50)`. Pooling — which is right for gathering
+    // ground, ADR 0030 — would let a second farmer onto a one-parcel field on the strength of another
+    // field's spare ground, and the two would then sow the same fifty cells.
+    const { runtime, state } = settled();
+    const core = coreCell(state);
+    let current = state;
+    // Spaced with gaps between them, because a stroke that TOUCHES an existing zone of the same kind
+    // extends it (ADR 0030) — which is the rule that made "one field zone per parcel" unusable and is worth
+    // tripping over here rather than in a design document.
+    for (const dj of [-12, -4, 4]) {
+      current = run(current, runtime, [
+        paint(ZoneKind.Agriculture, [{ i: core.i + 10, j: core.j + dj, w: 6, h: 5 }]),
+      ]);
+    }
+    const fields = current.zones.filter((z) => z.kind === ZoneKind.Agriculture);
+    expect(fields).toHaveLength(3);
+    for (const zone of fields) expect(parcelCount(zone.cells.length)).toBe(1);
+    // One family on each is legal; a second on any of them is not.
+    let assigned = current;
+    for (let k = 0; k < 3; k++) {
+      assigned = run(assigned, runtime, [assign(k + 1, JobKind.Farmer, fields[k]!.id)]);
+    }
+    expect(assigned.families.filter((f) => f.job === JobKind.Farmer)).toHaveLength(3);
+    expect(
+      jobProblem(
+        assigned,
+        { id: 99, siteId: 0, settlementId: 1 },
+        JobKind.Farmer,
+        fields[0]!.id,
+        0,
+      ),
+    ).toBe("zone-crowded");
+  });
+
+  it("gives two farmers different parcels, and they run on different clocks", () => {
+    const { runtime, state, zoneId } = withBigField();
+    let current = withBuilding(state, runtime, BuildingKind.Granary, 28);
+    current = run(current, runtime, [
+      assign(1, JobKind.Farmer, zoneId),
+      assign(2, JobKind.Farmer, zoneId),
+    ]);
+    const parcelsOf = (s: GameState): number[] => {
+      const zone = zoneOf(s, zoneId);
+      return s.families
+        .filter((f) => f.job === JobKind.Farmer)
+        .map((f) => parcelOfCell(zone.cells, f.workCell));
+    };
+    // Different parcels from the moment they are assigned — not merely different cells.
+    const held = parcelsOf(current);
+    expect(held).toHaveLength(2);
+    expect(new Set(held).size).toBe(2);
+
+    // Both parcels get sown, and because they were sown at different moments they are never in step: the
+    // assertion is that TWO strips carry a crop at once, which the old whole-field stage could not express.
+    const bothSown = until(
+      current,
+      runtime,
+      (s) => cropTally(zoneOf(s, zoneId), s.grownTicks).growing === 2,
+      6000,
+    );
+    expect(cropTally(zoneOf(bothSown, zoneId), bothSown.grownTicks).bare).toBe(1);
+  });
+
+  it("yields grain per farmer rather than per field", () => {
+    // The number the whole change exists for. Two farmers on one field used to produce what one produced;
+    // now the field pays twice, because each strip runs its own cycle.
+    const { runtime, state, zoneId } = withBigField();
+    let one = withBuilding(state, runtime, BuildingKind.Granary, 28);
+    one = run(one, runtime, [assign(1, JobKind.Farmer, zoneId)]);
+    let two = withBuilding(state, runtime, BuildingKind.Granary, 28);
+    two = run(two, runtime, [assign(1, JobKind.Farmer, zoneId), assign(2, JobKind.Farmer, zoneId)]);
+    const RUN = 6000;
+    const grainOf = (s: GameState): number =>
+      s.buildings.reduce((sum, b) => sum + b.stock[Good.Grain]!, 0);
+    for (let k = 0; k < RUN; k++) {
+      one = run(one, runtime);
+      two = run(two, runtime);
+    }
+    expect(grainOf(one)).toBeGreaterThan(0);
+    expect(grainOf(two)).toBeGreaterThan(grainOf(one));
+  });
+
+  it("keeps a strip's crop when the field is painted wider", () => {
+    // The price of cutting strips out of the cell list, bounded: a boundary can move, but a parcel a player
+    // is watching keeps its crop because `fitParcels` keeps entries by INDEX.
+    const { runtime, state, zoneId } = withBigField();
+    let current = run(state, runtime, [assign(1, JobKind.Farmer, zoneId)]);
+    current = until(current, runtime, (s) => zoneOf(s, zoneId).ripeAt.some((r) => r > 0), 4000);
+    const before = zoneOf(current, zoneId).ripeAt.slice();
+    const core = coreCell(current);
+    // Fifty more cells, so the count really moves from three parcels to four — the point is that the three
+    // that existed keep their crop, which a smaller stroke would not have shown.
+    current = run(current, runtime, [
+      paint(ZoneKind.Agriculture, [{ i: core.i + 8, j: core.j + 7, w: 10, h: 5 }]),
+    ]);
+    const after = zoneOf(current, zoneId).ripeAt;
+    expect(after.length).toBeGreaterThan(before.length);
+    expect(after.slice(0, before.length)).toEqual(before);
+  });
+
+  it("stops ripening while the match is paused", () => {
+    // The world clock's whole reason for existing. On the relay tick a crop would come ripe with nothing
+    // moving, which is a pause that stops only the things that happen to be behind the guard.
+    const { runtime, state, zoneId } = withField();
+    const assigned = run(state, runtime, [assign(1, JobKind.Farmer, zoneId)]);
+    let current = until(assigned, runtime, (s) => cropOf(s, zoneId) === FieldStage.Sown);
+    current = run(current, runtime, [{ type: "pauseMatch", owner: 0 }]);
+    const frozen = current.grownTicks;
+    for (let k = 0; k < RIPEN_TICKS * 2; k++) current = run(current, runtime);
+    expect(current.tick).toBeGreaterThan(frozen + RIPEN_TICKS);
+    expect(current.grownTicks).toBe(frozen);
+    expect(cropOf(current, zoneId)).toBe(FieldStage.Sown);
   });
 });
 

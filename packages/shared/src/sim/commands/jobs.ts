@@ -8,19 +8,21 @@
 
 import { TICK_RATE } from "../config";
 import { JOB_KEYS, JobKind, type JobId } from "../econ/goods";
-import { BuildingKind, HOUSING } from "../econ/buildings";
+import { accepts, BuildingKind, HOUSING } from "../econ/buildings";
 import { Control, type GameState, type PlayerState } from "../types";
 import { CARRYING_NONE, Stall, WorkPhase } from "../jobs/types";
 import { JOB_ZONE } from "../zones/types";
 import {
   legTicksBetween,
-  pickWorkCell,
   storeForJob,
   buildingById,
-  takenCells,
-  kindCrowding,
+  crowdingOf,
+  NO_STORE,
   zoneById,
 } from "../jobs/assign";
+import { pickFarmCell, pickWorkCell, takenCells, takenParcels } from "../jobs/pick";
+import { JOB_PRODUCES } from "../econ/goods";
+import { growsCrop } from "../zones/types";
 import { zoneCellAt, zoneCellWorld } from "../zones/grid";
 import type { SimRuntime } from "../runtime";
 import type { Command, Plan, RejectReason } from "./types";
@@ -68,13 +70,17 @@ export function jobProblem(
     if (!zone || zone.settlementId !== family.settlementId) return "no-such-zone";
     if (zone.kind !== needsZone) return "wrong-zone-kind";
     if (zone.cells.length === 0) return "no-such-zone";
-    // Gathering ground holds one worker per fixed area — see `CELLS_PER_WORKER` for why only those two
-    // kinds, and `kindCrowding` for why the area is the settlement's whole holding of the kind rather than
-    // this one zone. Asking per zone made a shoreline painted in three strokes support fewer fishers than
-    // the same water painted in one.
-    const crowding = kindCrowding(state, family.settlementId, needsZone, family.id);
+    // How many may work this ground. Two rules behind one call: gathering ground holds one worker per fixed
+    // AREA pooled across the settlement's zones of the kind (`kindCrowding`), and a field holds one farmer
+    // per PARCEL of its own (`crowdingOf`). Both report the same refusal, because from the player's side
+    // they are the same sentence: this ground is full, paint more.
+    const crowding = crowdingOf(state, family.settlementId, needsZone, zoneId, family.id);
     if (crowding.workers >= crowding.cap) return "zone-crowded";
-    return null;
+    // The store the player picked for this job's output, if they picked one. A preference, so the only thing
+    // refused here is a store that could never take the good at all — a full one falls through to the
+    // nearest with room at delivery time (`storeForJob`), which is what keeps the choice from becoming a
+    // trap the player set for themselves ten minutes ago.
+    return storeProblem(state, family, job as JobId, targetId);
   }
 
   if (job === JobKind.Transporter) {
@@ -98,6 +104,38 @@ export function jobProblem(
   // Nothing left: every job in the table is handled above. Refused rather than silently accepted, so a
   // client built against a newer table cannot park a family in a job nothing advances.
   return "unknown-job";
+}
+
+/**
+ * Why this family cannot be told to deliver to this store, or null.
+ *
+ * `NO_STORE` — which is what every family starts with — always passes: it means "the nearest that will take
+ * it", which is the behaviour there was before the choice existed.
+ *
+ * What is checked is only whether the building could EVER take the good from this job, because that is the
+ * only part of the answer that does not change. Room is deliberately not checked: a store with none today
+ * may have room in a minute, and refusing the command would make the player set the preference again once
+ * the granary emptied. Exported so the panel greys the same buildings the validator would refuse.
+ */
+export function storeProblem(
+  state: GameState,
+  family: { settlementId: number },
+  job: JobId,
+  storeId: number,
+): RejectReason | null {
+  if (storeId === NO_STORE) return null;
+  const good = JOB_PRODUCES[job];
+  // A job that produces nothing has nowhere to send it. A Forester walks home empty-handed by design, so
+  // naming a store for one is a command that could only ever be a mistake.
+  if (good === null) return "wrong-store";
+  const store = buildingById(state.buildings, storeId);
+  if (!store || store.settlementId !== family.settlementId) return "no-such-building";
+  if (store.built !== 1) return "already-built";
+  // The acceptance TABLE, not `acceptableAmount` — which also asks whether there is room, and room is
+  // exactly the part that must not be checked here. Storage is keyed on (good, producing job), so a
+  // collector hut takes food from a Forager and refuses the same food from a Fisher.
+  if (!accepts(store.kind, good, job)) return "wrong-store";
+  return null;
 }
 
 export function validateSetJob(
@@ -149,22 +187,32 @@ export function validateSetJob(
     // the store is chosen for its distance to the ZONE, and then the cell within the zone is chosen for
     // its distance to that store. Doing it the other way round would pick a cell before knowing which
     // way the carry runs.
+    //
+    // `command.targetId` is the player's chosen store for a producing zone job, so it enters here — which
+    // is what makes the choice cost what it should. The leg time below is measured against whatever this
+    // returns, so picking a warehouse across the settlement lengthens every cycle. Applying a preference
+    // anywhere later would have left `travelTicks` measured against the old store, and a distant store
+    // would then have been free (ADR 0035).
     const seed = worldOf(runtime, zone.cells[0]!);
-    const store = storeForJob(state, family.settlementId, job, seed.x, seed.z);
+    const store = storeForJob(state, family.settlementId, job, seed.x, seed.z, command.targetId);
     // A Forester produces nothing and so has no store; it walks home instead, and a family with no
     // home at all is refused rather than given a job it cannot start.
     const anchor =
       store >= 0 ? state.buildings[store]! : buildingById(state.buildings, family.homeId);
     if (!anchor) return { ok: false, reason: "no-housing", command };
     // Avoiding the cells this zone's other families hold, so a second worker starts somewhere else rather
-    // than inside the first.
-    workCell = pickWorkCell(
-      runtime.ctx,
-      zone,
-      takenCells(state, zone.id, family.id),
-      anchor.x,
-      anchor.z,
-    );
+    // than inside the first — and on a field, avoiding whole PARCELS, because two farmers sharing fifty
+    // cells would take turns sowing what the other had just sown.
+    workCell = growsCrop(zone.kind)
+      ? pickFarmCell(
+          runtime.ctx,
+          zone,
+          takenCells(state, zone.id, family.id),
+          new Set(takenParcels(state, zone, family.id).keys()),
+          anchor.x,
+          anchor.z,
+        )
+      : pickWorkCell(runtime.ctx, zone, takenCells(state, zone.id, family.id), anchor.x, anchor.z);
     if (workCell < 0) return { ok: false, reason: "no-such-zone", command };
     targetId = anchor.id;
     fromX = anchor.x;
@@ -245,10 +293,11 @@ export function applySetJob(
     job: command.job as JobId,
     zoneId: command.job === JobKind.None ? 0 : command.zoneId,
     targetId: assignment.targetId ?? 0,
-    // The workplace, for the two jobs whose origin is a building the player picked rather than a zone:
-    // the shed a transporter empties, and the bakery a baker works in. Zero for everyone else.
-    sourceId:
-      command.job === JobKind.Transporter || command.job === JobKind.Baker ? command.targetId : 0,
+    // The building this job is ABOUT, which is `command.targetId` for all three of the jobs that have one:
+    // the shed a transporter empties, the bakery a baker works in, and the store a gatherer's output should
+    // go to. Zero when the player named nothing — and for a gatherer that means "the nearest that will take
+    // it", which is what every family starts with.
+    sourceId: command.job === JobKind.None ? 0 : command.targetId,
     workCell: assignment.workCell ?? 0,
     travelTicks: assignment.travelTicks ?? 1,
     // Always restarts from idle, and drops whatever it was holding into nothing. A family reassigned

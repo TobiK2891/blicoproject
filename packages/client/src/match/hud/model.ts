@@ -101,8 +101,13 @@ export interface ZoneRowView {
   count: number;
   /** Trees still standing, for a felling zone only — null for every other kind. */
   treesLeft: number | null;
-  /** `FieldStage` for a field, null for every other kind. */
-  stage: number | null;
+  /**
+   * How many of a field's parcels are bare, growing and ripe. Null for every other kind.
+   *
+   * A tally rather than one stage, because a field runs a separate crop per 50-cell parcel and the whole
+   * thing has not had a single state since. The three numbers are the three things a player can act on.
+   */
+  crop: { bare: number; growing: number; ripe: number } | null;
   /** Families assigned to it. */
   workers: number;
   /**

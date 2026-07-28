@@ -86,6 +86,11 @@ export function checksumState(state: GameState, ctx: SimContext, simVersion: num
   f.int(Number.parseInt(ctx.bakeHash.slice(0, 8), 16) | 0);
 
   f.int(state.tick);
+  // The world's own clock, folded separately from the relay tick. Not redundant with it: the two diverge by
+  // however long the match has spent paused, and everything that ages — a crop, a sapling, a family's
+  // hunger — is measured against this one. Two peers that disagreed about it would agree on every position
+  // and then disagree about whether a field was ready.
+  f.int(state.grownTicks);
   f.int(state.phase);
   f.int(state.seed);
   f.int(state.nextUnitId);
@@ -202,11 +207,13 @@ export function checksumState(state: GameState, ctx: SimContext, simVersion: num
     f.int(zone.owner);
     f.int(zone.settlementId);
     f.int(zone.kind);
-    // The crop, and how long it has left. `stageTicks` is a per-tick countdown, so hashing it is what
-    // catches two peers whose fields ripen a tick apart — the cheapest possible divergence to find and
-    // the most confusing to debug from the outside.
-    f.int(zone.stage);
-    f.int(zone.stageTicks);
+    // The crop, one integer per parcel: the world tick it comes ripe on. Hashing it is what catches two
+    // peers whose fields were sown a tick apart — the cheapest possible divergence to find and the most
+    // confusing to debug from the outside, because it would surface minutes later as a farmer that set out
+    // on one screen and stalled on the other. The length goes in as well, since a field that gained a
+    // parcel is a field that changed.
+    f.int(zone.ripeAt.length);
+    for (const ripeAt of zone.ripeAt) f.int(ripeAt);
     // The cells themselves, not just how many. A zone that lost one cell and gained another would
     // otherwise hash identically, and the peers would then disagree about where a job may work
     // without the checksum ever saying so.

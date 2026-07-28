@@ -172,7 +172,15 @@ export type RejectReason =
   | "no-housing"
   /** A Baker pointed at a building that is not a Bakery. */
   | "wrong-workplace"
-  /** A gathering zone already has as many families in it as its area supports. */
+  /**
+   * A store told to take a good it would never accept from this job.
+   *
+   * Its own reason rather than a widened `wrong-workplace`, whose string is "That is not a bakery" and is
+   * exactly right for the case it covers. A `RejectReason` member is one union line and two i18n lines; it
+   * is not a wire enum and not `GameState`, so it costs no version bump.
+   */
+  | "wrong-store"
+  /** A gathering zone is at its area cap, or every parcel of a field is taken. */
   | "zone-crowded"
   | "not-enough-food"
   | "not-enough-wool"

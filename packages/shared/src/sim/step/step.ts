@@ -19,7 +19,7 @@ import { syncTerrain, type SimRuntime } from "../runtime";
 import { Phase, UnitKind, type GameConfig, type GameState, type UnitKindId } from "../types";
 import { advanceAlongPath, separateUnits } from "./movement";
 import { advanceConstruction } from "./construction";
-import { advanceFields } from "./fields";
+
 import { advanceJobs } from "./jobs";
 import { consumeFood } from "./upkeep";
 import { stampVision } from "../fog";
@@ -131,6 +131,13 @@ export function step(
   // resume issued this tick lets the world move in the same tick.
   if (next.pause) return next;
 
+  // The world's own clock, and it advances only past this point — which is the whole of what makes it
+  // different from `tick`. Everything that measures elapsed time reads it: a crop ripening, a sapling
+  // maturing, a family getting hungry. Before this existed those three read `tick` and therefore kept
+  // running through a pause, so a two-minute pause returned a matured plantation and a settlement whose
+  // every family came due for food at once.
+  next.grownTicks = state.grownTicks + 1;
+
   // Movement, then separation, then construction, then vision. Vision must come LAST: the position
   // that gets stamped has to be the position that gets checksummed, or `explored` and `x`/`z`
   // disagree by one tick and every desync investigation starts a tick behind the actual divergence.
@@ -143,10 +150,11 @@ export function step(
   // Jobs after construction, because a building that finished THIS tick is a store a gatherer may
   // deliver into on the same tick — the alternative is a one-tick gap that reads as a stutter, and the
   // ordering has to be fixed either way for the two peers to agree.
-  // Fields BEFORE jobs, so a field that ripens this tick is one a farmer arriving this tick can reap.
-  // The alternative is a one-tick gap that shows as a farmer walking home from a field that became ready
-  // while he was standing in it — and the ordering has to be fixed either way for two peers to agree.
-  advanceFields(next);
+  //
+  // There is no field pass any more. A crop used to need one — `advanceFields` decremented a countdown per
+  // sown field, and had to run BEFORE the jobs so a field ripening this tick could be reaped this tick. A
+  // parcel now stores the tick it comes ripe on, so ripeness is a comparison a farmer makes when it arrives
+  // and the ordering question disappears with the pass (ADR 0034).
   advanceJobs(next, runtime, events);
   // Upkeep LAST of the three, so a good delivered this tick can be eaten this tick. Otherwise a
   // settlement whose last food arrives on the same tick a family comes due would report a hunger that

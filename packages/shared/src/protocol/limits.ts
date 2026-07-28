@@ -105,6 +105,28 @@ export const MAX_PLANTED_CELLS = MAX_ZONE_CELLS * 16;
 export const MAX_FELLED_TREES = 65_536;
 export const MAX_TREE_KEY = 1024 * 4096;
 
+/**
+ * Cells one farmer works, and therefore the size of a field's PARCEL.
+ *
+ * A game rule and a wire bound at once, which is why it lives here rather than in `sim/config.ts`: the
+ * length of a field's `ripeAt` array is a function of it, and a divisor that disagreed with the bound it
+ * derives would be exactly the split this file exists to prevent.
+ *
+ * The parcel count is `max(1, floor(cells / this))` and the LAST parcel absorbs the remainder — see
+ * `sim/zones/parcels.ts` for why a floor rather than a ceiling, which is the whole of the design.
+ */
+export const PARCEL_CELLS = 50;
+
+/**
+ * Parcels one field may hold.
+ *
+ * `floor(MAX_ZONE_CELLS / PARCEL_CELLS)` is 81, so this is that with headroom. Stated as arithmetic so
+ * it cannot drift from either input, and generous because a hostile payload's array length is bounded
+ * here and reconciled against the cell count afterwards — `fromSnapshot` runs it through `fitParcels`
+ * rather than trusting it, which is what stops 96 parcels being claimed for a 3-cell zone.
+ */
+export const MAX_PARCELS_PER_ZONE = 96;
+
 /** Zones one settlement may hold, across every kind. */
 export const MAX_ZONES_PER_SETTLEMENT = 12;
 

@@ -34,9 +34,10 @@ import { toSnapshot } from "../sim/snapshot";
 import { BuildingKind } from "../sim/econ/buildings";
 import { JOB_KEYS } from "../sim/econ/goods";
 import { STALL_KEYS, WorkPhase } from "../sim/jobs/types";
-import { FieldStage, ZONE_COUNT, ZoneKind } from "../sim/zones/types";
+import { ZONE_COUNT, ZoneKind } from "../sim/zones/types";
 import { UNIT_KIND_COUNT } from "../sim/types";
 import { ZONE_SUBDIV } from "../sim/zones/grid";
+import { MAX_PARCELS_PER_ZONE } from "./limits";
 import { SnapshotSchema } from "./snapshot";
 
 const SIZE = 129;
@@ -119,13 +120,20 @@ function realSnapshot(): ReturnType<typeof toSnapshot> {
 
 const base = realSnapshot();
 
-/** Parse a copy of the snapshot with one tuple slot overwritten. */
+/** Parse a copy of the snapshot with one numeric tuple slot overwritten. */
 function accepts(record: "buildings" | "families" | "zones", slot: number, value: number): boolean {
   const copy = structuredClone(base);
   // Through `unknown`, because a `Snapshot` has no index signature — the point of reaching in by name is
   // to poke one tuple slot without restating the whole shape.
   const rows = (copy as unknown as Record<string, number[][]>)[record]!;
   rows[0]![slot] = value;
+  return SnapshotSchema.safeParse(copy).success;
+}
+
+/** Poke a whole array into the zone tuple's `ripeAt` slot, which `accepts` cannot do with a number. */
+function acceptsRipeAt(value: number[]): boolean {
+  const copy = structuredClone(base);
+  (copy as unknown as { zones: unknown[][] }).zones[0]![ZONE_RIPE_AT] = value;
   return SnapshotSchema.safeParse(copy).success;
 }
 
@@ -142,8 +150,14 @@ const FAMILY_JOB = 7;
 const FAMILY_WORK_PHASE = 13;
 const FAMILY_STALL = 15;
 const ZONE_KIND_SLOT = 3;
-// Slot 5, not 6: the zone tuple lost its `count` when felling became a set of trees.
-const ZONE_STAGE = 5;
+/**
+ * Slot 5 used to be `stage` and now holds the whole `ripeAt` array.
+ *
+ * `FieldStage` left the wire with it: what crosses now is one world tick per parcel, and a tick has no
+ * ceiling to test. What replaced the enum bound is the pair below — a LENGTH bound in the schema, and a
+ * reconciliation in the decoder — because the length is what drives an allocation.
+ */
+const ZONE_RIPE_AT = 5;
 
 describe("the wire's enum bounds", () => {
   it("accepts what the encoder produces, so the assertions below are not vacuous", () => {
@@ -192,9 +206,20 @@ describe("the wire's enum bounds", () => {
     expect(acceptsUnitKind(UNIT_KIND_COUNT)).toBe(false);
   });
 
-  it("admits the highest field stage and refuses one past it", () => {
-    const last = highest(FieldStage);
-    expect(accepts("zones", ZONE_STAGE, last)).toBe(true);
-    expect(accepts("zones", ZONE_STAGE, last + 1)).toBe(false);
+  it("admits a full field's parcels and refuses one more", () => {
+    // The bound on the array that a hostile payload would use to ask for an allocation, and the reason it is
+    // generous rather than exact: the decoder reconciles the length against the cell count afterwards, so
+    // this only has to stop the array being enormous. `MAX_PARCELS_PER_ZONE` is above the largest legal
+    // count on purpose.
+    expect(acceptsRipeAt(Array.from({ length: MAX_PARCELS_PER_ZONE }, () => 0))).toBe(true);
+    expect(acceptsRipeAt(Array.from({ length: MAX_PARCELS_PER_ZONE + 1 }, () => 0))).toBe(false);
+  });
+
+  it("admits a ripening tick with no ceiling, because a match clock has none", () => {
+    // Deliberately NOT bounded by `MAX_TIMER_TICKS`, unlike every countdown on the wire. This is an absolute
+    // tick rather than a duration, so a timer bound would refuse a long match's snapshot — the same argument
+    // `fedTick` and `plantedTick` already carry.
+    expect(acceptsRipeAt([10_000_000])).toBe(true);
+    expect(acceptsRipeAt([-1])).toBe(false);
   });
 });

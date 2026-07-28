@@ -41,6 +41,8 @@ import {
   JobKind,
   workSpotOf,
   ZoneKind,
+  parcelOfCell,
+  stageOf,
   type Building,
   type Family,
   type GameState,
@@ -276,14 +278,17 @@ export class WorkerFigures {
   /**
    * Is this Farmer reaping rather than sowing?
    *
-   * Read off the field's own stage, so the asset agrees with what the zone is doing. Any other job
-   * answers no and never asks.
+   * Read off the stage of the family's OWN parcel, so the asset agrees with what this worker is doing. Two
+   * farmers on one field are on different clocks, so a field-wide stage would have put a scythe in the hands
+   * of the one that is sowing. Any other job answers no and never asks.
    */
   private isReaping(deps: WorkerDeps, family: Family): boolean {
     if (family.job !== JobKind.Farmer) return false;
     for (const zone of deps.state.zones) {
       if (zone.id !== family.zoneId) continue;
-      return zone.kind === ZoneKind.Agriculture && zone.stage === FieldStage.Ripe;
+      if (zone.kind !== ZoneKind.Agriculture) return false;
+      const parcel = parcelOfCell(zone.cells, family.workCell);
+      return parcel >= 0 && stageOf(zone, parcel, deps.state.grownTicks) === FieldStage.Ripe;
     }
     return false;
   }

@@ -59,7 +59,7 @@ export function workSpotOf(
       felledSetFor(state, runtime),
       // The GROWN planted cells, matching what `begin.ts` gave the same function. Passing every planted
       // cell here would point the figure at a sapling the simulation will not take.
-      grownPlanted(state, state.tick),
+      grownPlanted(state, state.grownTicks),
       [family.workCell],
       toX,
       toZ,

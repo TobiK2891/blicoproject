@@ -22,23 +22,23 @@
 
 import { Good, JOB_PRODUCES, JobKind } from "../../econ/goods";
 import { CARRYING_NONE, WorkPhase } from "../../jobs/types";
+import { buildingById, deliveryForTransport, storeForJob, zoneById } from "../../jobs/assign";
 import {
-  buildingById,
-  deliveryForTransport,
   freeCells,
+  pickFarmCell,
   pickPlantingCell,
   pickWorkCell,
-  storeForJob,
   takenCells,
-  zoneById,
-} from "../../jobs/assign";
+  takenParcels,
+} from "../../jobs/pick";
 import { grownPlanted, plantedSetFor } from "../../zones/planting";
+import { parcelOfCell, stageOf } from "../../zones/parcels";
 import { acceptableAmount } from "../../econ/stock";
 import { fellsTrees, FieldStage, growsCrop, plantsTrees } from "../../zones/types";
 import { felledSetFor, nextFelling, treesLeft } from "../../zones/trees";
 import { zoneCellAt } from "../../zones/grid";
 import type { SimRuntime } from "../../runtime";
-import type { Building, Family, GameState } from "../../types";
+import type { Building, Family, GameState, Zone } from "../../types";
 import type { GoodId } from "../../econ/goods";
 import { currentBuildings, currentZones, Stall, stall, writeFamily, type Writer } from "./writer";
 import { beginBake } from "./bakery";
@@ -94,7 +94,7 @@ export function tryBegin(
   // occupancy and the ground rules ask about; `fellable` is only the grown ones, which is all a lumberjack
   // may take. Handing the full set to `treesLeft` would let a wood be cut the moment it was replanted and
   // the five-minute growth would mean nothing.
-  const fellable = fellsTrees(zone.kind) ? grownPlanted(state, state.tick) : planted;
+  const fellable = fellsTrees(zone.kind) ? grownPlanted(state, state.grownTicks) : planted;
   if (
     fellsTrees(zone.kind) &&
     treesLeft(runtime.ctx, runtime.trees, zone.cells, felled, fellable) <= 0
@@ -102,26 +102,65 @@ export function tryBegin(
     stall(state, w, index, family, Stall.NoTrees);
     return;
   }
-  // A sown field has nothing for a farmer to do until it ripens. Told rather than hidden: the alternative
-  // is a farmer standing at home for a minute with no explanation, which reads as the job being broken.
-  if (growsCrop(zone.kind) && zone.stage === FieldStage.Sown) {
-    stall(state, w, index, family, Stall.Ripening);
-    return;
+  // A farmer's PARCEL, resolved before anything that depends on it — which is both of the next two
+  // decisions: whether there is anything to do at all, and whether this trip carries grain home.
+  //
+  // Anchored on the family's home rather than on its store, unlike every other job's work cell, because
+  // the store cannot be chosen until the parcel is known and the parcel cannot be known until the cell is.
+  // A home and a granary are both inside the settlement's levelled pad, so the two anchors differ by a few
+  // metres against a walk of up to 250 m — the same argument `step/construction.ts` makes for taking its own
+  // leg times from a straight line.
+  let farmCell = family.workCell;
+  let parcel = -1;
+  if (growsCrop(zone.kind)) {
+    const held = takenParcels(state, zone, family.id);
+    parcel = parcelOfCell(zone.cells, farmCell);
+    const mine = parcel >= 0 && (held.get(parcel) ?? family.id) >= family.id;
+    if (!mine) {
+      // Lower id keeps the parcel. Both families deciding to move would swap them for ever, which is why
+      // this is an id comparison rather than "somebody else is here".
+      const seat = homeSeat(state, buildings, family);
+      farmCell = pickFarmCell(
+        runtime.ctx,
+        zone,
+        takenCells(state, zone.id, family.id),
+        new Set(held.keys()),
+        seat.x,
+        seat.z,
+      );
+      if (farmCell < 0) {
+        stall(state, w, index, family, Stall.NoZone);
+        return;
+      }
+      parcel = parcelOfCell(zone.cells, farmCell);
+    }
+    if (parcel < 0) {
+      stall(state, w, index, family, Stall.NoZone);
+      return;
+    }
+    // A sown parcel has nothing for its farmer to do until it ripens — HIS parcel, so a farmer waits while
+    // the neighbouring strip stands ready for somebody else. Told rather than hidden: the alternative is a
+    // worker standing at home for a minute with no explanation, which reads as the job being broken.
+    if (stageOf(zone, parcel, state.grownTicks) === FieldStage.Sown) {
+      stall(state, w, index, family, Stall.Ripening);
+      return;
+    }
   }
 
   // Somewhere for the result to go, before the walk rather than after it.
   //
   // A trip that produces nothing needs no store and walks home instead — a Forester every time, and a
   // Farmer on the trip that SOWS. That is the whole of what makes the field two-stage: the same job walks
-  // out empty-handed to sow and comes back loaded to reap, and which one it is depends on the field.
+  // out empty-handed to sow and comes back loaded to reap, and which one it is depends on the parcel.
   let targetId = family.targetId;
-  if (JOB_PRODUCES[family.job] !== null && !sowingTrip(state, w, family)) {
+  if (JOB_PRODUCES[family.job] !== null && !sowingOn(zone, parcel, state.grownTicks)) {
     const store = storeForJob(
       state,
       family.settlementId,
       family.job,
-      cellX(runtime, family.workCell),
-      cellZ(runtime, family.workCell),
+      cellX(runtime, farmCell),
+      cellZ(runtime, farmCell),
+      family.sourceId,
     );
     if (store < 0) {
       stall(state, w, index, family, Stall.StoreFull);
@@ -151,9 +190,11 @@ export function tryBegin(
   const toX = anchor?.x ?? 0;
   const toZ = anchor?.z ?? 0;
   const taken = takenCells(state, zone.id, family.id);
-  let workCell = family.workCell;
+  let workCell = farmCell;
 
-  if (plantsTrees(zone.kind)) {
+  if (growsCrop(zone.kind)) {
+    // Already settled above, because the parcel had to be known before the store could be chosen.
+  } else if (plantsTrees(zone.kind)) {
     workCell = pickPlantingCell(runtime.ctx, zone, planted, taken, toX, toZ);
     if (workCell < 0) {
       stall(state, w, index, family, Stall.NoSpace);
@@ -192,15 +233,41 @@ export function tryBegin(
 /**
  * Is this trip going to SOW rather than reap?
  *
- * Only a farmer on bare earth. Asked here as well as in `finishWork` because the answer decides where the
- * family walks back to, and choosing a granary for a trip that brings nothing home would send a farmer
- * across the settlement to deliver an empty pair of hands.
+ * True for any parcel that is not ripe, which is bare earth in practice — a growing one has already stalled
+ * `Ripening` by the time this is asked. `parcel < 0` means the zone is not a field at all, so every other
+ * job answers no.
+ *
+ * Pure in its arguments now rather than looking the zone up again, because the caller has already had to
+ * resolve the parcel in order to know whether the family may set out at all. Asked in `finishWork` too, and
+ * the answer decides where the family walks back to: choosing a granary for a trip that brings nothing home
+ * would send a farmer across the settlement to deliver an empty pair of hands.
  */
-export function sowingTrip(state: GameState, w: Writer, family: Family): boolean {
-  if (family.job !== JobKind.Farmer) return false;
-  const zone = zoneById(currentZones(state, w), family.zoneId);
-  if (!zone || !growsCrop(zone.kind)) return false;
-  return zone.stage !== FieldStage.Ripe;
+export function sowingOn(zone: Zone, parcel: number, now: number): boolean {
+  if (parcel < 0 || !growsCrop(zone.kind)) return false;
+  return stageOf(zone, parcel, now) !== FieldStage.Ripe;
+}
+
+/**
+ * Where a family's own front door is, or its settlement's core if it has no house.
+ *
+ * The anchor a farmer's parcel is chosen against. Falls back to the core rather than to the origin, because
+ * `(0, 0)` is the corner of the map and would make every farmer pick the parcel nearest the north-west
+ * edge of its field.
+ */
+function homeSeat(
+  state: GameState,
+  buildings: readonly Building[],
+  family: Family,
+): { x: number; z: number } {
+  const home = buildingById(buildings, family.homeId);
+  if (home) return { x: home.x, z: home.z };
+  for (const settlement of state.settlements) {
+    if (settlement.id !== family.settlementId) continue;
+    const core = buildingById(buildings, settlement.coreId);
+    if (core) return { x: core.x, z: core.z };
+    return { x: settlement.pad.x, z: settlement.pad.z };
+  }
+  return { x: 0, z: 0 };
 }
 
 /** A transporter's cycle starts by walking to the shed it has been told to empty. */

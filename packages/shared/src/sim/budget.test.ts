@@ -39,17 +39,18 @@ import { plantedByChunk } from "./zones/planting";
 import { zoneSizeOf } from "./zones/grid";
 import { JobKind } from "./econ/goods";
 import { CARRYING_NONE, WorkPhase } from "./jobs/types";
-import { advanceFields } from "./step/fields";
 import { consumeFood } from "./step/upkeep";
 import { buildZoneMap } from "./zones/overlap";
-import { FieldStage, ZoneKind } from "./zones/types";
+import { ZoneKind } from "./zones/types";
+import { NO_PARCELS, parcelCells, parcelCount, stageOf } from "./zones/parcels";
+import { MAX_ZONE_CELLS } from "../protocol/limits";
 import { createPathScratchFor, findPath, pathBudgetFor } from "./path/astar";
 import { snapToWalkable } from "./path/grid";
 import { toSnapshot } from "./snapshot";
 import { createInitialState } from "./step/init";
 import { step } from "./step/step";
 import type { Command } from "./commands/types";
-import type { GameState } from "./types";
+import type { GameState, Zone } from "./types";
 
 /**
  * A map with a diagonal barrier maze, so a corner-to-corner query cannot early-out on a
@@ -231,8 +232,8 @@ interface Measured {
   zoneStrokeMs: number;
   /** One rebuild of the derived cell-owner map. */
   zoneMapMs: number;
-  /** One `advanceFields` over 192 sown fields — the ripening pass. */
-  fieldsMs: number;
+  /** Deriving every parcel of a full-size field: the answer a farmer, the panel and the crop layer ask. */
+  parcelsMs: number;
   /** One `consumeFood` over 320 families, all recently fed, which is the common case. */
   upkeepMs: number;
   /** Deriving 500 planted saplings, which the renderer does once per forester work cycle. */
@@ -406,8 +407,7 @@ function measure(sizeKey: MapSizeKey): Measured {
         settlementId: 1,
         kind: ZoneKind.Deforestation,
         cells: Array.from({ length: 770 }, (_, k) => centreCell * ctx.size + k),
-        stage: FieldStage.Unsown,
-        stageTicks: 0,
+        ripeAt: NO_PARCELS,
       },
     ],
   };
@@ -454,15 +454,29 @@ function measure(sizeKey: MapSizeKey): Measured {
       settlementId: (k % 16) + 1,
       kind: ZoneKind.Agriculture,
       cells: [centreCell * ctx.size + k],
-      count: 0,
-      stage: FieldStage.Sown,
-      stageTicks: RIPEN_TICKS,
+      ripeAt: [RIPEN_TICKS],
     })),
   };
   const PASSES = 500;
+  // There is no ripening pass to measure any more — a parcel stores the tick it comes ripe on, so nothing
+  // advances it. What replaced it is a DERIVATION, asked once per farmer cycle and once per crop push: the
+  // stage of every parcel of the largest field the rules allow.
+  const bigField: Zone = {
+    id: 1,
+    owner: 0,
+    settlementId: 1,
+    kind: ZoneKind.Agriculture,
+    cells: Array.from({ length: MAX_ZONE_CELLS }, (_, k) => k),
+    ripeAt: Array.from({ length: parcelCount(MAX_ZONE_CELLS) }, (_, k) => k * 100),
+  };
   const t8 = performance.now();
-  for (let k = 0; k < PASSES; k++) advanceFields({ ...crowded });
-  const fieldsMs = (performance.now() - t8) / PASSES;
+  for (let k = 0; k < PASSES; k++) {
+    for (let p = 0; p < parcelCount(bigField.cells.length); p++) {
+      stageOf(bigField, p, 400_000);
+      parcelCells(bigField.cells, p);
+    }
+  }
+  const parcelsMs = (performance.now() - t8) / PASSES;
   const t9 = performance.now();
   for (let k = 0; k < PASSES; k++) consumeFood({ ...crowded });
   const upkeepMs = (performance.now() - t9) / PASSES;
@@ -474,7 +488,7 @@ function measure(sizeKey: MapSizeKey): Measured {
   const t10 = performance.now();
   const nurseryTicks = nurseryCells.map((_, k) => k * 600);
   for (let k = 0; k < PLANTS; k++) {
-    plantedByChunk({ planted: nurseryCells, plantedTick: nurseryTicks, tick: 400_000 }, ctx);
+    plantedByChunk({ planted: nurseryCells, plantedTick: nurseryTicks, grownTicks: 400_000 }, ctx);
   }
   const plantedMs = (performance.now() - t10) / PLANTS;
 
@@ -490,7 +504,7 @@ function measure(sizeKey: MapSizeKey): Measured {
   const plantedReachMs = (performance.now() - t11) / REACH;
 
   return {
-    fieldsMs,
+    parcelsMs,
     upkeepMs,
     plantedMs,
     plantedReachMs,
@@ -538,7 +552,7 @@ describe("simulation budgets", () => {
           `\n         trees ${m.treeChunkMs.toFixed(1)} ms/chunk, ${m.treeReachMs.toFixed(4)} ms/reach`,
           `zone stroke ${m.zoneStrokeMs.toFixed(1)} ms`,
           `zone map ${m.zoneMapMs.toFixed(2)} ms`,
-          `\n         fields ${m.fieldsMs.toFixed(3)} ms/tick`,
+          `\n         parcels ${m.parcelsMs.toFixed(3)} ms/field`,
           `upkeep ${m.upkeepMs.toFixed(3)} ms/tick`,
           `saplings ${m.plantedMs.toFixed(2)} ms/500`,
           `planted reach ${m.plantedReachMs.toFixed(4)} ms`,
@@ -550,7 +564,8 @@ describe("simulation budgets", () => {
         // tick. Both are integer arithmetic over flat arrays with lazy clones, so the number to watch is
         // not the absolute value but whether it ever stops being negligible: that would mean somebody has
         // put a search, an allocation or a per-cell scan inside one of them.
-        expect(m.fieldsMs).toBeLessThan(2);
+        // The ripening pass is gone entirely, so what is left to watch is the derivation that replaced it.
+        expect(m.parcelsMs).toBeLessThan(2);
         expect(m.upkeepMs).toBeLessThan(2);
       });
 

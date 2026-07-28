@@ -37,7 +37,7 @@ export * from "./jobs/types";
 export * from "./jobs/assign";
 export * from "./commands/jobs";
 export * from "./step/jobs";
-export * from "./step/fields";
+export * from "./zones/parcels";
 export * from "./step/upkeep";
 export * from "./commands/growth";
 export * from "./step/init";

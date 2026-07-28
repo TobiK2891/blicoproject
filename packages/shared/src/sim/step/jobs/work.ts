@@ -8,14 +8,15 @@ import { CARRY_PER_TRIP, TICK_RATE } from "../../config";
 import { JOB_PRODUCES, JobKind, type GoodId } from "../../econ/goods";
 import { acceptableAmount } from "../../econ/stock";
 import { CARRYING_NONE, WorkPhase } from "../../jobs/types";
-import { buildingById, hopTicks, pickPlantingCell, takenCells, zoneById } from "../../jobs/assign";
+import { buildingById, hopTicks, zoneById } from "../../jobs/assign";
+import { pickPlantingCell, takenCells } from "../../jobs/pick";
 import { fellsTrees, FieldStage, growsCrop, plantsTrees, ZONE_JOB } from "../../zones/types";
 import { felledSetFor, fellTree, nextFelling, treeKey } from "../../zones/trees";
 import { grownPlanted, plantCell, plantedSetFor, unplantCell } from "../../zones/planting";
+import { parcelOfCell, reapParcel, sowParcel, stageOf } from "../../zones/parcels";
 import type { SimRuntime } from "../../runtime";
 import type { Family, GameState, Zone } from "../../types";
 import type { SimEvent } from "../step";
-import { reap, sow } from "../fields";
 import {
   currentBuildings,
   currentZones,
@@ -66,7 +67,7 @@ export function finishWork(
 
   if (fellsTrees(zone.kind)) {
     // The grown cells only, matching `begin.ts`: a sapling is not wood yet (`TREE_GROW_TICKS`).
-    const planted = grownPlanted(state, state.tick);
+    const planted = grownPlanted(state, state.grownTicks);
     const felled = felledSetFor(state, runtime);
     const store = buildingById(currentBuildings(state, w), family.targetId);
     const toX = store?.x ?? cellX(runtime, family.workCell);
@@ -109,19 +110,29 @@ export function finishWork(
       stall(state, w, index, family, Stall.NoSpace);
       return;
     }
-    const grown = plantCell(state.planted, state.plantedTick, family.workCell, state.tick);
+    const grown = plantCell(state.planted, state.plantedTick, family.workCell, state.grownTicks);
     state.planted = grown.cells;
     state.plantedTick = grown.ticks;
     plantAgain(state, runtime, w, index, family, zone);
     return;
   } else if (growsCrop(zone.kind)) {
-    // The two-stage field. A trip to bare earth SOWS and brings nothing home; a trip to a ripe field
-    // reaps and carries the grain. `advanceFields` does the waiting in between, so the farmer is never
-    // the thing holding a clock.
-    if (zone.stage === FieldStage.Ripe) {
-      writeZone(state, w, zone.id, reap);
+    // The two-stage crop, on the ONE parcel this family works. A trip to bare earth sows and brings nothing
+    // home; a trip to a ripe parcel reaps and carries the grain. Nothing does the waiting in between — the
+    // parcel stores the tick it comes ripe on, so the farmer is never the thing holding a clock and neither
+    // is a per-tick pass.
+    const parcel = parcelOfCell(zone.cells, family.workCell);
+    if (parcel < 0) {
+      // The field was repainted under this worker while it walked. `NoSpace` rather than `NoZone`, because
+      // the zone is plainly still there and "its zone is gone" would be a false report; `tryBegin` picks a
+      // fresh parcel on the next tick.
+      stall(state, w, index, family, Stall.NoSpace);
+      return;
+    }
+    if (stageOf(zone, parcel, state.grownTicks) === FieldStage.Ripe) {
+      writeZone(state, w, zone.id, (z) => reapParcel(z, parcel));
     } else {
-      writeZone(state, w, zone.id, sow);
+      const now = state.grownTicks;
+      writeZone(state, w, zone.id, (z) => sowParcel(z, parcel, now));
       toStore(CARRYING_NONE);
       return;
     }

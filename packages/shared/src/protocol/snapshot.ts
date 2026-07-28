@@ -21,6 +21,7 @@ import {
   MAX_SETTLEMENTS_PER_MATCH,
   MAX_STOCK_PER_BUILDING,
   MAX_TIMER_TICKS,
+  MAX_PARCELS_PER_ZONE,
   MAX_PLANTED_CELLS,
   MAX_ZONE_CELLS,
   MAX_FELLED_TREES,
@@ -51,9 +52,6 @@ const WORK_PHASE_MAX = 4;
 const UNIT_KIND_MAX = 1;
 
 const STALL_MAX = 10;
-
-/** Highest `FieldStage`. Same rule, same test. */
-const FIELD_STAGE_MAX = 2;
 
 /** Largest raster the bake format allows, so run indices are bounded by the map. */
 const MAX_SIZE = 1025;
@@ -197,10 +195,15 @@ const SnapshotZoneSchema = z.tuple([
   z.number().int().nonnegative().max(ZONE_KIND_MAX),
   /** cells as `[start, length, …]`, over ZONE cell indices. */
   z.array(z.number().int().nonnegative().max(MAX_ZONE_INDEX)).max(MAX_ZONE_CELLS * 2),
-  /** stage — `FieldStage`, so two bits of range. */
-  z.number().int().nonnegative().max(FIELD_STAGE_MAX),
-  /** stageTicks — a countdown, bounded like every other timer on the wire. */
-  z.number().int().nonnegative().max(MAX_TIMER_TICKS),
+  /**
+   * `ripeAt` — one world tick per parcel, or 0 for bare earth.
+   *
+   * Non-negative and unbounded above because it is a tick, exactly as `fedTick` and `plantedTick` are: the
+   * match clock has no ceiling and a timer bound would silently cap a long game. What IS bounded is the
+   * array's length, which is what drives an allocation — and `fromSnapshot` then runs it through
+   * `fitParcels`, so the length is data to reconcile against the cell count rather than a length to trust.
+   */
+  z.array(z.number().int().nonnegative()).max(MAX_PARCELS_PER_ZONE),
 ]);
 
 export const SnapshotSchema = z.object({
@@ -216,6 +219,8 @@ export const SnapshotSchema = z.object({
    */
   size: z.number().int().nonnegative().max(MAX_SIZE),
   tick: z.number().int().nonnegative(),
+  /** The world clock. A tick, so unbounded above for the reason every other tick field is. */
+  grownTicks: z.number().int().nonnegative(),
   seed: z.number().int().nonnegative(),
   phase: z.union([z.literal(0), z.literal(1)]),
   pause: z.tuple([z.number().int(), z.number().int().nonnegative()]).nullable(),

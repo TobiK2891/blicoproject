@@ -12,7 +12,7 @@ import { CELL_SIZE, createHeightfield } from "../terrain/field";
 import { buildSimContext, type SimContext, type SimTerrain } from "./context";
 import { CARRIED_FOOD, DEFAULT_GAME_CONFIG, TICK_RATE, TREE_GROW_TICKS } from "./config";
 import { runtimeFor } from "./runtime";
-import { fromSnapshot, toSnapshot } from "./snapshot";
+import { fromSnapshot, SNAPSHOT_KEYS, toSnapshot } from "./snapshot";
 import { checksumState } from "./checksum";
 import { SIM_VERSION } from "../version";
 import { createInitialState } from "./step/init";
@@ -973,7 +973,176 @@ describe("relocating a family", () => {
   });
 });
 
+describe("a family's chosen store", () => {
+  /**
+   * A wood with TWO log stores: one beside the camp and one much further away.
+   *
+   * The far one is what makes the assertions mean something. A preference that was applied without
+   * re-measuring the walk would deliver there for free — `travelTicks` is fixed at assignment and spent
+   * every cycle — so "it went to the far store" and "the far store cost more" are two different claims and
+   * both have to be made.
+   */
+  function withTwoStores() {
+    const { runtime, state, zoneId } = withWoodyard();
+    let current = run(state, runtime, [
+      {
+        type: "placeBuilding",
+        owner: 0,
+        settlementId: 1,
+        kind: BuildingKind.LogStorage,
+        x: camp(state).x - 160,
+        z: camp(state).z,
+        rot: 0,
+      },
+    ]);
+    current = until(
+      current,
+      runtime,
+      (s) =>
+        s.buildings.filter((b) => b.kind === BuildingKind.LogStorage && b.built === 1).length === 2,
+    );
+    const stores = current.buildings.filter((b) => b.kind === BuildingKind.LogStorage);
+    expect(stores).toHaveLength(2);
+    // Which one is "near" is asked of the SIMULATION rather than recomputed here: assign with no preference
+    // and read where it aimed. Re-deriving the distance in the test would be a second implementation of
+    // `storeForJob`, and the two disagreeing is how a test ends up asserting its own arithmetic.
+    const probe = run(current, runtime, [assign(first(current).id, JobKind.Lumberjack, zoneId)]);
+    const near = stores.find((b) => b.id === first(probe).targetId)!;
+    const far = stores.find((b) => b.id !== near.id)!;
+    return { runtime, state: current, zoneId, near, far };
+  }
+
+  it("delivers to the store the player picked, not the nearest", () => {
+    const { runtime, state, zoneId, near, far } = withTwoStores();
+    const assigned = run(state, runtime, [
+      assign(first(state).id, JobKind.Lumberjack, zoneId, far.id),
+    ]);
+    expect(first(assigned).sourceId).toBe(far.id);
+    const delivered = until(
+      assigned,
+      runtime,
+      (s) => (s.buildings.find((b) => b.id === far.id)?.stock[Good.Wood] ?? 0) > 0,
+    );
+    expect(delivered.buildings.find((b) => b.id === near.id)!.stock[Good.Wood]).toBe(0);
+  });
+
+  it("costs what the longer walk costs", () => {
+    // The assertion that fails if the preference is honoured anywhere AFTER the leg is measured. Without it
+    // a distant warehouse would be a dominant choice with no downside, and the figure would visibly sprint
+    // the extra distance because `figures.ts` divides the route by this same number.
+    const { runtime, state, zoneId, near, far } = withTwoStores();
+    const toNear = run(state, runtime, [
+      assign(first(state).id, JobKind.Lumberjack, zoneId, near.id),
+    ]);
+    const toFar = run(state, runtime, [
+      assign(first(state).id, JobKind.Lumberjack, zoneId, far.id),
+    ]);
+    expect(first(toFar).travelTicks).toBeGreaterThan(first(toNear).travelTicks);
+  });
+
+  it("falls back to the nearest with room when the chosen one fills up, without stalling", () => {
+    // A preference, not a rule. Stalling a lumberjack because a shed the player picked ten minutes ago
+    // filled would punish the feature, and `Stall.StoreFull` keeps its one meaning: nowhere at all.
+    const { runtime, state, zoneId, near, far } = withTwoStores();
+    let current: GameState = {
+      ...state,
+      buildings: state.buildings.map((b) =>
+        b.id === far.id ? { ...b, stock: b.stock.map(() => CAPACITY[b.kind]) } : b,
+      ),
+    };
+    current = run(current, runtime, [
+      assign(first(current).id, JobKind.Lumberjack, zoneId, far.id),
+    ]);
+    const delivered = until(
+      current,
+      runtime,
+      (s) => (s.buildings.find((b) => b.id === near.id)?.stock[Good.Wood] ?? 0) > 0,
+    );
+    expect(first(delivered).stall).toBe(Stall.None);
+  });
+
+  it("goes inert when the chosen store is demolished, with no cleanup pass", () => {
+    // A dangling id both peers hold identically cannot desync, so nothing has to reach into every family
+    // when a building comes down — which is one fewer place the rule lives.
+    const { runtime, state, zoneId, near, far } = withTwoStores();
+    let current = run(state, runtime, [
+      assign(first(state).id, JobKind.Lumberjack, zoneId, far.id),
+    ]);
+    current = run(current, runtime, [{ type: "demolishBuilding", owner: 0, buildingId: far.id }]);
+    expect(first(current).sourceId).toBe(far.id);
+    const delivered = until(
+      current,
+      runtime,
+      (s) => (s.buildings.find((b) => b.id === near.id)?.stock[Good.Wood] ?? 0) > 0,
+    );
+    expect(first(delivered).stall).toBe(Stall.None);
+  });
+
+  it("refuses a store that could never take the good", () => {
+    const { runtime, state, zoneId } = withTwoStores();
+    // A collector hut takes food from a Forager and nothing else — so this is the acceptance TABLE refusing
+    // it, checked at command time so a bad preference cannot be stored at all. (The Camp would NOT do here:
+    // it accepts every good from every job, because wood has to be spendable from anywhere.)
+    let current = run(state, runtime, [
+      {
+        type: "placeBuilding",
+        owner: 0,
+        settlementId: 1,
+        kind: BuildingKind.CollectorHut,
+        x: camp(state).x + 24,
+        z: camp(state).z + 16,
+        rot: 0,
+      },
+    ]);
+    current = until(current, runtime, (s) =>
+      s.buildings.some((b) => b.kind === BuildingKind.CollectorHut && b.built === 1),
+    );
+    const wrong = current.buildings.find((b) => b.kind === BuildingKind.CollectorHut)!;
+    expect(
+      reasonOf(current, runtime, [assign(first(current).id, JobKind.Lumberjack, zoneId, wrong.id)])
+        .reason,
+    ).toBe("wrong-store");
+    // And a job that produces nothing has nowhere to send it.
+    const nursery = run(state, runtime, [
+      paint(ZoneKind.Reforestation, [
+        { i: coreCell(state).i + 20, j: coreCell(state).j - 4, w: 4, h: 4 },
+      ]),
+    ]);
+    const nurseryId = nursery.zones.find((z) => z.kind === ZoneKind.Reforestation)!.id;
+    expect(
+      reasonOf(nursery, runtime, [
+        assign(first(nursery).id, JobKind.Forester, nurseryId, logStore(nursery).id),
+      ]).reason,
+    ).toBe("wrong-store");
+  });
+
+  it("means the nearest store when nothing was picked", () => {
+    // Asserted as "not the far one" rather than "the near one", because with no preference the store is
+    // re-chosen every cycle from the WORK CELL, while the assignment-time anchor is measured from the zone's
+    // first cell. Those are two different points and naming either as "the nearest" would be asserting the
+    // fixture's arithmetic instead of the rule.
+    const { runtime, state, zoneId, far } = withTwoStores();
+    const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    expect(first(assigned).sourceId).toBe(0);
+    const delivered = until(assigned, runtime, (s) =>
+      s.buildings.some((b) => b.stock[Good.Wood]! > 0),
+    );
+    expect(delivered.buildings.find((b) => b.id === far.id)!.stock[Good.Wood]).toBe(0);
+  });
+});
+
 describe("jobs survive the wire", () => {
+  it("covers every field of a family and of a zone", () => {
+    // `determinism.test.ts` has this for `state`, `player` and `unit` and has never had it for the two
+    // records this file is about. It is the assertion that fails when a field is added to `Family` or `Zone`
+    // and left out of the snapshot — and it failed on a pre-existing mis-sort the moment it was written,
+    // which is the argument for writing it.
+    const { runtime, state, zoneId } = withWoodyard();
+    const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);
+    expect(Object.keys(first(assigned)).sort()).toEqual([...SNAPSHOT_KEYS.family]);
+    expect(Object.keys(assigned.zones[0]!).sort()).toEqual([...SNAPSHOT_KEYS.zone]);
+  });
+
   it("round-trips a family mid-cycle and hashes the same", () => {
     const { runtime, state, zoneId } = withWoodyard();
     const assigned = run(state, runtime, [assign(first(state).id, JobKind.Lumberjack, zoneId)]);

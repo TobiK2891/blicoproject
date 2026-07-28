@@ -415,10 +415,9 @@ export const en = {
       cells: { one: "{count} cell", other: "{count} cells" },
       treesLeft: { one: "{count} tree standing", other: "{count} trees standing" },
       planted: "{count} planted",
-      // Indexed by `FieldStage`, so the panel reads the number straight off the zone.
-      stage0: "Bare — needs sowing",
-      stage1: "Sown and growing",
-      stage2: "Ripe — ready to reap",
+      // A field is worked in 50-cell parcels, each on its own clock, so it reports all three at once
+      // rather than one word for the whole thing.
+      crop: "{bare} bare · {growing} growing · {ripe} ripe",
       workers: "{count} working",
       workersOf: "{workers} of {cap} working, settlement-wide",
       empty: "No zones yet — paint one to give a family somewhere to work",

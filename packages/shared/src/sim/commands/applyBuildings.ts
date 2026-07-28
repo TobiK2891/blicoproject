@@ -109,7 +109,7 @@ export function applyFoundSettlement(
       stall: Stall.None,
       // Fed on arrival, so the ten-minute clock starts at the founding rather than at tick zero — a party
       // that walked for five minutes must not arrive already hungry.
-      fedTick: state.tick,
+      fedTick: state.grownTicks,
     });
   }
   state.families = [...state.families, ...families];

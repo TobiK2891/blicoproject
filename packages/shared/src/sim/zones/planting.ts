@@ -143,7 +143,7 @@ export function plantedOn(planted: ReadonlySet<number>, cells: readonly number[]
  * can be SEEN is the fog's business.
  */
 export function plantedByChunk(
-  state: { planted: readonly number[]; plantedTick: readonly number[]; tick: number },
+  state: { planted: readonly number[]; plantedTick: readonly number[]; grownTicks: number },
   ctx: SimContext,
 ): Map<number, PlantedTree[]> {
   const byChunk = new Map<number, PlantedTree[]>();
@@ -153,7 +153,7 @@ export function plantedByChunk(
     // The ONE place growth is applied. `plantedTreeAt` returns the tree at full size, because every other
     // caller wants its position and none of them wants its age — and a growth factor threaded through all
     // of them would be a parameter that mattered in one place and had to be passed in six.
-    const grown = growthFraction(state.tick - (state.plantedTick[k] ?? 0));
+    const grown = growthFraction(state.grownTicks - (state.plantedTick[k] ?? 0));
     const sized: PlantedTree = { ...tree, scale: tree.scale * grown };
     const list = byChunk.get(tree.chunkKey);
     if (list) list.push(sized);
@@ -269,18 +269,21 @@ export function growthFraction(age: number): number {
  * sapling is a tree in the ground from the moment it is planted, so it makes ground foragable and blocks
  * a field immediately.
  *
- * Not memoised, unlike `plantedSetFor`: the answer changes with the TICK rather than with the array, so
+ * `now` is `GameState.grownTicks`, not `tick`. On the relay tick a plantation would go on maturing through
+ * a pause, which is the defect this clock was introduced to fix.
+ *
+ * Not memoised, unlike `plantedSetFor`: the answer changes with the CLOCK rather than with the array, so
  * an identity cache would be wrong and a tick-keyed one would be rebuilt every tick anyway. It is asked
  * twice per felling cycle — about once every forty-five seconds per lumberjack — over a list bounded by
  * a nursery's cells.
  */
 export function grownPlanted(
   state: { planted: readonly number[]; plantedTick: readonly number[] },
-  tick: number,
+  now: number,
 ): Set<number> {
   const out = new Set<number>();
   for (let k = 0; k < state.planted.length; k++) {
-    if (tick - (state.plantedTick[k] ?? 0) >= TREE_GROW_TICKS) out.add(state.planted[k]!);
+    if (now - (state.plantedTick[k] ?? 0) >= TREE_GROW_TICKS) out.add(state.planted[k]!);
   }
   return out;
 }

@@ -31,9 +31,16 @@ export function ZonePanel(props: { model: HudModel; actions: HudActions }) {
    */
   const rowDetail = (row: ZoneRowView): string => {
     if (row.treesLeft !== null) return t("match.zone.treesLeft", { count: row.treesLeft });
-    // A field says what is growing, which is the one thing a player acts on: an unsown field wants a
-    // farmer, a sown one wants waiting, a ripe one is about to pay.
-    if (row.stage !== null) return t(`match.zone.stage${row.stage}`);
+    // A field says what is growing, which is the one thing a player acts on: bare strips want a farmer,
+    // growing ones want waiting, ripe ones are about to pay. Three numbers rather than one word, because a
+    // field is worked in parcels and can be all three at once.
+    if (row.crop) {
+      return t("match.zone.crop", {
+        bare: row.crop.bare,
+        growing: row.crop.growing,
+        ripe: row.crop.ripe,
+      });
+    }
     if (row.count > 0) return t("match.zone.planted", { count: row.count });
     return t("match.zone.cells", { count: row.cells });
   };

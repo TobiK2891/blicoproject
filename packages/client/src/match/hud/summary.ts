@@ -11,6 +11,7 @@ import {
   isCore,
   upgradeProblem,
   fellsTrees,
+  cropTally,
   growsCrop,
   plantsTrees,
   plantedOn,
@@ -221,9 +222,11 @@ export function zoneRows(
       // `Infinity` does not survive `JSON.stringify` — which the sync uses as its change fingerprint — so
       // an uncapped zone reports -1 and the panel reads that as "no limit".
       workerCap: cap === Infinity ? -1 : cap,
-      // The crop, for a field only. `null` rather than the raw stage for every other kind, so the panel
-      // shows a growing state where there is one and says nothing where there is not.
-      stage: growsCrop(zone.kind) ? zone.stage : null,
+      // The crop, for a field only, and as a TALLY over its parcels rather than one stage. A field runs
+      // several strips on their own clocks, so "sown" was never going to be a property of the whole thing
+      // again — and the tally is what a player acts on: bare strips want a farmer, ripe ones are about to
+      // pay. `null` for every other kind, so the panel says nothing where there is nothing to say.
+      crop: growsCrop(zone.kind) ? cropTally(zone, state.grownTicks) : null,
     });
   }
   return rows;

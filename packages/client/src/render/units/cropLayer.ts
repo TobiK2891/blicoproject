@@ -11,15 +11,28 @@ import { cropUrl } from "./catalogue";
 import type { WorldMaterialRole } from "../TerrainView";
 
 /**
- * The crop standing in a field, in the two stages a field has.
+ * The crop standing in a field, in the two stages a parcel has.
  *
  * ## Two variants, and the stage picks one
  *
- * `Wheat.low` is young shoots ~0.4 m tall; `Wheat.high` is headed grain at ~1.2 m. A field shows the
+ * `Wheat.low` is young shoots ~0.4 m tall; `Wheat.high` is headed grain at ~1.2 m. A parcel shows the
  * first while it is `Sown`, the second while it is `Ripe`, and nothing at all while it is `Unsown` — so
  * the farmer's two visits are the two moments the ground changes, and the minute of ripening in between
  * is the colour and the height changing. There is no third state and no interpolation: the simulation's
  * field has exactly these three, and inventing a growth curve here would draw a state no rule has.
+ *
+ * ## One bucket per (zone, stage), and that is a correctness matter now
+ *
+ * This used to keep one batch per stage for the whole match and rebuild ALL of it whenever anything moved.
+ * That was affordable while a stage belonged to a whole field: a field changes three times per ~160 s
+ * cycle. It stopped being affordable the moment a field held several parcels running on their own clocks —
+ * a large field would change several times a minute, and every change re-tiled every field in the match at
+ * four ground samples per tile.
+ *
+ * So a bucket is keyed by `(zoneId, stage)` and carries a fingerprint of its cells. A parcel ripening
+ * rebuilds the two buckets of ITS field and nothing else. Per (zone, stage) rather than per parcel
+ * deliberately: per parcel would bound the rebuild even tighter and cost one draw call per strip, and a
+ * field may hold eighty-one of them.
  *
  * ## Colour comes from here, not from the asset
  *
@@ -37,8 +50,14 @@ import type { WorldMaterialRole } from "../TerrainView";
  * daylight under it reads as a bug, where one planted slightly deep reads as a crop.
  */
 
-/** A field to draw: its cells, and what is growing in them. */
+/**
+ * One PARCEL to draw: whose field it belongs to, its cells, and what is growing in them.
+ *
+ * The zone id is what lets the layer bucket, and it is carried rather than derived because the caller
+ * already knows it and the cells alone could not say which field they came from.
+ */
 export interface CropField {
+  zoneId: number;
   cells: readonly number[];
   stage: FieldStageId;
 }
@@ -50,11 +69,18 @@ const TILE_M = 4;
 const SOWN_COLOUR = 0x6f9a48;
 const RIPE_COLOUR = 0xd9b45a;
 
+/** The tiles of one (zone, stage), and the cell set they were built from. */
+interface Bucket {
+  meshes: InstancedMesh[];
+  /** Cheap mix of the cells, so an unchanged bucket is recognised without comparing lists. */
+  fingerprint: number;
+}
+
 export class CropLayer {
   readonly group = new Group();
   private readonly protos = new Map<FieldStageId, ModelProto>();
   private readonly materials = new Map<FieldStageId, Material>();
-  private meshes: InstancedMesh[] = [];
+  private readonly buckets = new Map<string, Bucket>();
   private readonly span: number;
   private readonly cellSize: number;
   private readonly patch: ((material: Material, role: WorldMaterialRole) => void) | undefined;
@@ -93,21 +119,47 @@ export class CropLayer {
     if (this.ground) this.set(this.fields, this.ground);
   }
 
-  /** Replace every field. Call when a stage or a cell set changes, never per frame. */
+  /**
+   * Bring the crop in line with `fields`, one parcel per entry.
+   *
+   * Rebuilds only the buckets whose cells actually moved, and drops the ones nothing sent this time. The
+   * caller may hand the same list back every tick: an unchanged field costs `fields.length` integer mixes.
+   */
   set(fields: readonly CropField[], ground: GroundSampler): void {
     this.fields = fields;
     this.ground = ground;
-    this.clear();
     const seat = sunken(ground);
 
-    for (const [stage, proto] of this.protos) {
-      const placements: Placement[] = [];
-      for (const field of fields) {
-        if (field.stage !== stage) continue;
-        for (const cell of field.cells) this.tilesFor(cell, placements);
+    // Group the parcels into buckets first, because a bucket's fingerprint is over the cells of every
+    // parcel of that field at that stage — and two parcels of one field ripening a minute apart have to
+    // land in the same batch or the field is two draw calls per stage.
+    const wanted = new Map<string, { stage: FieldStageId; cells: number[] }>();
+    for (const field of fields) {
+      if (field.cells.length === 0) continue;
+      const key = `${field.zoneId}:${field.stage}`;
+      const entry = wanted.get(key);
+      if (entry) entry.cells.push(...field.cells);
+      else wanted.set(key, { stage: field.stage, cells: [...field.cells] });
+    }
+
+    for (const [key, bucket] of this.buckets) {
+      if (!wanted.has(key)) {
+        this.dropBucket(bucket);
+        this.buckets.delete(key);
       }
-      if (placements.length === 0) continue;
-      const material = this.materialFor(stage);
+    }
+
+    for (const [key, entry] of wanted) {
+      const proto = this.protos.get(entry.stage);
+      if (!proto) continue;
+      const fingerprint = mixCells(entry.cells);
+      const existing = this.buckets.get(key);
+      if (existing && existing.fingerprint === fingerprint) continue;
+      if (existing) this.dropBucket(existing);
+
+      const placements: Placement[] = [];
+      for (const cell of entry.cells) this.tilesFor(cell, placements);
+      const material = this.materialFor(entry.stage);
       const meshes = buildInstances(placements, proto, seat, {
         // The authored size. Dividing the proto's own height by itself is scale 1, which is what a 4 m
         // tile has to be drawn at for four of them to fill an 8 m cell — this is a footprint decision
@@ -120,8 +172,8 @@ export class CropLayer {
       for (const mesh of meshes) {
         mesh.material = material;
         this.group.add(mesh);
-        this.meshes.push(mesh);
       }
+      this.buckets.set(key, { meshes, fingerprint });
     }
   }
 
@@ -164,15 +216,19 @@ export class CropLayer {
     return material;
   }
 
-  private clear(): void {
-    for (const mesh of this.meshes) {
+  private dropBucket(bucket: Bucket): void {
+    for (const mesh of bucket.meshes) {
       this.group.remove(mesh);
       // `mesh.dispose()`, NOT `mesh.geometry.dispose()`. The geometry belongs to the proto and is shared by
       // every instanced mesh ever built from it, so disposing it would leave the next field with no crop at
       // all — and only from the second stage change onward, which is a long way from where it looks wrong.
       mesh.dispose();
     }
-    this.meshes = [];
+  }
+
+  private clear(): void {
+    for (const bucket of this.buckets.values()) this.dropBucket(bucket);
+    this.buckets.clear();
   }
 
   /** Instances only. The materials and protos are shared and outlive any one field. */
@@ -182,6 +238,19 @@ export class CropLayer {
     this.materials.clear();
     this.protos.clear();
   }
+}
+
+/**
+ * A stable integer mix of a cell list.
+ *
+ * Order-dependent on purpose — the caller assembles the cells in a fixed order, so a mix that ignored order
+ * would cost more and say less. Not a cryptographic hash: a collision means one bucket keeps stale geometry
+ * for a tick or two, and the cell lists this distinguishes differ by whole strips of fifty.
+ */
+function mixCells(cells: readonly number[]): number {
+  let h = cells.length | 0;
+  for (const cell of cells) h = (Math.imul(h, 31) + cell) | 0;
+  return h;
 }
 
 /**

@@ -250,7 +250,7 @@ export function applyBuyFamily(
       stall: Stall.None,
       // Fed on arrival. A family that turned up already hungry would be a purchase that immediately
       // reports a problem, which reads as the purchase having failed.
-      fedTick: state.tick,
+      fedTick: state.grownTicks,
     },
   ];
   void plan;

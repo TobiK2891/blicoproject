@@ -31,6 +31,9 @@ import {
   felledTrees,
   fellsTrees,
   growsCrop,
+  parcelCells,
+  parcelCount,
+  stageOf,
   FieldStage,
   JobKind,
   ZoneKind,
@@ -42,7 +45,6 @@ import {
   plantedTreeAt,
   plantsTrees,
   treesOnCells,
-  type FieldStageId,
   type GameState,
   type Settlement,
 } from "@blico/shared";
@@ -225,26 +227,38 @@ export class EconomySync {
   }
 
   /**
-   * The crop standing in every field, for every player.
+   * The crop standing in every PARCEL of every field, for every player.
    *
    * Every player's, like the trees and for the same reason: a sown field is the world having changed, and
    * a crop that appeared only for its owner would be two windows disagreeing about the ground. The fog
    * decides whether it can be SEEN — the material is patched, so an unexplored field draws nothing.
    *
-   * Fingerprinted on the stage AND the cell count, because both change what is drawn and neither changes
-   * often: a field is sown, ripens once a minute, and is reaped. A per-tick rebuild of a few hundred
-   * instanced tiles is exactly the kind of waste the fingerprints in this file exist to stop.
+   * One entry per parcel rather than per field, because that is the unit the simulation grows: a 150-cell
+   * field is three strips on three clocks, and a stage per field could only show the whole thing as one.
+   *
+   * ## Why this pushes on a plain fingerprint and needs no clock
+   *
+   * A parcel's stage is derived from `grownTicks`, so unlike the trees — whose SIZE changes continuously
+   * and needs a re-push on a timer — the answer here only ever changes at a discrete moment. Recomputing
+   * the fingerprint every tick and finding it unmoved costs a handful of integer comparisons, and when a
+   * parcel does ripen the fingerprint moves on that exact tick. `CropLayer` then rebuilds only the two
+   * buckets of the field that changed.
    */
   private pushCrops(): void {
     const { driver, view } = this.deps;
+    const now = driver.state.grownTicks;
     let key = "";
     const fields: CropField[] = [];
     for (const zone of driver.state.zones) {
       if (!growsCrop(zone.kind)) continue;
-      // `Unsown` ground carries no crop, so it is left out of the list entirely rather than drawn empty.
-      if (zone.stage === FieldStage.Unsown) continue;
-      fields.push({ cells: zone.cells, stage: zone.stage as FieldStageId });
-      key += `${zone.id}:${zone.stage}:${zone.cells.length},`;
+      for (let parcel = 0; parcel < parcelCount(zone.cells.length); parcel++) {
+        const stage = stageOf(zone, parcel, now);
+        // Bare earth carries no crop, so it is left out of the list entirely rather than drawn empty.
+        if (stage === FieldStage.Unsown) continue;
+        const cells = parcelCells(zone.cells, parcel);
+        fields.push({ zoneId: zone.id, cells, stage });
+        key += `${zone.id}:${parcel}:${stage}:${cells.length},`;
+      }
     }
     if (key === this.lastCrops) return;
     this.lastCrops = key;
@@ -299,7 +313,7 @@ export class EconomySync {
     }
     if (state.planted !== this.lastPlanted) {
       this.lastPlanted = state.planted;
-      this.lastGrowthStep = Math.floor(state.tick / GROWTH_STEP_TICKS);
+      this.lastGrowthStep = Math.floor(state.grownTicks / GROWTH_STEP_TICKS);
       view.setPlantedTrees(plantedByChunk(state, driver.runtime.ctx));
       return;
     }
@@ -310,14 +324,16 @@ export class EconomySync {
     // is a rebuild of the planted instance arrays rather than of the vegetation.
     //
     // Gated on something actually GROWING, because the common case is a mature plantation where every push
-    // would produce the identical arrays — and gated on the tick rather than on wall time so a paused match
-    // stops growing on screen exactly as it has stopped growing in the simulation.
-    const step = Math.floor(state.tick / GROWTH_STEP_TICKS);
+    // would produce the identical arrays — and on `grownTicks` rather than `tick`, which is what makes a
+    // paused match stop growing on screen exactly as it has stopped growing in the simulation. On the relay
+    // tick this comment used to be wrong in both halves: the clock kept stepping AND the trees kept
+    // maturing, because `grownPlanted` measured against the same number.
+    const step = Math.floor(state.grownTicks / GROWTH_STEP_TICKS);
     if (step === this.lastGrowthStep) return;
     this.lastGrowthStep = step;
     let growing = false;
     for (const tick of state.plantedTick) {
-      if (state.tick - tick < TREE_GROW_TICKS) {
+      if (state.grownTicks - tick < TREE_GROW_TICKS) {
         growing = true;
         break;
       }

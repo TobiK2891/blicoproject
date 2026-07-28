@@ -39,7 +39,7 @@ export function hungryCount(state: GameState, settlementId: number): number {
   let count = 0;
   for (const family of state.families) {
     if (family.settlementId !== settlementId) continue;
-    if (isHungry(family, state.tick)) count++;
+    if (isHungry(family, state.grownTicks)) count++;
   }
   return count;
 }
@@ -52,7 +52,7 @@ export function consumeFood(state: GameState): void {
 
   for (let index = 0; index < state.families.length; index++) {
     const family = (families ?? state.families)[index]!;
-    if (!isHungry(family, state.tick)) continue;
+    if (!isHungry(family, state.grownTicks)) continue;
 
     const source = nearestFood(buildings ?? state.buildings, family.settlementId);
     // Nothing to eat. The family stays hungry and is asked again next tick, so the moment a transporter
@@ -68,7 +68,7 @@ export function consumeFood(state: GameState): void {
     families ??= state.families.slice();
     // Anchored on NOW rather than advanced by one interval. A family that went hungry for five minutes
     // does not owe five minutes of meals; it eats when food appears and waits the full interval again.
-    families[index] = { ...family, fedTick: state.tick };
+    families[index] = { ...family, fedTick: state.grownTicks };
   }
 
   if (families) state.families = families;

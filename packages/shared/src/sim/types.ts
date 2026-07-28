@@ -31,7 +31,7 @@ import type { BuildPad } from "../terrain/pads";
 import type { ExploredMask } from "../terrain/visibility";
 import type { BuildingKindId } from "./econ/buildings";
 import type { GoodId, JobId } from "./econ/goods";
-import type { FieldStageId, ZoneKindId } from "./zones/types";
+import type { ZoneKindId } from "./zones/types";
 import type { CARRYING_NONE, StallId, WorkPhaseId } from "./jobs/types";
 
 /** A waypoint in world metres. */
@@ -145,6 +145,21 @@ export type PhaseId = (typeof Phase)[keyof typeof Phase];
 
 export interface GameState {
   tick: number;
+  /**
+   * Ticks the WORLD has lived: incremented once per tick that was not paused.
+   *
+   * `tick` cannot serve, and the reason is structural. `step` increments it before the pause guard, because
+   * tick numbers have to stay aligned across peers even while nothing is moving — that is what lets a
+   * `resumeMatch` command reach everybody. So anything that measures "how long since" against `tick` keeps
+   * running through a pause, and three things did: a sapling matured, a family got hungry, and (had this
+   * been a countdown) a field would have ripened.
+   *
+   * Every elapsed-time comparison in the simulation therefore reads THIS — `Zone.ripeAt`, `plantedTick`,
+   * `fedTick`. The one exception is `PlayerState.lastPauseTick`, which measures real elapsed time on
+   * purpose: on a clock that stops while paused, a player could pause, wait out the cooldown, and pause
+   * again for free.
+   */
+  grownTicks: number;
   /** The only RNG root. No stream state is ever stored. */
   seed: number;
   phase: PhaseId;
@@ -327,11 +342,21 @@ export interface Family {
    */
   targetId: number;
   /**
-   * The building a Transporter empties. Zero for every other job.
+   * The building this job is ABOUT, fixed at assignment. Zero when the player made no choice.
    *
-   * Fixed at assignment, unlike `targetId`. A transporter is the one job whose ORIGIN is a player's
-   * choice — every other job's origin is its zone — so it needs somewhere to keep that choice across a
-   * cycle in which the destination is chosen fresh each time.
+   * Three meanings, one per job family, and they do not overlap because a family has exactly one job:
+   *
+   * - **Transporter** — the shed it empties. Its origin is a player's choice where every other job's
+   *   origin is its zone, which is the reason this field exists at all.
+   * - **Baker** — the bakery it works in.
+   * - **A producing zone job** — the store its output should go to, or 0 for "the nearest that will take
+   *   it", which is what every family starts with. A preference rather than a rule: if the chosen store
+   *   fills up or is demolished, `storeForJob` falls through to the nearest with room rather than stalling
+   *   a worker over a decision made ten minutes ago (ADR 0035).
+   *
+   * Distinct from `targetId`, which is rewritten every cycle. Sharing one field for both was a real defect
+   * once: the moment a transporter's destination was written into it, the next cycle read it as the shed to
+   * empty.
    */
   sourceId: number;
   /**
@@ -340,7 +365,13 @@ export interface Family {
    * The sentinel is -1 rather than 0, because `Good.Wood` IS 0 — see `CARRYING_NONE`.
    */
   carrying: GoodId | typeof CARRYING_NONE;
-  /** Navigation cell this family works, chosen once at assignment. */
+  /**
+   * ZONE cell this family works, chosen once at assignment — 8 m, not the 16 m navigation cell.
+   *
+   * Spelled out because reading it on the nav grid puts the worker at a quarter of its true distance from
+   * its store: a wrong number rather than a crash, so nothing reports it. `step/jobs/where.ts` exists for
+   * that trap alone (invariant 15).
+   */
   workCell: number;
   /**
    * Ticks one leg of the cycle takes.
@@ -375,26 +406,21 @@ export interface Family {
  *
  * ## Cells, not a shape
  *
- * A zone is a set of 16 m navigation cell indices, ascending and unique. Painting is free-form, so a
- * wood can follow the shape of the wood. The snapshot run-length encodes the set exactly as
- * `explored` does, and for the same reason — a brushed area is long runs of consecutive cells.
+ * A zone is a set of 8 m ZONE cell indices — half a navigation cell, see `zones/grid.ts` — ascending and
+ * unique. Painting is free-form, so a wood can follow the shape of the wood. The snapshot run-length
+ * encodes the set exactly as `explored` does, and for the same reason: a brushed area is long runs of
+ * consecutive cells.
  *
- * A cell belongs to at most one zone. That is enforced by the command layer against a derived
- * owner map (`zones/overlap.ts`) rather than stored, and it is what keeps every "which zone is this"
- * question single-valued.
+ * A cell belongs to at most one LAND USE, and may additionally carry the planting layer — a nursery over a
+ * wood is the arrangement that exists for (`mayShare`, ADR 0030). Both layers are enforced by the command
+ * layer against a derived owner map (`zones/overlap.ts`) rather than stored.
  *
- * ## `count` is a counter, and that has a visible consequence
+ * ## Which trees it has taken is not its business
  *
- * For a Deforestation zone it is how many trees have been felled; for Reforestation, how many planted.
- * The trees actually gone are the FIRST `count` of the zone's own trees in canonical order (ADR 0028)
- * — one integer instead of a list, which is what keeps invariant 5 intact for something as numerous as
- * a forest.
- *
- * The consequence worth stating: EXTENDING a partly-felled zone can change which trees are the first
- * `count`, because new cells may hold trees earlier in canonical order. A few trees can therefore
- * reappear and a few others vanish when a player enlarges a wood they are already cutting. That is the
- * honest price of not storing per-tree state, and it is bounded — it can only happen on a paint, never
- * during work.
+ * It used to be: a `count` per zone, with the trees gone being the first `count` in canonical order. That
+ * made the ORDER load-bearing, so building a nearer store would have moved existing stumps and extending a
+ * wood could resurrect a felled tree. Both are gone — `state.felled` and `state.planted` name the trees
+ * themselves (ADR 0028) — and so is `count`.
  */
 export interface Zone {
   /** Dense and ascending, never reused. Starts at 1, so 0 means "no zone" in the derived map. */
@@ -402,18 +428,24 @@ export interface Zone {
   owner: number;
   settlementId: number;
   kind: ZoneKindId;
-  /** Navigation cell indices, ascending and unique. */
+  /** Zone cell indices, ascending and unique. */
   cells: readonly number[];
   /**
-   * What is growing here — `FieldStage`. Agriculture only; zero for every other kind.
+   * When each PARCEL of a field comes ripe, on the world clock; `0` is bare earth.
    *
-   * Not derivable, and it is worth saying why given invariant 5: it is path-dependent. Whether a field is
-   * sown depends on how many times a farmer has been to it, which is a fact about the past rather than a
-   * function of the bake.
+   * Agriculture only — every other kind carries the shared frozen `NO_PARCELS`. Index-aligned with the
+   * DERIVED parcel list: entry `p` covers `cells[p * PARCEL_CELLS …]`, the last one running to the end.
+   * Only the array's CONTENT is state; its length is a function of `cells.length`, and `fitParcels` is what
+   * re-establishes that whenever the cell count moves.
+   *
+   * Not derivable, and worth saying why given invariant 5: whether a parcel is sown depends on how many
+   * times a farmer has been to it, which is a fact about the past rather than a function of the bake.
+   *
+   * A deadline rather than a countdown, for ADR 0033's reason: a countdown is a write per parcel per tick
+   * and it replaces `state.zones` every tick, which is the array `zoneMapFor` compares by identity to
+   * decide whether its owner map is stale. See `zones/parcels.ts` (ADR 0034).
    */
-  stage: FieldStageId;
-  /** Ticks left until a sown field is ripe. Counts down; meaningless in any other stage. */
-  stageTicks: number;
+  ripeAt: readonly number[];
 }
 
 /**

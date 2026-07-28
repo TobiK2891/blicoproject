@@ -66,6 +66,7 @@ export function createInitialState(
 
   return {
     tick: 0,
+    grownTicks: 0,
     seed: ctx.seed,
     phase: Phase.Play,
     pause: null,

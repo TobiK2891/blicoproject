@@ -393,10 +393,9 @@ export const de: Dictionary = {
       cells: { one: "{count} Feld", other: "{count} Felder" },
       treesLeft: { one: "{count} Baum steht noch", other: "{count} Bäume stehen noch" },
       planted: "{count} gepflanzt",
-      // Nach `FieldStage` indiziert, damit die Anzeige die Zahl direkt von der Zone liest.
-      stage0: "Brach — muss gesät werden",
-      stage1: "Gesät und wächst",
-      stage2: "Reif — kann geerntet werden",
+      // Ein Feld wird in Parzellen von 50 Zellen bewirtschaftet, jede mit eigener Uhr — deshalb nennt es
+      // alle drei Zustände zugleich statt eines Wortes für das ganze Feld.
+      crop: "{bare} brach · {growing} wächst · {ripe} reif",
       workers: "{count} bei der Arbeit",
       workersOf: "{workers} von {cap} bei der Arbeit, siedlungsweit",
       empty: "Noch keine Zonen — mal eine, damit eine Familie etwas zu tun hat",

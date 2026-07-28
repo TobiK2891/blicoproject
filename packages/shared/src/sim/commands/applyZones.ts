@@ -11,7 +11,8 @@
  */
 
 import { mergeCells, removeCells } from "../zones/overlap";
-import { FieldStage, type ZoneKindId } from "../zones/types";
+import { fitParcels, NO_PARCELS } from "../zones/parcels";
+import type { ZoneKindId } from "../zones/types";
 import type { GameState, Zone } from "../types";
 import type { Command, Plan } from "./types";
 
@@ -24,7 +25,15 @@ export function applyPaintZone(state: GameState, plan: Plan & { ok: true }): voi
   const index = plan.zoneIndex ?? -1;
   if (index >= 0) {
     const existing = zones[index]!;
-    zones[index] = { ...existing, cells: mergeCells(existing.cells, cells) };
+    const merged = mergeCells(existing.cells, cells);
+    // A wider field holds more parcels, and the new ones arrive bare. Entries are kept BY INDEX, so the
+    // strips a player is already watching keep their crop — which is the whole reason this is a re-fit
+    // rather than a rebuild. See `zones/parcels.ts`.
+    zones[index] = {
+      ...existing,
+      cells: merged,
+      ripeAt: fitParcels(existing.kind, merged.length, existing.ripeAt),
+    };
   } else {
     zones.push({
       id: state.nextZoneId,
@@ -33,10 +42,9 @@ export function applyPaintZone(state: GameState, plan: Plan & { ok: true }): voi
       kind: command.kind as ZoneKindId,
       // Already ascending and distinct — `cellsOf` sorted and deduplicated them.
       cells,
-      // Bare earth, even for the five kinds that never grow anything. One number that is always zero for
-      // them is cheaper than an optional record and a branch at every read.
-      stage: FieldStage.Unsown,
-      stageTicks: 0,
+      // Bare earth. `fitParcels` gives the five kinds that grow nothing the shared frozen empty array, so a
+      // match with no fields allocates nothing for crops at all.
+      ripeAt: fitParcels(command.kind as ZoneKindId, cells.length, NO_PARCELS),
     });
     state.nextZoneId += 1;
   }
@@ -58,10 +66,12 @@ export function applyEraseZone(state: GameState, plan: Plan & { ok: true }): voi
     // A zone erased down to nothing is gone rather than kept as an empty husk: a family assigned to
     // it must find no zone and stall with that reason, which an empty zone would not produce.
     if (kept.length === 0) continue;
-    // Nothing else about the zone changes. Which trees it has taken is not its business any more —
-    // `state.felled` holds them — so shrinking a zone can no longer put trees back, which is the wart
-    // the comment here used to describe.
-    zones.push({ ...zone, cells: kept });
+    // Which trees it has taken is not its business any more — `state.felled` holds them — so shrinking a
+    // zone can no longer put trees back, which is the wart the comment here used to describe.
+    //
+    // A narrower field holds fewer parcels, and it drops them off the TAIL. So erasing the far end of a
+    // field loses that strip's crop and leaves every nearer strip exactly as it was.
+    zones.push({ ...zone, cells: kept, ripeAt: fitParcels(zone.kind, kept.length, zone.ripeAt) });
   }
   state.zones = zones;
 }

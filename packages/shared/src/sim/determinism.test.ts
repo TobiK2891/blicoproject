@@ -40,6 +40,7 @@ import {
 } from "./config";
 import { BuildingKind, COST_WOOD } from "./econ/buildings";
 import { ZoneKind } from "./zones/types";
+import { parcelCount, parcelOfCell } from "./zones/parcels";
 import { zoneSizeOf } from "./zones/grid";
 import { Good, JobKind } from "./econ/goods";
 import { buildSimContext, contextFingerprint, type SimContext, type SimTerrain } from "./context";
@@ -297,10 +298,9 @@ function script(): Map<number, Command[]> {
     // A field WEST of the wood, where there is no tree within reach — which is the Agriculture rule, and
     // the same tree derivation the refused foraging stroke above exercises from the other side.
     //
-    // This is what puts the two-stage crop into the digest: sow, then `advanceFields` counting down for
-    // sixty seconds, then reap. `stageTicks` is decremented every tick, so it is the single most
-    // sensitive thing in the whole state — two peers whose fields ripened a tick apart diverge here and
-    // nowhere else.
+    // This is what puts the crop into the digest: sow, sixty seconds in the ground, then reap. What is
+    // hashed is one tick per PARCEL — the tick it comes ripe on — so two peers whose fields were sown a tick
+    // apart diverge here and nowhere else, and they diverge at the moment of sowing rather than gradually.
     // Close to the core — ~32 m — and that distance is load-bearing rather than incidental. A farmer's
     // full cycle is sow, sixty seconds of ripening, then reap, and at 96 m of walking each way the reap
     // landed past the end of the run: the digest covered a field that was sown and never harvested. Near
@@ -311,6 +311,22 @@ function script(): Map<number, Command[]> {
       settlementId: 1,
       kind: ZoneKind.Agriculture,
       rects: [{ i: 96, j: 104, w: 5, h: 5 }],
+    }),
+    // Extended southward so the field holds TWO parcels rather than one. Adjacent to the stroke above, so it
+    // extends zone 2 rather than starting a fifth zone — and that is the whole point: `ripeAt` has to be
+    // re-fitted from one entry to two by the paint, keeping the first parcel's crop where it was. A peer that
+    // rebuilt the array instead of re-fitting it would wipe a sown strip and diverge on the next tick.
+    //
+    // Only the first parcel is ever worked, and deliberately so: what belongs in the digest is the SHAPE and
+    // the rules, while "two farmers on one field yield twice" is a behaviour claim that `economy.test.ts`
+    // makes by counting grain. Contorting the run to house a second farmer would mean a seventh family the
+    // fixture has no housing for.
+    at(1928, {
+      type: "paintZone",
+      owner: 1,
+      settlementId: 1,
+      kind: ZoneKind.Agriculture,
+      rects: [{ i: 96, j: 109, w: 5, h: 16 }],
     }),
     at(1930, {
       type: "setJob",
@@ -360,6 +376,33 @@ function script(): Map<number, Command[]> {
     // A family raised out of food and wool, late enough that the shepherd has delivered twice. This is
     // the only thing in the script that adds a record to `families`, so it covers both the purchase and
     // the id allocation that follows it.
+    // A chosen store, refused. Building 2 is the Hut, which accepts nothing at all, so this is the
+    // acceptance table saying no — `wrong-store`, a validity change and therefore part of what this
+    // digest's `SIM_VERSION` covers.
+    //
+    // Tick 5 000, not 1 950: the Hut only finishes around tick 4 060, and before that the same command is
+    // refused `already-built` instead. A refusal for the wrong reason would still be a refusal, so the digest
+    // would be identical and the assertion below would be the only thing that noticed.
+    at(5000, {
+      type: "setJob",
+      owner: 1,
+      familyId: 5,
+      job: JobKind.Lumberjack,
+      zoneId: 1,
+      targetId: 2,
+    }),
+    // And accepted: the farmer's grain goes to the Camp because it was told to, rather than because the Camp
+    // happens to be nearest. Re-issuing the same job with a store named is exactly how the Storage button
+    // will submit it, and it leaves `Family.sourceId` set for the rest of the run — so an accepted preference
+    // is in the FINAL digest rather than only in a checkpoint.
+    at(5010, {
+      type: "setJob",
+      owner: 1,
+      familyId: 2,
+      job: JobKind.Farmer,
+      zoneId: 2,
+      targetId: 1,
+    }),
     at(5100, { type: "buyFamily", owner: 1, settlementId: 1 }),
     // And the same purchase again one tick later, which must be refused — the first one spent both of the
     // shepherd's two fleeces. A refused purchase digests differently from an accepted one, which is the
@@ -575,12 +618,38 @@ describe("the golden run", () => {
     // the GRAIN rather than through the stage, because a field sitting at `Unsown` is what both a
     // completed cycle and a farmer that never set out look like.
     const field = state.zones.find((z) => z.kind === ZoneKind.Agriculture)!;
-    expect(field.stage).toBeGreaterThanOrEqual(0);
+    // Two parcels, because the second stroke extended it past fifty cells — and the digest is over the
+    // ARRAY, so a peer that computed one parcel here would disagree about the whole zone.
+    expect(parcelCount(field.cells.length)).toBe(2);
+    expect(field.ripeAt).toHaveLength(2);
     const grain = state.buildings.reduce((sum, b) => sum + b.stock[Good.Grain]!, 0);
     const grainCarried = state.families.filter((f) => f.carrying === Good.Grain).length;
     expect(grain + grainCarried, "the farmer reaped at least once").toBeGreaterThan(0);
     const farmer = state.families.find((f) => f.job === JobKind.Farmer)!;
     expect(farmer).toBeDefined();
+    // Only the first parcel was ever worked, so the second is still bare. Named rather than left implicit:
+    // it is what makes the two entries carry different values, and a digest over two identical zeroes would
+    // not distinguish a working re-fit from a broken one.
+    //
+    // The cell is the one nearest the CORE inside parcel 0, not `cells[0]` — the field runs south from the
+    // settlement, so its lowest cell index is the far north-west corner and the nearest is four along.
+    expect(parcelOfCell(field.cells, farmer.workCell)).toBe(0);
+    expect(field.ripeAt[1]).toBe(0);
+
+    // The store the player chose, still set at the end of the run. `sourceId` is the Camp because tick 5 010
+    // said so, not because the Camp is nearest — and a peer that dropped the preference would hash a zero.
+    expect(farmer.sourceId).toBe(1);
+    // And the refusal at tick 5 000 was about the STORE, not about a half-built hut. The distinction is the
+    // whole reason that command sits after tick 4 060.
+    expect(events.some((e) => e.type === "commandRejected" && e.reason === "wrong-store")).toBe(
+      true,
+    );
+
+    // The world clock ran for every tick the world was not paused, and the scripted pause is 601 of them.
+    // Everything that ages reads this rather than `tick`, so a peer that advanced it inside the pause guard
+    // would ripen a crop and mature a plantation while nothing moved.
+    expect(state.grownTicks).toBeLessThan(state.tick);
+    expect(state.tick - state.grownTicks).toBe(PAUSE_FREE_RESUME_TICKS + 1);
 
     // And the pasture paid for the purchase: wool arrived, and the family it bought exists.
     const wool = state.buildings.reduce((sum, b) => sum + b.stock[Good.Wool]!, 0);
@@ -681,11 +750,25 @@ function ctxSize(state: GameState): number {
  * — a second stat row that a peer reading the party's speed would get wrong on the first tick — and puts a
  * second shepherd on one meadow, so two workers on one zone are in the digest too.
  *
- * One thing this run does NOT cover, stated so nobody assumes otherwise: a lumberjack REFUSING a sapling.
- * The script's nursery sits on the fixture's dense wood, so natural trees are always the nearer choice and
- * the planted ones are never reached. `jobs.test.ts` asserts that rule from both sides of the five minutes.
+ * Re-baselined at `SIM_VERSION` 14, for field parcels, the world clock and a chosen store. The field is now
+ * painted in two strokes so it holds TWO parcels, which puts the re-fit into the digest: `ripeAt` goes from
+ * one entry to two on a paint, and a peer that rebuilt the array instead of extending it would wipe a sown
+ * strip. `GameState.grownTicks` joins the state and is 601 behind `tick` at the end, because the scripted
+ * pause is 601 ticks the world did not live. And the farmer is told where its grain goes — accepted at tick
+ * 5 010 and refused at 5 000, the second aimed at the Hut deliberately AFTER it finishes, because before
+ * that the same command is refused `already-built` and the digest could not tell the two apart.
+ *
+ * Two things this run does NOT cover, stated so nobody assumes otherwise:
+ *
+ * - **A lumberjack refusing a sapling.** The script's nursery sits on the fixture's dense wood, so natural
+ *   trees are always the nearer choice and the planted ones are never reached. `jobs.test.ts` asserts that
+ *   rule from both sides of the five minutes.
+ * - **Two farmers on one field.** The fixture houses six families and every one of them is employed, with
+ *   the sixth left idle on purpose because the explorer needs it. So the second parcel stays bare here, and
+ *   "two farmers yield twice what one does" is asserted in `economy.test.ts` by counting grain — which is
+ *   where a behaviour claim belongs anyway.
  */
-const GOLDEN_CHECKSUM = "624c8817";
+const GOLDEN_CHECKSUM = "019d8cd3";
 
 describe("pause rules", () => {
   const ctx = fixtureContext();

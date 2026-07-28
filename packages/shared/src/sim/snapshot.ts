@@ -48,11 +48,22 @@ import {
   type Unit,
   type Zone,
 } from "./types";
-import type { FieldStageId, ZoneKindId } from "./zones/types";
+import type { ZoneKindId } from "./zones/types";
+import { fitParcels } from "./zones/parcels";
 import { zoneSizeOf } from "./zones/grid";
 
-/** Bumped when this layout changes in a way an older file cannot express. */
-export const SNAPSHOT_FORMAT_VERSION = 1;
+/**
+ * Bumped when this layout changes in a way an older file cannot express.
+ *
+ * 1 — the original, and it stayed there through nine `SIM_VERSION` bumps because every field added in that
+ *     time was APPENDED to a tuple, which an older reader simply does not look at.
+ * 2 — a zone's `stage` and `stageTicks` became one `ripeAt` array at the same two slots. A change of shape,
+ *     not an append, so a version-1 payload read as a version-2 one would produce a number where an array
+ *     belongs. `SIM_VERSION` already stops such a payload reaching here (`server/src/hub.ts` skips a stored
+ *     match whose simVersion differs), so this bump is belt and braces — it makes the failure a stated
+ *     "unsupported version" rather than a type confusion inside the decoder.
+ */
+export const SNAPSHOT_FORMAT_VERSION = 2;
 
 /** Quantize a world coordinate the way the checksum does. */
 function q(value: number): number {
@@ -215,10 +226,17 @@ export type SnapshotZone = [
   kind: number,
   /** `[start, length, start, length, …]` over ascending cell indices. */
   runs: number[],
-  /** `FieldStage` — Agriculture only, zero everywhere else. */
-  stage: number,
-  /** Ticks until a sown field ripens. */
-  stageTicks: number,
+  /**
+   * The world tick each parcel comes ripe on; 0 is bare earth. Empty for every kind but Agriculture.
+   *
+   * Plain integers rather than run-length pairs: a field holds at most 81 parcels and no two of them are
+   * sown on the same tick in practice, so runs would add a length of 1 beside each entry — the same reason
+   * `plantedTick` is a plain array beside a run-encoded `planted`.
+   *
+   * This REPLACED the old `stage` and `stageTicks` at these two slots, which is a change of shape rather
+   * than the appends every other field has been, and it is what `SNAPSHOT_FORMAT_VERSION` exists for.
+   */
+  ripeAt: number[],
 ];
 
 export interface Snapshot {
@@ -232,6 +250,8 @@ export interface Snapshot {
    */
   size: number;
   tick: number;
+  /** Ticks the world lived — see `GameState.grownTicks`. Everything that ages is measured against it. */
+  grownTicks: number;
   seed: number;
   phase: PhaseId;
   /** `[by, sinceTick]`, or null. */
@@ -334,6 +354,7 @@ export function toSnapshot(state: GameState): Snapshot {
     // Taken from the masks themselves rather than passed in, so it cannot disagree with them.
     size: state.players[0]?.explored.size ?? 0,
     tick: state.tick,
+    grownTicks: state.grownTicks,
     seed: state.seed,
     phase: state.phase,
     pause: state.pause ? [state.pause.by, state.pause.sinceTick] : null,
@@ -402,8 +423,7 @@ export function toSnapshot(state: GameState): Snapshot {
       z.settlementId,
       z.kind,
       encodeCells(z.cells),
-      z.stage,
-      z.stageTicks,
+      z.ripeAt.slice(),
     ]),
     planted: encodeCells(state.planted),
     // Plain integers, not run-length pairs: one tree goes in every thirty seconds, so no two entries are
@@ -500,15 +520,22 @@ export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameSta
     fedTick: f[17],
   }));
 
-  const zones: Zone[] = snapshot.zones.map((z) => ({
-    id: z[0],
-    owner: z[1],
-    settlementId: z[2],
-    kind: z[3] as ZoneKindId,
-    cells: decodeCells(z[4], size),
-    stage: z[5] as FieldStageId,
-    stageTicks: z[6],
-  }));
+  const zones: Zone[] = snapshot.zones.map((z) => {
+    const kind = z[3] as ZoneKindId;
+    const cells = decodeCells(z[4], size);
+    return {
+      id: z[0],
+      owner: z[1],
+      settlementId: z[2],
+      kind,
+      cells,
+      // Reconciled against the cells rather than trusted. The parcel COUNT is a function of the cell count,
+      // so a payload claiming ninety-six parcels for a three-cell zone comes out as one — the same wording
+      // `plantedTick` earned, and the same class of defect the bake header's `size²` once had. The Zod bound
+      // stops the array being enormous; this is what stops it being WRONG.
+      ripeAt: fitParcels(kind, cells.length, z[5]),
+    };
+  });
 
   const units: Unit[] = snapshot.units.map((u) => {
     let path: readonly PathPoint[] = EMPTY_PATH;
@@ -542,6 +569,7 @@ export function fromSnapshot(snapshot: Snapshot, expectedSize?: number): GameSta
 
   return {
     tick: snapshot.tick,
+    grownTicks: snapshot.grownTicks,
     seed: snapshot.seed,
     phase: snapshot.phase === 1 ? Phase.Ended : Phase.Play,
     pause: snapshot.pause ? { by: snapshot.pause[0], sinceTick: snapshot.pause[1] } : null,
@@ -586,6 +614,7 @@ export const SNAPSHOT_KEYS = {
     "buildings",
     "families",
     "felled",
+    "grownTicks",
     "nextBuildingId",
     "nextFamilyId",
     "nextSettlementId",
@@ -621,13 +650,16 @@ export const SNAPSHOT_KEYS = {
   ],
   family: [
     "carrying",
+    // Sorted, and it was not: `fedTick` sat eight entries down for two milestones, because nothing asserted
+    // this list against a real record. `jobs.test.ts` does now, and it failed on exactly this the moment it
+    // was written.
+    "fedTick",
     "homeId",
     "id",
     "job",
     "owner",
     "phase",
     "phaseTicks",
-    "fedTick",
     "settlementId",
     "siteId",
     "sourceId",
@@ -639,5 +671,5 @@ export const SNAPSHOT_KEYS = {
     "workTicks",
     "zoneId",
   ],
-  zone: ["cells", "id", "kind", "owner", "settlementId", "stage", "stageTicks"],
+  zone: ["cells", "id", "kind", "owner", "ripeAt", "settlementId"],
 } as const;
