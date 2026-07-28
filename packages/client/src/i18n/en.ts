@@ -429,6 +429,10 @@ export const en = {
       meadow: "Pasture",
     },
 
+    aim: {
+      hint: "Now click what it should work, store to, or move into · Esc to stop",
+      ambiguous: "Two zones here — which job?",
+    },
     job: {
       title: "Families",
       none: "Without work",
@@ -448,6 +452,12 @@ export const en = {
       noZone: "Paint a {zone} zone first",
       pick: "Choose a zone",
       relocate: "Move house",
+      storage: "Send its output to…",
+      // The store the player named, and the same line warned when that store has no room: the preference
+      // falls through to the nearest with space rather than stopping the worker, so the panel has to say so.
+      storeTo: "Delivers to the {building}",
+      storeFull: "{building} is full — delivering elsewhere",
+      homeless: "No house",
       home: "Lives in the {building}",
       hungry: "Hungry",
     },
@@ -478,6 +488,7 @@ export const en = {
       queueOrder: "Queue a move — shift and right click",
       found: "Found a settlement — B",
       turnBuilding: "Turn the building you are placing — Q and E",
+      assignWork: "Put a family to work — click its house, then Work, then the ground",
       paintZone: "Paint the zone you have picked — left drag",
       eraseZone: "Rub part of a zone out — latch the rubber, or hold shift while dragging",
       brushSize: "Make the brush bigger or smaller — [ and ]",

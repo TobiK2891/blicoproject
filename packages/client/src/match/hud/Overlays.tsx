@@ -101,6 +101,7 @@ const HOTKEYS = [
   "queueOrder",
   "found",
   "turnBuilding",
+  "assignWork",
   "paintZone",
   "eraseZone",
   "brushSize",

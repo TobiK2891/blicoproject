@@ -9,6 +9,7 @@ import {
 import { screenToGround } from "../render/core/coords";
 import type { MatchDriver } from "./driver";
 import type { MatchView } from "../render/MatchView";
+import type { ModalTools } from "./modal";
 
 /**
  * Arming a building, aiming it, turning it, putting it down.
@@ -34,6 +35,15 @@ import type { MatchView } from "../render/MatchView";
 export interface PlacementHost {
   driver: MatchDriver;
   view: MatchView;
+  /**
+   * The ladder the three modal tools share.
+   *
+   * Arming has to go through it, or exclusivity is only as good as whichever call site remembered: before
+   * this, `aim.arm` claimed and `armZone` cancelled the placement by hand, and arming the PLACEMENT told
+   * nobody — so a player could have a job aim and a building ghost live at the same time, and one click
+   * would do whichever block `onPointerUp` reached first.
+   */
+  tools: ModalTools;
   /** The WebGL canvas, for projecting the cursor onto the ground. */
   dom: HTMLElement;
   camera: PerspectiveCamera;
@@ -83,8 +93,12 @@ export class Placement {
   /** Arm a kind, or disarm by passing the one already armed — so the menu button toggles. */
   arm(kind: BuildingKindId | null): void {
     this.kindArmed = this.kindArmed === kind ? null : kind;
-    if (this.kindArmed === null) this.cancel();
-    else this.host.onChange();
+    if (this.kindArmed === null) {
+      this.cancel();
+      return;
+    }
+    this.host.tools.claim("placement");
+    this.host.onChange();
   }
 
   cancel(): void {

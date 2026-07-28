@@ -407,6 +407,10 @@ export const de: Dictionary = {
       meadow: "Weide",
     },
 
+    aim: {
+      hint: "Jetzt anklicken, wo sie arbeiten, einlagern oder einziehen soll · Esc beendet",
+      ambiguous: "Zwei Zonen hier — welche Arbeit?",
+    },
     job: {
       title: "Familien",
       none: "Ohne Arbeit",
@@ -426,6 +430,12 @@ export const de: Dictionary = {
       noZone: "Mal zuerst eine {zone}-Zone",
       pick: "Zone wählen",
       relocate: "Umziehen",
+      storage: "Ertrag hierhin bringen…",
+      // Das gewählte Lager, und dieselbe Zeile als Warnung, wenn dort kein Platz ist: die Vorgabe weicht
+      // auf das nächste Lager mit Platz aus, statt die Familie anzuhalten — das muss die Anzeige sagen.
+      storeTo: "Liefert an: {building}",
+      storeFull: "{building} ist voll — liefert woanders hin",
+      homeless: "Kein Haus",
       home: "Wohnt in: {building}",
       hungry: "Hungrig",
     },
@@ -456,6 +466,7 @@ export const de: Dictionary = {
       queueOrder: "Bewegung anhängen — Umschalt und Rechtsklick",
       found: "Siedlung gründen — B",
       turnBuilding: "Gebäude beim Setzen drehen — Q und E",
+      assignWork: "Familie einteilen — Haus anklicken, dann Arbeit, dann den Boden",
       paintZone: "Gewählte Zone malen — linke Maustaste ziehen",
       eraseZone: "Teil einer Zone wegwischen — Radierer einrasten oder Umschalt beim Ziehen halten",
       brushSize: "Pinsel größer oder kleiner — [ und ]",

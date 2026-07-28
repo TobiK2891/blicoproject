@@ -58,7 +58,6 @@ import {
   familyRows,
   summariseBuilding,
   summariseSettlement,
-  workplaceRows,
   zoneRows,
 } from "./summary";
 import type { HudModel } from "./model";
@@ -87,7 +86,6 @@ export class EconomySync {
   private lastOptions = "";
   private lastZones = "";
   private lastFamilies = "";
-  private lastWorkplaces = "";
   private lastFelled: readonly number[] | null = null;
   private lastPlanted: readonly number[] | null = null;
   private lastGrowthStep = -1;
@@ -133,13 +131,6 @@ export class EconomySync {
       model.setFamilies(familyList);
     }
 
-    const places = settlement ? workplaceRows(state, settlement) : [];
-    const placesKey = JSON.stringify(places);
-    if (placesKey !== this.lastWorkplaces) {
-      this.lastWorkplaces = placesKey;
-      model.setWorkplaces(places);
-    }
-
     this.pushZones();
     this.pushCrops();
     this.pushPastures();
@@ -147,7 +138,7 @@ export class EconomySync {
 
     const selected = model.building();
     if (selected) {
-      const next = summariseBuilding(state, selected.id);
+      const next = summariseBuilding(state, selected.id, driver.localSlot);
       // Compared against what is DISPLAYED rather than against a remembered string: the selected
       // building changes when the player clicks a different one, and that write must get through even
       // if the two happen to summarise identically.

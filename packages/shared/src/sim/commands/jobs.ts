@@ -232,6 +232,32 @@ export function validateSetJob(
   };
 }
 
+/**
+ * Why this family cannot move into this building, or null.
+ *
+ * Extracted so the UI asks the question the validator will — `jobProblem`'s arrangement, and the reason it
+ * exists: a Relocate button that offered a full hut would leave the player unable to tell whether the
+ * building or the command was wrong.
+ */
+export function relocateProblem(
+  state: GameState,
+  family: { homeId: number; settlementId: number },
+  homeId: number,
+): RejectReason | null {
+  const home = buildingById(state.buildings, homeId);
+  if (!home || home.settlementId !== family.settlementId) return "no-such-building";
+  if (home.built !== 1) return "already-built";
+  if (HOUSING[home.kind] <= 0) return "no-housing";
+  // Count who already lives there. The family moving does not free its own place until it has left, so
+  // moving into the house it is already in is a no-op rather than a refusal.
+  if (home.id !== family.homeId) {
+    let occupied = 0;
+    for (const other of state.families) if (other.homeId === home.id) occupied++;
+    if (occupied >= HOUSING[home.kind]) return "no-housing";
+  }
+  return null;
+}
+
 export function validateRelocateFamily(
   state: GameState,
   command: Extract<Command, { type: "relocateFamily" }>,
@@ -241,19 +267,8 @@ export function validateRelocateFamily(
   const family = state.families[index]!;
   if (family.owner !== command.owner) return { ok: false, reason: "not-owner", command };
 
-  const home = buildingById(state.buildings, command.homeId);
-  if (!home || home.settlementId !== family.settlementId)
-    return { ok: false, reason: "no-such-building", command };
-  if (home.built !== 1) return { ok: false, reason: "already-built", command };
-  if (HOUSING[home.kind] <= 0) return { ok: false, reason: "no-housing", command };
-
-  // Count who already lives there. The family moving does not free its own place until it has left, so
-  // moving into the house it is already in is a no-op rather than a refusal.
-  if (home.id !== family.homeId) {
-    let occupied = 0;
-    for (const other of state.families) if (other.homeId === home.id) occupied++;
-    if (occupied >= HOUSING[home.kind]) return { ok: false, reason: "no-housing", command };
-  }
+  const bad = relocateProblem(state, family, command.homeId);
+  if (bad) return { ok: false, reason: bad, command };
 
   return { ok: true, command, unitIndices: [], assignment: { familyIndex: index } };
 }

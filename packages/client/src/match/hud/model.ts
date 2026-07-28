@@ -11,145 +11,35 @@
  */
 
 import { createSignal, type Accessor, type Setter } from "solid-js";
-import type { PlayerColor } from "@blico/shared";
 import type { BrushMode } from "../zoneBrush";
+import type {
+  AimChoiceView,
+  AimView,
+  BuildOption,
+  BuildingPanelView,
+  FamilyRowView,
+  OrderState,
+  PauseView,
+  HudPlayer,
+  SettlementView,
+  ZoneRowView,
+} from "./views";
 
-/** A selection's current order, in the words the panel uses. */
-export type OrderState = "idle" | "moving";
-
-export interface HudPlayer {
-  slot: number;
-  name: string;
-  color: PlayerColor;
-  away: boolean;
-}
-
-export interface PauseView {
-  by: number;
-  /** Seconds until ANY player may lift it. 0 means now. */
-  freeIn: number;
-  mine: boolean;
-}
-
-/** What the goods bar and the settlement panel show about the settlement in focus. */
-export interface SettlementView {
-  id: number;
-  /** True once the Camp has become a Centre. */
-  upgraded: boolean;
-  /** One count per good, in `GoodId` order. */
-  stock: number[];
-  /** Goods held against goods storable, across the settlement's built stores. */
-  held: number;
-  capacity: number;
-  families: number;
-  housing: number;
-  /** Families with nothing to do — what a new building needs one of. */
-  idle: number;
-  sites: number;
-  /** Why the Camp cannot be upgraded yet, as a reject-reason key, or null. */
-  upgradeProblem: string | null;
-  /** Why no family can be raised, or null. */
-  familyProblem: string | null;
-  /** Why no settler party can be sent out, or null. */
-  settlersProblem: string | null;
-  explorerProblem: string | null;
-  /** Families overdue a meal. A warning and nothing else — nobody starves in this scope. */
-  hungry: number;
-}
-
-/** One entry in the build menu. */
-export interface BuildOption {
-  kind: number;
-  /** i18n key suffix, e.g. `hut`. */
-  key: string;
-  cost: number;
-  /** Why it cannot be built at all right now — cost, population, caps. Not about ground. */
-  problem: string | null;
-}
-
-/** The selected building, for the building panel. */
-export interface BuildingPanelView {
-  id: number;
-  key: string;
-  built: boolean;
-  /** Loads of wood still to arrive. */
-  owed: number;
-  /** 0..1 once the wood is all there. */
-  progress: number;
-  stock: number[];
-  capacity: number;
-  housing: number;
-  residents: number;
-  /**
-   * False for a settlement's core.
-   *
-   * The simulation refuses to demolish one — pulling it down would leave buildings and families
-   * belonging to a settlement that no longer exists — so the button must not be offered. A control
-   * that can only ever fail is worse than no control.
-   */
-  canDemolish: boolean;
-}
-
-/** One of the settlement's zones, for the zone panel. */
-export interface ZoneRowView {
-  id: number;
-  kind: number;
-  /** i18n key suffix, e.g. `deforestation`. */
-  key: string;
-  cells: number;
-  /** Trees felled, or planted. */
-  count: number;
-  /** Trees still standing, for a felling zone only — null for every other kind. */
-  treesLeft: number | null;
-  /**
-   * How many of a field's parcels are bare, growing and ripe. Null for every other kind.
-   *
-   * A tally rather than one stage, because a field runs a separate crop per 50-cell parcel and the whole
-   * thing has not had a single state since. The three numbers are the three things a player can act on.
-   */
-  crop: { bare: number; growing: number; ripe: number } | null;
-  /** Families assigned to it. */
-  workers: number;
-  /**
-   * Families it can hold, or -1 for no limit.
-   *
-   * Foraging and fishing are capped by AREA (`CELLS_PER_WORKER`); the other four kinds are not. -1 rather
-   * than `Infinity` because the sync fingerprints these rows with `JSON.stringify`, which turns `Infinity`
-   * into `null` and would make every tick look like a change.
-   */
-  workerCap: number;
-}
-
-/**
- * A building a family can work AT, for the two jobs that need one instead of a zone.
- *
- * Offered next to the zones in one list, because the question is the same — where should this family work
- * — and the job follows from the answer rather than being chosen first.
- */
-export interface WorkplaceView {
-  id: number;
-  /** i18n key suffix of the building kind, e.g. `bakery`. */
-  key: string;
-  /** The job working here implies: Transporter for a store, Baker for a bakery. */
-  job: number;
-}
-
-/** One family's row: what it does and why it is stuck. */
-export interface FamilyRowView {
-  id: number;
-  job: number;
-  /** i18n key suffix, e.g. `lumberjack`. */
-  jobKey: string;
-  zoneId: number;
-  /** True while it is occupied on a construction site, which no job may override. */
-  building: boolean;
-  /** i18n key suffix under `match.stall`, `none` when it is fine. */
-  stallKey: string;
-  /** i18n key suffix of the building it lives in, or null. */
-  homeKey: string | null;
-  /** Overdue a meal. */
-  hungry: boolean;
-}
+// Re-exported so the many components that import their view types from `model` keep working: this file is
+// still the one door into the HUD's state, and the split is about file length rather than about layering.
+export type {
+  AimChoiceView,
+  AimView,
+  BuildOption,
+  BuildingPanelView,
+  FamilyRowView,
+  OrderState,
+  PauseView,
+  HudPlayer,
+  ResidentRowView,
+  SettlementView,
+  ZoneRowView,
+} from "./views";
 
 export interface HudModel {
   tick: Accessor<number>;
@@ -211,9 +101,22 @@ export interface HudModel {
   /** Its families, one row each. */
   families: Accessor<FamilyRowView[]>;
   setFamilies: Setter<FamilyRowView[]>;
-  /** Buildings a family can be sent to work at — stores to empty, and bakeries. */
-  workplaces: Accessor<WorkplaceView[]>;
-  setWorkplaces: Setter<WorkplaceView[]>;
+  /**
+   * What the next world click will decide, or null.
+   *
+   * One family and one question, set by a resident row's button. The panel shows a hint line and the cursor
+   * changes; the click itself is resolved by `match/aim.ts`.
+   */
+  aim: Accessor<AimView | null>;
+  setAim: Setter<AimView | null>;
+  /**
+   * The two-zone chooser, or null.
+   *
+   * A managed wood is a nursery over a felling zone and BOTH are legal, so a click there asks rather than
+   * guessing — see `aim.ts` for why this is not a modifier key.
+   */
+  aimChoice: Accessor<AimChoiceView | null>;
+  setAimChoice: Setter<AimChoiceView | null>;
   /** Which zone kind the brush is armed with, or null. */
   brushKind: Accessor<number | null>;
   setBrushKind: Setter<number | null>;
@@ -235,9 +138,6 @@ export interface HudModel {
   /** How a stroke turns into cells. */
   brushMode: Accessor<BrushMode>;
   setBrushMode: Setter<BrushMode>;
-  /** Which family's job picker is open, or null. */
-  pickingFor: Accessor<number | null>;
-  setPickingFor: Setter<number | null>;
 }
 
 export function createHudModel(): HudModel {
@@ -262,7 +162,8 @@ export function createHudModel(): HudModel {
   const [building, setBuilding] = createSignal<BuildingPanelView | null>(null);
   const [zones, setZones] = createSignal<ZoneRowView[]>([]);
   const [families, setFamilies] = createSignal<FamilyRowView[]>([]);
-  const [workplaces, setWorkplaces] = createSignal<WorkplaceView[]>([]);
+  const [aim, setAim] = createSignal<AimView | null>(null);
+  const [aimChoice, setAimChoice] = createSignal<AimChoiceView | null>(null);
   const [brushKind, setBrushKind] = createSignal<number | null>(null);
   // Two cells across to start: wide enough that a stroke is not pixel work, narrow enough to trace a
   // shoreline.
@@ -272,15 +173,16 @@ export function createHudModel(): HudModel {
   // Rectangle by default: "this patch of wood" is the common case, and a freehand brush needs a dozen
   // careful passes to express it.
   const [brushMode, setBrushMode] = createSignal<BrushMode>("rect");
-  const [pickingFor, setPickingFor] = createSignal<number | null>(null);
 
   return {
     zones,
     setZones,
     families,
     setFamilies,
-    workplaces,
-    setWorkplaces,
+    aim,
+    setAim,
+    aimChoice,
+    setAimChoice,
     brushKind,
     setBrushKind,
     brushRadius,
@@ -291,8 +193,6 @@ export function createHudModel(): HudModel {
     setErasing,
     brushMode,
     setBrushMode,
-    pickingFor,
-    setPickingFor,
     settlement,
     setSettlement,
     buildOptions,
@@ -362,6 +262,16 @@ export interface HudActions {
   brushBy: (delta: number) => void;
   /** Give a family a job. `zoneId` for the jobs that need ground, `targetId` for a transporter. */
   setJob: (familyId: number, job: number, zoneId: number, targetId: number) => void;
+  /**
+   * Arm the next world click for one family: work, store or home.
+   *
+   * `kind` is an `AimKind`. Asking twice for the same thing disarms, so the row's button toggles.
+   */
+  armAim: (familyId: number, kind: number) => void;
+  /** Resolve the layered-zone chooser with one of its options. */
+  chooseAim: (zoneId: number, job: number) => void;
+  /** Select a family's housing and centre the camera on it, so the world click that follows can happen. */
+  showFamilyHome: (familyId: number) => void;
   /** Rub out a whole zone, by erasing every cell it holds. */
   clearZone: (id: number) => void;
   /** Raise a family: food, wool and a free roof. */

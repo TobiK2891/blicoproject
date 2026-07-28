@@ -11,8 +11,12 @@ import {
   isCore,
   upgradeProblem,
   fellsTrees,
+  acceptableAmount,
+  buildingById,
   cropTally,
   growsCrop,
+  JOB_PRODUCES,
+  NO_STORE,
   plantsTrees,
   plantedOn,
   kindCrowding,
@@ -28,6 +32,7 @@ import {
   STALL_KEYS,
   ZONE_KEYS,
   type Building,
+  type Family,
   type GameState,
   type Settlement,
   type SimRuntime,
@@ -36,8 +41,8 @@ import type {
   BuildOption,
   BuildingPanelView,
   FamilyRowView,
+  ResidentRowView,
   SettlementView,
-  WorkplaceView,
   ZoneRowView,
 } from "./model";
 
@@ -128,11 +133,30 @@ export function buildOptions(state: GameState, settlement: Settlement): BuildOpt
   }));
 }
 
-export function summariseBuilding(state: GameState, id: number): BuildingPanelView | null {
+/**
+ * The selected building.
+ *
+ * `slot` is the LOCAL player, and it gates the resident rows. Every building in the match is pickable —
+ * `input.ts` builds its targets from all of them — so without the filter, clicking an opponent's Camp would
+ * publish its families' jobs, stalls, hunger and chosen stores, with arming buttons attached to them. The
+ * stock and the progress were already visible that way, which is a pre-existing leak this narrows rather
+ * than widens (invariant 12).
+ */
+export function summariseBuilding(
+  state: GameState,
+  id: number,
+  slot: number,
+): BuildingPanelView | null {
   const building = state.buildings.find((entry) => entry.id === id);
   if (!building) return null;
   let residents = 0;
-  for (const family of state.families) if (family.homeId === id) residents++;
+  const residentRows: ResidentRowView[] = [];
+  for (const family of state.families) {
+    if (family.homeId !== id) continue;
+    residents++;
+    if (building.owner !== slot) continue;
+    residentRows.push(residentRow(state, family));
+  }
   return {
     id: building.id,
     key: BUILDING_KEYS[building.kind]!,
@@ -145,37 +169,38 @@ export function summariseBuilding(state: GameState, id: number): BuildingPanelVi
     capacity: CAPACITY[building.kind],
     housing: HOUSING[building.kind],
     residents,
+    residentRows,
     canDemolish: !isCore(building.kind),
   };
 }
 
 /**
- * The buildings a family can be given work AT, rather than on ground.
+ * One resident's row.
  *
- * Two jobs need one: a Transporter empties a shed, and a Baker works in a bakery. Both are named through
- * a BUILDING the same way every other job is named through a zone, so the family panel has one uniform
- * question — "where should this family work?" — with two kinds of answer.
- *
- * ## The gap this closes
- *
- * The picker used to list zones only, which made the Transporter job unreachable from the UI entirely: it
- * existed in the simulation, was tested, and had no control anywhere. Nothing failed, so nothing said so.
- *
- * The core is excluded as a transporter source: emptying the settlement's own store into itself is the one
- * assignment that is guaranteed to do nothing.
+ * `storeHasRoom` is the mitigation for this feature's one real risk. A chosen store that fills up is bypassed
+ * rather than stalling the worker, so without a signal the row would keep naming a warehouse the wood is no
+ * longer going to — a rule the player cannot see, which is the one thing `jobs/types.ts` says a stall reason
+ * must never become.
  */
-export function workplaceRows(state: GameState, settlement: Settlement): WorkplaceView[] {
-  const out: WorkplaceView[] = [];
-  for (const building of state.buildings) {
-    if (building.settlementId !== settlement.id || building.built !== 1) continue;
-    if (building.kind === BuildingKind.Bakery) {
-      out.push({ id: building.id, key: BUILDING_KEYS[building.kind]!, job: JobKind.Baker });
-      continue;
-    }
-    if (isCore(building.kind) || CAPACITY[building.kind] <= 0) continue;
-    out.push({ id: building.id, key: BUILDING_KEYS[building.kind]!, job: JobKind.Transporter });
-  }
-  return out;
+function residentRow(state: GameState, family: Family): ResidentRowView {
+  const store =
+    family.sourceId === NO_STORE ? null : buildingById(state.buildings, family.sourceId);
+  const good = JOB_PRODUCES[family.job];
+  const chosen = good !== null && store ? store : null;
+  return {
+    id: family.id,
+    job: family.job,
+    jobKey: JOB_KEYS[family.job]!,
+    building: family.siteId !== 0,
+    stallKey: STALL_KEYS[family.stall]!,
+    hungry: isHungry(family, state.grownTicks),
+    storeKey: chosen ? BUILDING_KEYS[chosen.kind]! : null,
+    storeHasRoom: chosen === null || acceptableAmount(chosen, good!, family.job) > 0,
+    // Only a job with an output can be told where to put it. A Forester walks home empty-handed by design,
+    // and a Transporter's and a Baker's destinations are the rule that gives those jobs their reason to
+    // exist (invariant 14) rather than a choice.
+    canStore: good !== null && family.job !== JobKind.Transporter && family.job !== JobKind.Baker,
+  };
 }
 
 /**
@@ -250,8 +275,9 @@ export function familyRows(state: GameState, settlement: Settlement): FamilyRowV
       zoneId: family.zoneId,
       building: family.siteId !== 0,
       stallKey: STALL_KEYS[family.stall]!,
+      homeId: family.homeId,
       homeKey: home ? BUILDING_KEYS[home.kind]! : null,
-      hungry: isHungry(family, state.tick),
+      hungry: isHungry(family, state.grownTicks),
     });
   }
   return rows;

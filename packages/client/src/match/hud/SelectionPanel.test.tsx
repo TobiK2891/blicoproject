@@ -45,6 +45,9 @@ function delegating(): { actions: HudActions; setLive: (next: HudActions) => voi
       buyFamily: () => live?.buyFamily(),
       buySettlers: () => live?.buySettlers(),
       buyExplorer: () => live?.buyExplorer(),
+      armAim: (familyId, kind) => live?.armAim(familyId, kind),
+      chooseAim: (zoneId, job) => live?.chooseAim(zoneId, job),
+      showFamilyHome: (familyId) => live?.showFamilyHome(familyId),
     },
   };
 }
@@ -69,6 +72,9 @@ function noop(): HudActions {
     buyFamily: () => {},
     buySettlers: () => {},
     buyExplorer: () => {},
+    armAim: () => {},
+    chooseAim: () => {},
+    showFamilyHome: () => {},
   };
 }
 

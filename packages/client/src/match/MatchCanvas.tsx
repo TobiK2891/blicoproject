@@ -16,6 +16,8 @@ import { createMatchControls, createViewCamera } from "../render/core/cameras";
 import { CameraDrive } from "../render/core/cameraDrive";
 import { detectAutoTier, type ResolvedTier } from "../render/core/quality";
 import { sandboxSetup } from "./sandbox";
+import { Aim, type AimKindId } from "./aim";
+import { ModalTools } from "./modal";
 import { joinMatch, type NetworkSetup } from "../net/matchSession";
 import { useSession } from "../net/session";
 import type { MatchSetup, SetupProgress } from "./setup";
@@ -34,6 +36,7 @@ import { Placement } from "./placement";
 import { MAX_BRUSH_RADIUS, ZoneBrush, rectsForCells } from "./zoneBrush";
 import { pauseCooldownSeconds } from "./hud/StatusStrip";
 import { PauseOverlay, EndedOverlay, HotkeySheet } from "./hud/Overlays";
+import { AimChoice } from "./hud/AimChoice";
 import { useI18n } from "../i18n";
 
 /**
@@ -83,6 +86,14 @@ export interface MatchDebugHandle {
   frame: FrameDriver;
   /** Build mode, so a placement can be inspected without going through the pointer. */
   placement: Placement;
+  /**
+   * Job-assignment mode and the ladder the three modal tools share.
+   *
+   * Same reason as the placement, and more so: the flow is three steps deep — click a house, arm a
+   * question, click the ground — and a play-test that cannot arm it by hand cannot reach the third step.
+   */
+  aim: Aim | null;
+  tools: ModalTools;
 }
 
 declare global {
@@ -153,6 +164,9 @@ export function MatchCanvas(props: { code: string | null }) {
     setBrushMode: (mode) => live?.setBrushMode(mode),
     brushBy: (delta) => live?.brushBy(delta),
     setJob: (familyId, job, zoneId, targetId) => live?.setJob(familyId, job, zoneId, targetId),
+    armAim: (familyId, kind) => live?.armAim(familyId, kind),
+    chooseAim: (zoneId, job) => live?.chooseAim(zoneId, job),
+    showFamilyHome: (familyId) => live?.showFamilyHome(familyId),
     clearZone: (id) => live?.clearZone(id),
     buyFamily: () => live?.buyFamily(),
     buySettlers: () => live?.buySettlers(),
@@ -287,6 +301,9 @@ export function MatchCanvas(props: { code: string | null }) {
        * become a zone when the command comes back inside `tickCommands` (invariant 11).
        */
       const brush = new ZoneBrush(zoneSizeOf(driver.runtime.ctx.size));
+      // The ladder the three modal tools share. Declared before any of them, because each registers itself.
+      const tools = new ModalTools();
+      let aim: Aim | null = null;
 
       /**
        * What the next stroke does: the latched rubber, inverted by shift.
@@ -324,11 +341,45 @@ export function MatchCanvas(props: { code: string | null }) {
         view: activeView,
         dom,
         camera,
+        tools,
         settlement: focus,
         onChange: () => {
           model.setArmed(placement.kind);
           model.setArmedRot(placement.rot);
           model.setPlaceProblem(placement.problem);
+        },
+        onRefused: (reason) => showNotice(`match.reject.${reason}`),
+      });
+
+      // The three modal tools share one ladder, so "arming one puts the others away" is a single rule
+      // (`ModalTools.claim`) rather than a convention spread over `armZone`, `onPointerUp` and Escape.
+      tools.register("placement", {
+        isActive: () => placement.active,
+        cancel: () => placement.cancel(),
+      });
+      tools.register("brush", {
+        isActive: () => model.brushKind() !== null,
+        // All three statements, not just the stroke: putting the tool away has to take the ground preview
+        // with it or a white outline is left sitting on the terrain with nothing holding it.
+        cancel: () => {
+          brush.cancel();
+          model.setBrushKind(null);
+          model.setEraseTool(false);
+          syncErasing();
+          activeView.setZonePreview([]);
+        },
+      });
+
+      aim = new Aim({
+        driver,
+        view: activeView,
+        dom,
+        camera,
+        tools,
+        onChange: () => {
+          const kind = aim?.kind ?? null;
+          model.setAim(aim && kind !== null ? { familyId: aim.family, kind } : null);
+          model.setAimChoice(aim?.choice ?? null);
         },
         onRefused: (reason) => showNotice(`match.reject.${reason}`),
       });
@@ -372,9 +423,6 @@ export function MatchCanvas(props: { code: string | null }) {
           model.setBuilding(null);
         },
         armZone: (kind) => {
-          // Arming a brush disarms a building and vice versa: both take over the left mouse button, and
-          // two tools live at once is how a click ends up doing the thing the player did not pick.
-          //
           // Picking a kind while the rubber is latched means "paint THIS" rather than "stop erasing and
           // put the tool away", so the latch comes off and the kind stays armed. Toggling off only
           // applies when the same kind is already armed for painting.
@@ -382,7 +430,10 @@ export function MatchCanvas(props: { code: string | null }) {
           model.setEraseTool(false);
           syncErasing();
           model.setBrushKind(next);
-          if (next !== null) placement.cancel();
+          // Through the ladder, not by cancelling the placement by hand: two tools live at once is how a
+          // click ends up doing the thing the player did not pick, and one rule beats three call sites
+          // that have to remember each other.
+          if (next !== null) tools.claim("brush");
           brush.cancel();
           // Putting the tool away takes the cursor with it, or a white outline would be left sitting on
           // the ground with nothing holding it.
@@ -397,7 +448,7 @@ export function MatchCanvas(props: { code: string | null }) {
             // claimant on the left button: which kind is irrelevant while erasing, and it is the one
             // the player goes back to painting when the latch comes off.
             if (model.brushKind() === null) model.setBrushKind(PAINTABLE_ZONES[0]!);
-            placement.cancel();
+            tools.claim("brush");
           }
           brush.cancel();
         },
@@ -419,6 +470,27 @@ export function MatchCanvas(props: { code: string | null }) {
             zoneId,
             targetId,
           });
+        },
+        armAim: (familyId, kind) => aim?.arm(familyId, kind as AimKindId),
+        // The key is only the label the chooser already rendered, so it does not travel back.
+        chooseAim: (zoneId, job) => aim?.chooseZone(zoneId, job),
+        /**
+         * Select a family's house and put the camera on it.
+         *
+         * The camera move is the load-bearing half. What follows this is a WORLD click — on a zone, a store
+         * or another house — and a building off the edge of the screen cannot be clicked, so selecting it
+         * without going there would leave the player with a panel full of controls and nothing to aim at.
+         */
+        showFamilyHome: (familyId) => {
+          const family = driver.state.families.find((entry) => entry.id === familyId);
+          const home = family
+            ? driver.state.buildings.find((entry) => entry.id === family.homeId)
+            : undefined;
+          if (!home) return;
+          selection.clear();
+          model.setBuilding(summariseBuilding(driver.state, home.id, driver.localSlot));
+          syncSelection();
+          drive.focusOn(home.x, home.z, camera, activeControls);
         },
         buyFamily: () => {
           const settlement = focus();
@@ -543,6 +615,8 @@ export function MatchCanvas(props: { code: string | null }) {
       const economy = new EconomySync({ driver, view: activeView, model, placement, focus });
 
       detachInput = attachMatchInput({
+        aim,
+        tools,
         dom,
         camera,
         controls: activeControls,
@@ -558,7 +632,9 @@ export function MatchCanvas(props: { code: string | null }) {
         onMarquee: setMarquee,
         placement,
         onBuildingPicked: (id) => {
-          model.setBuilding(id === null ? null : summariseBuilding(driver.state, id));
+          model.setBuilding(
+            id === null ? null : summariseBuilding(driver.state, id, driver.localSlot),
+          );
         },
         zone: {
           brush,
@@ -688,6 +764,11 @@ export function MatchCanvas(props: { code: string | null }) {
           view: activeView,
           frame,
           placement,
+          // The two modal tools that arrived with the click-the-house flow, for the same reason the
+          // placement is here: the flow is three steps deep and a play-test that cannot arm it by hand
+          // cannot check it at all.
+          aim,
+          tools,
         };
       }
 
@@ -782,6 +863,7 @@ export function MatchCanvas(props: { code: string | null }) {
         interactive, and an overlay inside it would inherit that — letting a player issue orders during a
         pause while the simulation silently refused them, which reads as a freeze rather than a pause.
       */}
+      <AimChoice model={model} actions={actions} />
       <PauseOverlay model={model} actions={actions} />
       <EndedOverlay model={model} actions={actions} />
       <HotkeySheet open={sheetOpen()} onClose={() => setSheetOpen(false)} />

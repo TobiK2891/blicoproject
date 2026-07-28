@@ -617,13 +617,6 @@
   padding-left: 0.2rem;
 }
 
-.hud-family-pick {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  padding: 0.2rem 0 0.3rem 0.4rem;
-}
-
 .hud-family-pick-entry {
   display: flex;
   justify-content: space-between;
@@ -631,6 +624,40 @@
   font-size: 0.8em;
   padding: 0.2rem 0.4rem;
   text-align: left;
+}
+
+/* Where a family's output was told to go, or that the choice is being bypassed. */
+.hud-family-store {
+  font-size: 0.78em;
+  padding-left: 0.2rem;
+}
+
+/* The residents of the selected house. A list inside a panel, so it carries no border of its own. */
+.hud-resident-list {
+  padding-top: 0.15rem;
+}
+
+/*
+ * The layered-zone chooser, at the click.
+ *
+ * `position: fixed` against the viewport, because the coordinates it is given are client coordinates from
+ * the pointer event — the same space `match-marquee` uses. And it is a SIBLING of `.hud`, not a child, so
+ * it does not inherit the grid's `pointer-events: none` and let its own clicks fall through to the ground
+ * behind it (ADR 0023).
+ */
+.hud-aim-choice {
+  position: fixed;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 11rem;
+  /* Offset down and right of the cursor, so the click that opened it is not under the first entry. */
+  transform: translate(0.5rem, 0.5rem);
+}
+
+.hud-aim-hint {
+  font-size: 0.78em;
 }
 
 .hud-zone-modes {

@@ -8,6 +8,9 @@ import { CHARACTER_HEIGHT_M } from "../render/units/catalogue";
 import type { MatchView } from "../render/MatchView";
 import type { MatchDriver } from "./driver";
 import type { Placement } from "./placement";
+import type { Aim } from "./aim";
+import type { ModalTools } from "./modal";
+import { createKeyHandler } from "./keys";
 import type { ZoneBrush } from "./zoneBrush";
 import {
   CLICK_TOL_PX,
@@ -51,6 +54,10 @@ export interface MatchInputOpts {
   onMarquee: (rect: Rect | null) => void;
   /** Build mode. While a kind is armed, LEFT places instead of selecting. */
   placement: Placement;
+  /** Job assignment mode. While it is armed, one LEFT click names a zone, a store or a house. */
+  aim: Aim;
+  /** The exclusivity ladder the three modal tools share. Escape and the pointer both read its order. */
+  tools: ModalTools;
   /** A building was clicked, or the selection was cleared. */
   onBuildingPicked: (id: number | null) => void;
   /**
@@ -189,79 +196,26 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
   let dragFrom: { x: number; y: number } | null = null;
   let dragButton = -1;
 
-  const onKey = (e: KeyboardEvent) => {
-    if (typing()) return;
-    if (e.type === "keydown") {
-      if (e.code === "Home") {
-        drive.resetAzimuth();
-        return;
-      }
-      if (e.code === "Space") {
-        focusOnOwn();
-        e.preventDefault();
-        return;
-      }
-      if (e.code === "KeyA" && (e.ctrlKey || e.metaKey)) {
-        selection.set(ownUnits().map((u) => u.id));
-        opts.onSelectionChange();
-        e.preventDefault();
-        return;
-      }
-      // Q and E turn the armed building. Handled before anything else, because while placing they
-      // must not fall through to whatever else those keys might do later.
-      if (placement.active && (e.code === "KeyQ" || e.code === "KeyE")) {
-        placement.turn(e.code === "KeyE" ? 1 : -1);
-        return;
-      }
-      // The brush's size, while it is armed. Bracket keys because they are what every paint program
-      // uses for a brush, and because nothing else in the match wants them.
-      if (opts.zone.kind() !== null && (e.code === "BracketLeft" || e.code === "BracketRight")) {
-        opts.zone.resize(e.code === "BracketRight" ? 1 : -1);
-        return;
-      }
-      if (e.code === "Escape") {
-        // Escape backs out of the most specific thing first: the brush, then build mode, then the
-        // selection. One key, three depths, and never two at once.
-        if (opts.zone.kind() !== null) {
-          opts.zone.brush.cancel();
-          opts.zone.disarm();
-          view.setZonePreview([]);
-          return;
-        }
-        if (placement.active) {
-          placement.cancel();
-          return;
-        }
-        selection.clear();
-        opts.onBuildingPicked(null);
-        opts.onSelectionChange();
-        return;
-      }
-      if (e.code === "KeyB") {
-        // Found a settlement with the lowest-id selected unit. Whether it is ALLOWED — standing
-        // still, clear of other settlements, on suitable ground — is the simulation's decision,
-        // and duplicating those rules here would be two answers that could disagree.
-        const own = ownUnits().filter((u) => selection.has(u.id));
-        if (own.length > 0) {
-          match.submit({ type: "foundSettlement", owner: localSlot, unitId: own[0]!.id });
-        }
-        return;
-      }
-      if (e.code === "KeyP") {
-        // One key toggles, because the two commands are mutually exclusive by definition.
-        // Whether it is ALLOWED is the simulation's decision — the cooldown and the
-        // free-resume window live there, and duplicating them here would be two rules that
-        // could disagree.
-        match.submit(
-          match.state.pause
-            ? { type: "resumeMatch", owner: localSlot }
-            : { type: "pauseMatch", owner: localSlot },
-        );
-        return;
-      }
-    }
-    drive.setKey(e.code, e.type === "keydown");
-  };
+  // The aim resolves a click against the same building targets the selection uses, so the two can never
+  // disagree about which building a click meant.
+  opts.aim.usePick((clientX, clientY) =>
+    pickAtScreen(clientX, clientY, dom, camera, buildingTargets(), field()),
+  );
+
+  const onKey = createKeyHandler({
+    drive,
+    match,
+    selection,
+    placement,
+    tools: opts.tools,
+    localSlot,
+    typing,
+    ownUnits,
+    focusOnOwn,
+    onSelectionChange: opts.onSelectionChange,
+    onBuildingPicked: opts.onBuildingPicked,
+    zone: opts.zone,
+  });
 
   const onPointerDown = (e: PointerEvent) => {
     drive.setPointerDown(true);
@@ -284,6 +238,7 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
     const rect = dom.getBoundingClientRect();
     drive.setPointer(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height, true);
     if (placement.active) placement.aim(e.clientX, e.clientY);
+    if (opts.aim.active) opts.aim.hover(e.clientX, e.clientY);
 
     if (opts.zone.kind() !== null) {
       opts.zone.setShiftErase(e.shiftKey);
@@ -347,9 +302,21 @@ export function attachMatchInput(opts: MatchInputOpts): () => void {
 
     const travelled = Math.max(Math.abs(e.clientX - from.x), Math.abs(e.clientY - from.y));
 
-    // Zone mode owns both buttons the same way build mode does, and is checked FIRST because arming a
-    // brush disarms a placement — so if both looked active, the brush is the one the player last asked
-    // for. LEFT ends the stroke and sends it; RIGHT puts the tool away.
+    // The three modal tools are resolved in `MODAL_ORDER`: aim, then brush, then placement. Arming any one
+    // of them cancels the others (`ModalTools.claim`), so at most one is ever active — the order is what
+    // decides the answer if that ever stops being true, rather than leaving it to which block came first.
+    //
+    // Aim first because it is consumed by ONE click and was armed a moment ago from a button the player is
+    // still looking at. Returns unconditionally, like the placement block: falling through would let the
+    // same release also drag a marquee.
+    if (opts.aim.active) {
+      if (button === 2) opts.aim.cancel();
+      else if (travelled <= CLICK_TOL_PX) opts.aim.resolve(e.clientX, e.clientY);
+      return;
+    }
+
+    // Zone mode owns both buttons the same way build mode does. LEFT ends the stroke and sends it; RIGHT
+    // puts the tool away.
     if (opts.zone.kind() !== null) {
       if (button === 2) {
         opts.zone.brush.cancel();
