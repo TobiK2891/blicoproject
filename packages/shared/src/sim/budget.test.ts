@@ -37,13 +37,19 @@ import { runtimeFor } from "./runtime";
 import { createTreeIndex, deriveChunk, treeWithin } from "./zones/trees";
 import { plantedByChunk } from "./zones/planting";
 import { zoneSizeOf } from "./zones/grid";
-import { JobKind } from "./econ/goods";
+import { GOOD_COUNT, JobKind } from "./econ/goods";
+import { BuildingKind } from "./econ/buildings";
+import { storeForJob } from "./jobs/assign";
 import { CARRYING_NONE, WorkPhase } from "./jobs/types";
 import { consumeFood } from "./step/upkeep";
 import { buildZoneMap } from "./zones/overlap";
 import { ZoneKind } from "./zones/types";
 import { NO_PARCELS, parcelCells, parcelCount, stageOf } from "./zones/parcels";
-import { MAX_ZONE_CELLS } from "../protocol/limits";
+import {
+  MAX_BUILDINGS_PER_SETTLEMENT,
+  MAX_SETTLEMENTS_PER_MATCH,
+  MAX_ZONE_CELLS,
+} from "../protocol/limits";
 import { createPathScratchFor, findPath, pathBudgetFor } from "./path/astar";
 import { snapToWalkable } from "./path/grid";
 import { toSnapshot } from "./snapshot";
@@ -234,6 +240,8 @@ interface Measured {
   zoneMapMs: number;
   /** Deriving every parcel of a full-size field: the answer a farmer, the panel and the crop layer ask. */
   parcelsMs: number;
+  /** One `storeForJob` over a full board, with the preferred store placed last so the scan is worst-case. */
+  storeScanMs: number;
   /** One `consumeFood` over 320 families, all recently fed, which is the common case. */
   upkeepMs: number;
   /** Deriving 500 planted saplings, which the renderer does once per forester work cycle. */
@@ -489,6 +497,40 @@ function measure(sizeKey: MapSizeKey): Measured {
     }
   }
   const parcelsMs = (performance.now() - t8) / PASSES;
+
+  // Choosing where a load goes, on a full board. `storeForJob` scans EVERY building in the match —
+  // 40 per settlement × 128 settlements is 5 120 — because a settlement's buildings are not indexed by
+  // settlement, and the preference the player may set is one more comparison inside that same scan.
+  // Asked once per work cycle, so roughly once a minute per family; measured anyway, because a
+  // whole-match scan on a per-family path is exactly the shape that stops being free when the board
+  // fills up.
+  const FULL_BOARD = MAX_BUILDINGS_PER_SETTLEMENT * MAX_SETTLEMENTS_PER_MATCH;
+  const boardState: GameState = {
+    ...state,
+    buildings: Array.from({ length: FULL_BOARD }, (_, k) => ({
+      id: k + 1,
+      owner: k % 8,
+      settlementId: (k % MAX_SETTLEMENTS_PER_MATCH) + 1,
+      kind: BuildingKind.LogStorage,
+      x: (k % 64) * 16,
+      z: ((k / 64) | 0) * 16,
+      rot: 0,
+      built: 1 as const,
+      owed: 0,
+      sourceId: 0,
+      progress: 0,
+      stock: Array.from({ length: GOOD_COUNT }, () => 0),
+    })),
+  };
+  const SCANS = 200;
+  const t12 = performance.now();
+  for (let k = 0; k < SCANS; k++) {
+    // The preferred store LAST in the array, so the preference costs its worst case rather than
+    // returning on the first comparison.
+    storeForJob(boardState, 1, JobKind.Lumberjack, 500, 500, FULL_BOARD);
+  }
+  const storeScanMs = (performance.now() - t12) / SCANS;
+
   const t9 = performance.now();
   for (let k = 0; k < PASSES; k++) consumeFood({ ...crowded });
   const upkeepMs = (performance.now() - t9) / PASSES;
@@ -517,6 +559,7 @@ function measure(sizeKey: MapSizeKey): Measured {
 
   return {
     parcelsMs,
+    storeScanMs,
     upkeepMs,
     plantedMs,
     plantedReachMs,
@@ -565,6 +608,7 @@ describe("simulation budgets", () => {
           `zone stroke ${m.zoneStrokeMs.toFixed(1)} ms`,
           `zone map ${m.zoneMapMs.toFixed(2)} ms`,
           `\n         parcels ${m.parcelsMs.toFixed(3)} ms/field`,
+          `store scan ${m.storeScanMs.toFixed(3)} ms/board`,
           `upkeep ${m.upkeepMs.toFixed(3)} ms/tick`,
           `saplings ${m.plantedMs.toFixed(2)} ms/500`,
           `planted reach ${m.plantedReachMs.toFixed(4)} ms`,
@@ -579,6 +623,15 @@ describe("simulation budgets", () => {
         // The ripening pass is gone entirely, so what is left to watch is the derivation that replaced it.
         expect(m.parcelsMs).toBeLessThan(2);
         expect(m.upkeepMs).toBeLessThan(2);
+      });
+
+      it("chooses a store on a full board without noticing", () => {
+        // 5 120 buildings scanned, with the preferred one last so nothing returns early. This is asked
+        // once per work cycle rather than per tick, so the bound is loose on purpose — what it guards is
+        // the scan staying a scan. Anything that turned it into a per-building path query or an
+        // allocation would land here first, and would land in `commands/jobs.ts` too, where the same
+        // choice is made for the panel while the player is still holding the mouse.
+        expect(m.storeScanMs).toBeLessThan(5);
       });
 
       it("derives a nursery's saplings cheaply enough for the renderer to ask on change", () => {

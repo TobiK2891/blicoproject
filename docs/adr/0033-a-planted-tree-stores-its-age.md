@@ -71,6 +71,13 @@ was planted. `sync.ts` re-pushes once a second while anything is still growing, 
 rather than on wall time — so a paused match stops growing on screen exactly as it has stopped
 growing in the simulation.
 
+> **This last clause was false when written, and is true now.**
+> [ADR 0034](0034-a-field-is-worked-in-parcels.md) found it: `step()` incremented `tick` before its
+> pause guard, so the tick this growth was gated on kept running while the match was paused, and a
+> plantation matured through a pause on both sides at once. Growth is now measured against
+> `state.grownTicks`, which counts the ticks the world lived. The sentence above describes the
+> intent correctly; it took the crop clock to make it describe the code.
+
 **A managed wood now has a cadence rather than a rate.** Two planted a minute and five minutes to
 mature means about ten trees growing at any moment and about two becoming fellable a minute, which
 is what one lumberjack consumes. One forester sustains one lumberjack; the player who wants two

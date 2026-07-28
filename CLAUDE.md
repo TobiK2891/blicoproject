@@ -106,6 +106,12 @@ makes the table worse, it is wrong regardless of how it looks in one screenshot.
 
 ## Tuning is measured, part two
 
+**And read what the measurement actually measures.** `zoneStrokeMs` derived a brush stroke's cost from
+a per-cell query loop that walked 6 400 m out of the 512 m chunk it had just derived, so a number
+documented as the warm marginal cost was mostly cold chunk derivation — it read 6 ms, 61 ms and 97 ms
+for unchanged code depending on run order, and looked like a flaky bound rather than a broken figure.
+A guard that only holds on an idle machine is reporting load; fix the measurement before the bound.
+
 `packages/shared/src/sim/budget.test.ts` does for the simulation what `terrain/budget`
 does for the generator: `analyseBake` ms, context build ms, held bytes, corner-to-corner
 `findPath` ms **and expansions used**, pad application ms including the navigation
@@ -152,6 +158,15 @@ it passes.
   lumberjack will not take a sapling. A forester plants two a minute and never walks home
 - ✅ Crops and flocks — wheat in two stages on a field, ten sheep per shepherd on a pasture, both
   derived from the zone and instanced
+- ✅ Field parcels — 50 cells each, sown, ripened and reaped on their own deadline, so a field's
+  worker cap is its parcel count and three farmers earn three times what one does. One world clock
+  (`grownTicks`) now carries crop, tree growth and hunger, and a pause stops all three (ADR 0034)
+- ✅ Job allocation by clicking the house — resident rows arm a target mode, then the world click
+  resolves work, storage or a new home; one armed tool at a time, and a store the player may
+  choose that rides on `setJob` rather than on new state (ADR 0035)
+- ✅ Both palette halves carry the player's colour, at the authored 0.28/0.72 ratio (ADR 0036)
+- ✅ A HUD that fits 1280×720 with nothing scrolling and nothing clipped, in both locales, over a
+  `.ui-*` control kit in `styles/controls.css`
 - ⬜ Combat and victory conditions
 
-783 tests. Known gaps are listed at the end of `docs/ARCHITECTURE.md`.
+845 tests. Known gaps are listed at the end of `docs/ARCHITECTURE.md`.

@@ -48,6 +48,9 @@ load-bearing — do not renumber.
 | [0031](0031-goods-live-in-buildings.md) | Goods live in buildings; food is edible only from a warehouse | Accepted | 2026-07-27 |
 | [0032](0032-a-second-unit-kind.md) | An explorer is a second unit kind; the kind withholds founding | Accepted | 2026-07-27 |
 | [0033](0033-a-planted-tree-stores-its-age.md) | A planted tree stores its age, and growth becomes a rule | Accepted | 2026-07-27 |
+| [0034](0034-a-field-is-worked-in-parcels.md) | A field is worked in parcels, and the crop is a deadline | Accepted | 2026-07-28 |
+| [0035](0035-one-armed-target-mode.md) | One armed target mode, and a store the player may choose | Accepted | 2026-07-28 |
+| [0036](0036-both-palette-halves-carry-the-colour.md) | Both halves of the palette carry the player's colour | Accepted | 2026-07-28 |
 
 ## Reading order
 
@@ -69,7 +72,10 @@ New to the project? The decisions build on each other in roughly this order:
 14. **0030** what a work zone is, and the two grids it forced
 15. **0028** how a felled tree can be gone, and a planted one appear, without storing a forest
 16. **0033** what one integer per tree buys, and the ADR-0028 price it pays off
-17. **0032** what a second unit kind cost, and why a capability lives in the kind
+17. **0034** how a field is partitioned so a second farmer is worth hiring, and the one clock the world runs on
+18. **0032** what a second unit kind cost, and why a capability lives in the kind
+19. **0035** how a family is given work, and the one state field a store preference did not need
+20. **0036** why both authored greys carry the player's colour, with the numbers
 
 ## Relationship to the predecessor
 

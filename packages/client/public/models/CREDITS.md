@@ -54,7 +54,10 @@ nothing. `ShepherdHut` has no folder yet and falls back to the procedural
 placeholder, which is the fallback path working as designed rather than a gap.
 
 Every one of these is two materials (`GrayLight`, `GrayDark`), no textures, flat
-shaded, built to the size classes in `Blico Assets\STYLE.md`.
+shaded, built to the size classes in `Blico Assets\STYLE.md` — the palette and the
+class ladder are excerpted in [`docs/STYLE.md`](../../../../docs/STYLE.md), and both
+greys now carry the owner's colour
+([ADR 0036](../../../../docs/adr/0036-both-palette-halves-carry-the-colour.md)).
 
 > **Provenance to confirm:** the nine unit GLBs are the shared `UAL1_Standard`
 > mannequin (`Blico Assets\Animated person\UAL1_Standard.glb`) rescaled, re-skinned

@@ -1,8 +1,8 @@
 /**
  * What kinds of building exist, how big they are, and nothing else yet.
  *
- * This is the **asset contract**: the size-class ladder in `Blico Assets\STYLE.md` says every
- * building fills its class box exactly, so a kind's footprint is simultaneously an art
+ * This is the **asset contract**: the size-class ladder — excerpted in `docs/STYLE.md`, authoritative
+ * in `Blico Assets\STYLE.md` — says every building fills its class box exactly, so a kind's footprint is simultaneously an art
  * requirement, a placement rule and a render dimension. One home for the number, for the same
  * reason `protocol/limits.ts` exists — a footprint that lived in the renderer and again in the
  * validator would eventually disagree, and the symptom would be a building you can place but

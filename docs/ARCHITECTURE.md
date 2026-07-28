@@ -285,9 +285,22 @@ kinds, six kinds of work zone, nine jobs.
   is applied in one place, and the renderer re-pushes on a clock because a tree changes with no
   command behind it. ([ADR 0033](adr/0033-a-planted-tree-stores-its-age.md))
 - **A crop and a flock are what a zone LOOKS like, not things that exist.** Wheat is derived from a
-  field's stage — green while sown, gold while ripe, four 4 m tiles per 8 m cell — and a pasture
+  parcel's stage — green while sown, gold while ripe, four 4 m tiles per 8 m cell — and a pasture
   carries ten sheep per shepherd assigned to it. Both vanish when the state that implies them does,
-  with nothing to clean up: 44 crop tiles are one instanced draw and 30 sheep are two.
+  with nothing to clean up: 44 crop tiles are one instanced draw and 30 sheep are two. The crop
+  layer keeps one bucket per (zone, stage) and rebuilds only the buckets whose fingerprint moved:
+  per parcel a big field's fingerprint moves often enough that disposing every mesh of every field
+  would be roughly one full rebuild a second.
+  ([ADR 0034](adr/0034-a-field-is-worked-in-parcels.md))
+- **A field is cut into 50-cell parcels, and its cap is their count.** Each is sown, ripens and is
+  reaped on its own clock, so three farmers on a 150-cell field produce three times what one does
+  rather than three families producing what one does. The clock is a deadline per parcel — the tick
+  it comes ripe on — so there is no per-tick crop pass at all, and a parcel still ripens with nobody
+  assigned. ([ADR 0034](adr/0034-a-field-is-worked-in-parcels.md))
+- **The world has its own clock.** `state.grownTicks` counts the ticks the world lived, incremented
+  after the pause guard, and crop ripening, tree growth and hunger are all measured against it. The
+  pause cooldown deliberately stays on the relay tick, which counts real time — on a clock that stops
+  while paused, a player could pause, wait, and pause again for free.
 - **The people who work are not units.** An employed family is a record with a phase and two
   timers — no position, no vision, no per-tick path query. Its figure is an animation the
   client interpolates along a route it re-derives from the two stored endpoints. One walk has
@@ -391,13 +404,27 @@ Things deliberately left unfinished, so nobody has to rediscover them:
   instanced instead, because thirty animated sheep would cost what thirty villagers cost for an
   animal in the middle distance that is not doing anything. A cheap grazing motion would be a
   per-sheep offset from the client clock, not a mixer each.
-- **A crop is per FIELD, not per cell.** The whole field turns green when it is sown and gold when
-  it ripens, because the simulation's field has one stage — so a farmer working the near corner
-  changes the far corner too. Per-cell sowing would be per-cell state and a farmer that visited
-  every cell.
-- **A brush stroke is the most expensive command in the game**, at 5.5–8.2 ms — about a sixth
+- **A crop is per PARCEL, not per cell.** A 50-cell strip turns green together and gold together, so
+  a farmer working the near end of his strip changes the far end too. Per-cell sowing would be
+  per-cell state and a farmer that visited every cell. What it no longer does is change the
+  neighbouring farmer's ground. ([ADR 0034](adr/0034-a-field-is-worked-in-parcels.md))
+- **A repaint re-cuts the strips.** Parcels are cut from the cell list in scan order, so painting
+  cells onto a field moves every boundary after the ones extended, and a farmer can find himself on a
+  neighbouring parcel. He is moved off it — the lower-id family keeps a contested parcel, so exactly
+  one farmer moves rather than both oscillating — and the ripening itself is kept by index, so a ripe
+  strip stays ripe. ([ADR 0034](adr/0034-a-field-is-worked-in-parcels.md))
+- **Parcels can be geographically disconnected.** Cut in scan order, one parcel of a crescent or
+  L-shaped field can be two patches with another parcel's ground between them. No erase is needed;
+  painting the shape is enough. It costs walking, not correctness.
+- **A chosen store is dropped when the job is re-pointed.** The preference rides on `setJob`'s
+  existing target rather than a new `Family` field, which is what makes the leg duration measured
+  against the store the player actually picked — and the price is that pointing the family at a
+  different zone re-runs the whole assignment. ([ADR 0035](adr/0035-one-armed-target-mode.md))
+- **A brush stroke is the most expensive command in the game**, at 3.9–6.5 ms — about an eighth
   of a tick, and four times what it cost on the 16 m grid. It is bounded and it is measured;
-  it is also the number to watch if the zone grid is ever subdivided again.
+  it is also the number to watch if the zone grid is ever subdivided again. The figure was
+  wrong for two milestones: the reach measurement walked out of the chunk it had just derived, so it
+  included cold derivation and read anywhere from 6 to 97 ms depending on run order.
   ([ADR 0030](adr/0030-zones-are-brushed-cell-sets.md))
 - **Worker figures do not separate.** Two families are given different work CELLS, but their
   routes to it are not deconflicted, so figures walking the same corridor still pass through

@@ -69,11 +69,17 @@ could reveal ground the 3-D view conceals. That single choice closes the whole c
 
 ## Known limitations
 
-- `.ed-chip` / `.ed-primary` / `.ed-ghost` are generic buttons living in an
+- ~~`.ed-chip` / `.ed-primary` / `.ed-ghost` are generic buttons living in an
   editor-named file, and the HUD duplicates three rules rather than extracting them.
   The clean fix is `styles/controls.css` with `.ui-*` names — deferred because it means
   touching `MapEditor.tsx`, which is already 670 lines and over the no-god-files rule,
-  and that invites unbounded scope. Best done together with splitting that file.
+  and that invites unbounded scope. Best done together with splitting that file.~~
+
+  **Resolved.** `styles/controls.css` exists and `MapEditor.tsx` was not touched: the base rule
+  is a SELECTOR LIST including `.ed-chip` and friends, so the editor's markup needed no change and
+  the scope this limitation feared never opened. The premise — that extracting the kit meant
+  editing the god file — was simply wrong. Latched state moved to `[aria-pressed="true"]` at the
+  same time, collapsing four bespoke modifier classes, one of them declared twice.
 - ADR 0019 makes UI text globally non-selectable; chat, the event log and the desync
   checksum opt back in with `.selectable`. Those are exactly the "things a user wants to
   copy" exceptions.

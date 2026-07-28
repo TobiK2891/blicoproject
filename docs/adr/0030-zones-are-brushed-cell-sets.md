@@ -95,7 +95,13 @@ families in it. The cap makes AREA the input: more food means more ground, which
 brushing more of the map and defending it.
 
 The other four kinds need no cap because they already have one — felling and planting are
-bounded by the trees actually there, and a field by its own ripening clock. A pasture is
+bounded by the trees actually there, and a field by its own ripening clock. **That last clause is
+the one clause of this ADR that has since been overturned, by
+[ADR 0034](0034-a-field-is-worked-in-parcels.md):** a ripening clock bounds how fast a field pays
+and never bounded how many families could stand on it, so a field in fact had no cap at all and a
+second farmer was wasted rather than refused. A field is now cut into 50-cell parcels and its cap is
+their count — per zone, not pooled as the gathering kinds are, because pooling would put two farmers
+on one parcel. A pasture is
 unbounded and left so deliberately, because wool buys families and a second limit on
 population growth would compound with the housing one.
 
