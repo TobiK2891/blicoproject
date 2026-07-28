@@ -10,7 +10,7 @@ import {
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { clipFor, type CharacterActivity, type CharacterRole } from "./catalogue";
 import type { CharacterCatalogue } from "./characterCatalogue";
-import { NEUTRAL_MATERIAL, disposePair, paletteName, playerPair, type MaterialPair } from "./tint";
+import { DARK_MATERIAL, disposePair, paletteName, playerPair, type MaterialPair } from "./tint";
 
 /**
  * Draws animated people: one cloned skeleton and one `AnimationMixer` per figure.
@@ -344,12 +344,15 @@ export class CharacterLayer {
   }
 
   /**
-   * Swap the template's shared materials for this owner's tinted pair.
+   * Swap the template's shared materials for this owner's pair.
    *
    * `SkeletonUtils.clone` shares materials with the template, so without this every player's
    * people would be the same colour — and tinting in place would recolour all of them at once.
    * Keyed by name because the style spec binds the whole asset set to exactly two material names,
    * which is the property that makes a two-line retint possible at all.
+   *
+   * On a villager the dark half is every garment and prop and the light half is the body underneath, so
+   * both carry the owner's colour and the split is clothing against skin. See `tint.ts`.
    */
   private applyMaterials(root: Object3D, role: CharacterRole, owner: number): void {
     const pair = this.materialsFor(role, owner);
@@ -358,10 +361,23 @@ export class CharacterLayer {
       if (!mesh.isMesh) return;
       const current = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
       mesh.material =
-        current && paletteName(current.name) === NEUTRAL_MATERIAL ? pair.neutral : pair.tinted;
+        current && paletteName(current.name) === DARK_MATERIAL ? pair.dark : pair.light;
     });
   }
 
+  /**
+   * The owner's two materials, per (role, owner) rather than per owner.
+   *
+   * Keyed with the role because the pool of cloned figures is, so a swap has to hand back the same pair the
+   * pooled clone already carries. The price is ten identical pairs per player — 160 materials in a full
+   * eight-player match rather than 16 — which is a few kilobytes and no extra draw calls, since instancing
+   * is not what a skinned figure uses anyway.
+   *
+   * **No fog patch here, and that is deliberate.** Buildings go through `patchWorldMaterial` because a
+   * foreign settlement is DIMMED once explored. A figure is not dimmed: `figures.ts` drops it from the list
+   * entirely when the local player cannot see it, because a fog-coloured silhouette is still an intel leak
+   * (ADR 0021). Absent, never tinted — so there is nothing for the funnel to do.
+   */
   private materialsFor(role: CharacterRole, owner: number): MaterialPair {
     const key = this.bucketKey(role, owner);
     const existing = this.materials.get(key);

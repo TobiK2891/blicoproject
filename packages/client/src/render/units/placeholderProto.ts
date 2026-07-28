@@ -2,25 +2,21 @@ import { BoxGeometry, MeshStandardMaterial, type BufferGeometry } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CLASS_FOOTPRINT, CLASS_RIDGE, type BuildState, type SizeClassId } from "@blico/shared";
 import type { ModelProto } from "../core/models";
-import { NEUTRAL_MATERIAL, TINTED_MATERIAL } from "./tint";
+import { DARK_MATERIAL, LIGHT_MATERIAL } from "./tint";
 
 /**
  * The stand-in a building wears until its art is authored.
  *
- * Nine of the ten kinds have no GLB yet, and the economy has to be buildable and testable before
- * they arrive. So `BuildingLayer` falls back to this, and the fallback is deliberately not a
- * featureless block: it masses to the kind's real class box and it CHANGES SHAPE across the five
- * construction states, so the construction sequence — the thing that is easiest to get subtly
- * wrong — is verifiable for every kind from the first day rather than only for the hut.
+ * Nine of the ten kinds now SHIP art — only the Shepherd hut is still missing, which
+ * `econ/buildings.ts` records — so this has moved from being the common case to being the honest
+ * failure mode for a GLB that is absent or broken. It is worth keeping in exactly that role: it
+ * masses to the kind's real class box, it CHANGES SHAPE across the five construction states, and it
+ * *looks* like a placeholder, which is truthful about what it is.
  *
- * It also stays useful after the art lands, as the honest failure mode for a GLB that is missing
- * or broken. That is the same reasoning `settlerProto.ts` gave for building the settler group as
- * geometry: zero bytes, no licence row, per-player tint for free, and it *looks* like a
- * placeholder, which is truthful about what it is.
- *
- * Materials are named `GrayLight` and `GrayDark` to match the authored set exactly, so the tint
- * path in `tint.ts` treats a placeholder and a finished asset identically — one code path, and no
- * "is this real art" branch anywhere downstream.
+ * Zero bytes, no licence row, and per-player tint for free, because the materials are named
+ * `GrayLight` and `GrayDark` to match the authored set exactly — so the tint path in `tint.ts`
+ * treats a placeholder and a finished asset identically, with no "is this real art" branch anywhere
+ * downstream.
  */
 
 /**
@@ -88,15 +84,15 @@ export function placeholderBuilding(sizeClass: SizeClassId, state: BuildState): 
    */
   const top = CLASS_RIDGE[sizeClass] * STATE_HEIGHT[state];
 
-  const tinted: BufferGeometry[] = [];
-  const neutral: BufferGeometry[] = [];
+  const light: BufferGeometry[] = [];
+  const dark: BufferGeometry[] = [];
 
   // Plinth, on every state. `GrayDark`, matching the authored set's foundation idiom. Capped
   // against `top` as well as absolutely, so the thinnest state is still a slab and not just plinth.
   const plinthHeight = Math.min(0.4, top * 0.6);
   const plinth = new BoxGeometry(edge, plinthHeight, edge);
   plinth.translate(0, plinthHeight / 2, 0);
-  neutral.push(plinth);
+  dark.push(plinth);
 
   const post = Math.min(0.34, edge * 0.085);
   // What crowns this state, so the body beneath can be sized to leave room for it. Deriving the
@@ -115,7 +111,7 @@ export function placeholderBuilding(sizeClass: SizeClassId, state: BuildState): 
           (plinthHeight + body) / 2,
           sz * (edge / 2 - footing / 2),
         );
-        neutral.push(stone);
+        dark.push(stone);
       }
     }
   } else if (state === "stage1") {
@@ -124,35 +120,35 @@ export function placeholderBuilding(sizeClass: SizeClassId, state: BuildState): 
       for (const sz of [-1, 1]) {
         const column = new BoxGeometry(post, body, post);
         column.translate(sx * (edge / 2 - post), plinthHeight + body / 2, sz * (edge / 2 - post));
-        neutral.push(column);
+        dark.push(column);
       }
     }
     for (const beam of wallRing(edge - post, post, plinthHeight + body - post / 2)) {
-      neutral.push(beam);
+      dark.push(beam);
     }
   } else if (state === "finished") {
     // Solid walls plus a hipped roof. Only the finished state closes the box.
     const wallTop = body * 0.68;
     const walls = new BoxGeometry(edge, wallTop, edge);
     walls.translate(0, plinthHeight + wallTop / 2, 0);
-    tinted.push(walls);
+    light.push(walls);
     // A tapered box reads as a hipped roof and needs no cone, so it merges with everything else.
     const roof = new BoxGeometry(edge, body - wallTop, edge * 0.55);
     roof.translate(0, plinthHeight + wallTop + (body - wallTop) / 2, 0);
-    neutral.push(roof);
+    dark.push(roof);
   } else {
     // stage2 and stage3: a hollow ring, so the frame and the interior stay readable — the same
     // reason the authored set uses a wall ring for its open states rather than a solid box.
-    for (const slab of wallRing(edge, body, plinthHeight)) tinted.push(slab);
+    for (const slab of wallRing(edge, body, plinthHeight)) light.push(slab);
     if (state === "stage3") {
       // A ridge beam laid across, so "closing up" reads differently from "walls going up".
       const beam = new BoxGeometry(edge, WALL, WALL);
       beam.translate(0, plinthHeight + body + WALL / 2, 0);
-      neutral.push(beam);
+      dark.push(beam);
     }
   }
 
-  const tintedMaterial = new MeshStandardMaterial({
+  const lightMaterial = new MeshStandardMaterial({
     // 0.72 linear grey, the value the style spec binds `GrayLight` to. Set here so an untinted
     // placeholder looks like the authored set rather than like default white.
     color: 0xb8b8b8,
@@ -160,20 +156,20 @@ export function placeholderBuilding(sizeClass: SizeClassId, state: BuildState): 
     metalness: 0,
     flatShading: true,
   });
-  tintedMaterial.name = TINTED_MATERIAL;
-  const neutralMaterial = new MeshStandardMaterial({
+  lightMaterial.name = LIGHT_MATERIAL;
+  const darkMaterial = new MeshStandardMaterial({
     color: 0x4a4a4a,
     roughness: 0.55,
     metalness: 0,
     flatShading: true,
   });
-  neutralMaterial.name = NEUTRAL_MATERIAL;
+  darkMaterial.name = DARK_MATERIAL;
 
   const submeshes: ModelProto["submeshes"] = [];
-  if (tinted.length > 0) submeshes.push({ geometry: merge(tinted), material: tintedMaterial });
-  else tintedMaterial.dispose();
-  if (neutral.length > 0) submeshes.push({ geometry: merge(neutral), material: neutralMaterial });
-  else neutralMaterial.dispose();
+  if (light.length > 0) submeshes.push({ geometry: merge(light), material: lightMaterial });
+  else lightMaterial.dispose();
+  if (dark.length > 0) submeshes.push({ geometry: merge(dark), material: darkMaterial });
+  else darkMaterial.dispose();
 
   // MEASURED, not predicted. `loadProto` measures its bounding box for the same reason, and the
   // arithmetic version of this line was wrong for three of the five states — it forgot whatever

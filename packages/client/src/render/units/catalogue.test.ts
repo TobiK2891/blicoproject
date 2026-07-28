@@ -33,7 +33,7 @@ import {
   clipFor,
   type CharacterActivity,
 } from "./catalogue";
-import { paletteName } from "./tint";
+import { AUTHORED_DARK_LINEAR, AUTHORED_LIGHT_LINEAR, paletteName } from "./tint";
 
 const ACTIVITIES: CharacterActivity[] = ["idle", "walk", "work"];
 
@@ -57,7 +57,14 @@ function publicFile(url: string): string {
 interface Gltf {
   meshes?: { primitives?: { indices?: number; attributes: Record<string, number> }[] }[];
   accessors?: { count: number }[];
-  materials?: { name?: string }[];
+  materials?: {
+    name?: string;
+    pbrMetallicRoughness?: {
+      baseColorFactor?: number[];
+      metallicFactor?: number;
+      roughnessFactor?: number;
+    };
+  }[];
   images?: unknown[];
   textures?: unknown[];
   skins?: unknown[];
@@ -180,15 +187,55 @@ describe("the building asset contract", () => {
   });
 
   it("ships all five states of the one kind whose art exists", () => {
-    // The hut is the style sample and the only authored building today. Asserting it specifically
-    // keeps the loader's happy path covered while the other nine are still being modelled — and it
-    // will start covering them as their folders appear.
+    // The hut is the style sample. Asserted through `paletteName` like the units are, so a re-export that
+    // brought a dedup suffix with it fails on the SUFFIX rather than on the palette — the two read very
+    // differently when the test goes red.
     for (const state of BUILD_STATES) {
       const gltf = readGltf(buildingUrl(BuildingKind.Hut, state));
-      expect((gltf.materials ?? []).map((m) => m.name).sort()).toEqual(["GrayDark", "GrayLight"]);
+      expect((gltf.materials ?? []).map((m) => paletteName(m.name ?? "")).sort()).toEqual([
+        "GrayDark",
+        "GrayLight",
+      ]);
       expect((gltf.skins ?? []).length, `${state} must not be skinned`).toBe(0);
       expect(triangles(gltf), state).toBeGreaterThan(0);
     }
+  });
+
+  it("binds every authored surface to the two palette values the retint is built on", () => {
+    // The assertion that makes the whole retint checkable IN THIS REPO. `tint.ts` derives the dark half by
+    // scaling the light one by 0.28 / 0.72 — the ratio `GrayDark` and `GrayLight` have — and the document
+    // that states those two numbers lives in a different repository. So they are asserted against the
+    // shipped assets instead: glTF defines `baseColorFactor` as LINEAR, so these are the same numbers.
+    //
+    // Without this, a re-export that nudged either grey would silently change what "the authored ratio"
+    // means, and nothing anywhere would say so.
+    const seen = new Set<string>();
+    const check = (gltf: Gltf, where: string): void => {
+      for (const material of gltf.materials ?? []) {
+        const name = paletteName(material.name ?? "");
+        const pbr = material.pbrMetallicRoughness;
+        // Only the two palette materials. The sheep's `White`/`Black` and the forest's third-party leaf
+        // materials are deliberately outside the retint and outside this rule.
+        if (name !== "GrayLight" && name !== "GrayDark") continue;
+        seen.add(name);
+        const want = name === "GrayLight" ? AUTHORED_LIGHT_LINEAR : AUTHORED_DARK_LINEAR;
+        const factor = pbr?.baseColorFactor;
+        expect(factor, `${where} ${name} baseColorFactor`).toBeDefined();
+        for (let channel = 0; channel < 3; channel++) {
+          expect(factor![channel], `${where} ${name} channel ${channel}`).toBeCloseTo(want, 4);
+        }
+        // `metalness` must stay 0 in the ASSET as well as in the constructed material: at 0.4 a lit dark
+        // face renders brighter than a light one and the split disappears at some sun angles.
+        expect(pbr?.metallicFactor ?? 1, `${where} ${name} metallic`).toBe(0);
+        expect(pbr?.roughnessFactor ?? 0, `${where} ${name} roughness`).toBeCloseTo(0.55, 4);
+      }
+    };
+    for (const role of CHARACTER_ROLES) check(readGltf(characterUrl(role)), role);
+    for (const state of BUILD_STATES) {
+      check(readGltf(buildingUrl(BuildingKind.Hut, state)), `hut ${state}`);
+    }
+    // Both halves were actually reached, so a set that shipped only one would not pass vacuously.
+    expect([...seen].sort()).toEqual(["GrayDark", "GrayLight"]);
   });
 
   it("grows the hut's triangle count monotonically from foundation to finished", () => {

@@ -17,7 +17,7 @@ import {
   type SizeClassId,
 } from "@blico/shared";
 import { placeholderBuilding } from "./placeholderProto";
-import { NEUTRAL_MATERIAL, TINTED_MATERIAL } from "./tint";
+import { DARK_MATERIAL, LIGHT_MATERIAL } from "./tint";
 
 const CLASSES: SizeClassId[] = [SizeClass.S, SizeClass.T, SizeClass.M, SizeClass.L];
 
@@ -76,7 +76,7 @@ describe("the building placeholder", () => {
         // One code path tints both a placeholder and a finished asset, and it keys on these names.
         // A third name, or a blank one, would render untinted and read as the wrong player's colour.
         for (const name of names) {
-          expect([TINTED_MATERIAL, NEUTRAL_MATERIAL], `${sizeClass}/${state}`).toContain(name);
+          expect([LIGHT_MATERIAL, DARK_MATERIAL], `${sizeClass}/${state}`).toContain(name);
         }
         expect(names.length).toBeGreaterThan(0);
       }
